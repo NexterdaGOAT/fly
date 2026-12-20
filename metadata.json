@@ -1,0 +1,6 @@
+{
+  "name": "Skyline Flight",
+  "description": "Realistic 3D flight simulator with procedural alpine terrain, three airports, dynamic weather and time of day, selectable aircraft, cockpit and chase cameras, and full 6-DOF flight physics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

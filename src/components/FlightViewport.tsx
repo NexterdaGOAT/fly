@@ -1,0 +1,843 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  AIRCRAFT_SPECS,
+  WEATHER_PRESETS,
+  type AircraftId,
+  type CameraMode,
+  type FlightPhase,
+  type FlightTelemetry,
+  type SimControlState,
+  type SpawnId,
+} from '../sim/types';
+import type { CombatTelemetry, PlayMode } from '../sim/combatTypes';
+import { createAtmosphereSystem } from '../sim/atmosphere';
+import { buildWorld } from '../sim/worldBuilder';
+import { buildAircraftModel, type AircraftRig } from '../sim/aircraftModels';
+import { FlightPhysics } from '../sim/flightPhysics';
+import { FlightAudioEngine } from '../sim/audioEngine';
+import { CombatEngine } from '../sim/combatEngine';
+import { CONTINENT_MAP, type ContinentId } from '../sim/continents';
+import type { KillEvent } from '../sim/combatTypes';
+import type { ArmoryMultipliers } from '../sim/progression';
+import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
+
+export interface FlightViewportActions {
+  spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
+  setThrottle: (t: number) => void;
+  toggleGear: () => void;
+  cycleFlaps: (dir: number) => void;
+  toggleAutopilot: () => void;
+  unlockAudio: () => void;
+  resetWaypoints: () => void;
+  setTrim: (trim: number) => void;
+  setMode: (mode: PlayMode) => void;
+  resetBattle: () => void;
+  respawnPlayer: (mode: PlayMode) => void;
+  loadContinent: (id: ContinentId) => void;
+  setCampaignBases: (count: number) => void;
+  setArmoryMultipliers: (mults: ArmoryMultipliers) => void;
+  setWarTier: (tier: number) => void;
+  setLiveryHex: (hex: number) => void;
+  playFanfare: (kind: 'level' | 'medal') => void;
+  setTouchInput: (patch: Partial<TouchInputState>) => void;
+}
+
+interface FlightViewportProps {
+  simState: SimControlState;
+  phase: FlightPhase;
+  initialSpawn: SpawnId;
+  onTelemetry: (t: FlightTelemetry) => void;
+  onCombatTelemetry: (ct: CombatTelemetry) => void;
+  onAllyBaseCaptured: () => void;
+  onKillEvents: (events: KillEvent[]) => void;
+  onCrash: (reason: string) => void;
+  onCameraCycle: () => void;
+  onModeSwitch: (mode: PlayMode) => void;
+  onTogglePause: () => void;
+  onToggleHud: () => void;
+  onToggleMute: () => void;
+  onActionsReady: (actions: FlightViewportActions) => void;
+}
+
+const isSoftwareGl = (() => {
+  if (typeof document === 'undefined') return false;
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return true;
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+  const gpu = String(gl.getParameter(param));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+})();
+
+export function FlightViewport({
+  simState,
+  phase,
+  initialSpawn,
+  onTelemetry,
+  onCombatTelemetry,
+  onAllyBaseCaptured,
+  onKillEvents,
+  onCrash,
+  onCameraCycle,
+  onModeSwitch,
+  onTogglePause,
+  onToggleHud,
+  onToggleMute,
+  onActionsReady,
+}: FlightViewportProps) {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const [contextLost, setContextLost] = useState(false);
+
+  const simRef = useRef(simState);
+  const phaseRef = useRef(phase);
+  const telemetryCbRef = useRef(onTelemetry);
+  const combatCbRef = useRef(onCombatTelemetry);
+  const baseCapCbRef = useRef(onAllyBaseCaptured);
+  const killCbRef = useRef(onKillEvents);
+  const crashCbRef = useRef(onCrash);
+  const camCycleRef = useRef(onCameraCycle);
+  const modeSwitchRef = useRef(onModeSwitch);
+  const pauseRef = useRef(onTogglePause);
+  const hudRef = useRef(onToggleHud);
+  const muteRef = useRef(onToggleMute);
+  const initialSpawnRef = useRef(initialSpawn);
+  const touchRef = useRef<TouchInputState>({ ...EMPTY_TOUCH_INPUT });
+
+  simRef.current = simState;
+  phaseRef.current = phase;
+  telemetryCbRef.current = onTelemetry;
+  combatCbRef.current = onCombatTelemetry;
+  baseCapCbRef.current = onAllyBaseCaptured;
+  killCbRef.current = onKillEvents;
+  crashCbRef.current = onCrash;
+  camCycleRef.current = onCameraCycle;
+  modeSwitchRef.current = onModeSwitch;
+  pauseRef.current = onTogglePause;
+  hudRef.current = onToggleHud;
+  muteRef.current = onToggleMute;
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => setContextLost(false);
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    const scene = new THREE.Scene();
+    const fog = new THREE.FogExp2('#bdd8f2', 0.000105);
+    scene.fog = fog;
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+
+    const camera = new THREE.PerspectiveCamera(
+      62,
+      container.clientWidth / Math.max(1, container.clientHeight),
+      0.5,
+      26000
+    );
+
+    const atmosphere = createAtmosphereSystem(scene, isSoftwareGl);
+    const world = buildWorld(maxAniso, isSoftwareGl);
+    scene.add(world.group);
+
+    // Combined-Arms Battlefield Engine (Allies vs Enemy Nation in Air, Car, & On Foot)
+    const combat = new CombatEngine(isSoftwareGl);
+    scene.add(combat.group);
+
+    // Subtle wingtip contrail particle ring buffer
+    const trailCount = isSoftwareGl ? 70 : 140;
+    const trailPositions = new Float32Array(trailCount * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    const trailMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 2.2,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const trailPoints = new THREE.Points(trailGeo, trailMat);
+    trailPoints.frustumCulled = false;
+    scene.add(trailPoints);
+    let trailIdx = 0;
+
+    // Aircraft model manager
+    let activeAircraftId: AircraftId = simRef.current.aircraft;
+    let aircraftRig: AircraftRig = buildAircraftModel(activeAircraftId, maxAniso);
+    scene.add(aircraftRig.root);
+
+    const physics = new FlightPhysics();
+    physics.resetToSpawn(initialSpawnRef.current, activeAircraftId);
+
+    const audio = new FlightAudioEngine();
+
+    let activeLiveryHex = 0x0284c7;
+    const swapAircraft = (nextId: AircraftId) => {
+      if (nextId === activeAircraftId) return;
+      scene.remove(aircraftRig.root);
+      aircraftRig.dispose();
+      activeAircraftId = nextId;
+      aircraftRig = buildAircraftModel(nextId, maxAniso);
+      aircraftRig.setAccentColor(activeLiveryHex);
+      scene.add(aircraftRig.root);
+      physics.aircraftId = nextId;
+      if (nextId === 'skyhawk') physics.gearDown = true;
+    };
+
+    const actions: FlightViewportActions = {
+      spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => {
+        audio.unlock();
+        if (aircraftId) swapAircraft(aircraftId);
+        physics.resetToSpawn(spawnId, aircraftId || activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+        combat.playerHp = combat.playerMaxHp;
+        trailPositions.fill(-99999);
+        (trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      },
+      setThrottle: (t: number) => {
+        physics.throttle = THREE.MathUtils.clamp(t, 0, 1);
+      },
+      toggleGear: () => {
+        physics.toggleGear();
+        audio.playGearClick();
+      },
+      cycleFlaps: (dir: number) => {
+        physics.cycleFlaps(dir);
+        audio.playGearClick();
+      },
+      toggleAutopilot: () => {
+        physics.toggleAutopilot();
+      },
+      unlockAudio: () => audio.unlock(),
+      resetWaypoints: () => {
+        physics.waypointsPassed = 0;
+      },
+      setTrim: (trim: number) => {
+        physics.trim = THREE.MathUtils.clamp(trim, -1, 1);
+      },
+      setMode: (mode: PlayMode) => {
+        audio.unlock();
+        combat.setMode(mode, physics.position, physics.quaternion);
+        aircraftRig.root.visible = mode === 'air';
+      },
+      resetBattle: () => {
+        audio.unlock();
+        combat.resetBattle();
+        physics.resetToSpawn(initialSpawnRef.current, activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      respawnPlayer: (mode: PlayMode) => {
+        audio.unlock();
+        physics.crashed = false;
+        physics.crashReason = null;
+        if (mode === 'air') {
+          physics.resetToSpawn('kslv_approach', activeAircraftId);
+        }
+        combat.setMode(mode, physics.position, physics.quaternion);
+        combat.playerHp = combat.playerMaxHp;
+        combat.ammo = combat.maxAmmo;
+        if (mode === 'car' || mode === 'foot') {
+          combat.resetGroundPositionsNear(0, -140, 0);
+        }
+      },
+      loadContinent: (id: ContinentId) => {
+        audio.unlock();
+        const c = CONTINENT_MAP[id];
+        world.applyContinentTheme(c);
+        atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
+        combat.startContinentBattle(c);
+        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      setCampaignBases: (count: number) => {
+        combat.setCampaignBases(count);
+      },
+      setArmoryMultipliers: (mults: ArmoryMultipliers) => {
+        combat.setArmoryMultipliers(mults);
+      },
+      setWarTier: (tier: number) => {
+        combat.setWarTier(tier);
+      },
+      setLiveryHex: (hex: number) => {
+        activeLiveryHex = hex;
+        aircraftRig.setAccentColor(hex);
+      },
+      playFanfare: (kind: 'level' | 'medal') => {
+        if (kind === 'level') audio.playLevelUp();
+        else audio.playMedalChime();
+      },
+      setTouchInput: (patch: Partial<TouchInputState>) => {
+        touchRef.current = { ...touchRef.current, ...patch };
+      },
+    };
+    onActionsReady(actions);
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    // Input state
+    const keys = new Set<string>();
+    let pointerPrimaryDown = false;
+    let pointerSecondaryDown = false;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const code = e.code;
+      keys.add(code);
+      audio.unlock();
+
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+        e.preventDefault();
+      }
+      if (e.repeat) return;
+      if (code === 'Digit1') modeSwitchRef.current('air');
+      if (code === 'Digit2') modeSwitchRef.current('car');
+      if (code === 'Digit3') modeSwitchRef.current('foot');
+      if (code === 'KeyC') camCycleRef.current();
+      if (code === 'KeyG' && simRef.current.playMode === 'air') {
+        physics.toggleGear();
+        audio.playGearClick();
+      }
+      if ((code === 'BracketLeft' || code === 'KeyZ') && simRef.current.playMode === 'air') {
+        physics.cycleFlaps(-1);
+        audio.playGearClick();
+      }
+      if ((code === 'BracketRight' || code === 'KeyX') && simRef.current.playMode === 'air') {
+        physics.cycleFlaps(1);
+        audio.playGearClick();
+      }
+      if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
+      if (code === 'KeyH') hudRef.current();
+      if (code === 'KeyM') muteRef.current();
+      if (code === 'Escape') pauseRef.current();
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // Pointer aim / orbit / weapon fire
+    let isDragging = false;
+    let lastPtrX = 0;
+    let lastPtrY = 0;
+    let orbitYaw = 0;
+    let orbitPitch = 0.22;
+    let orbitDistScale = 1.0;
+    let groundAimYaw = 0;
+    let groundAimPitch = 0.04;
+    let mouseYokeX = 0;
+    let mouseYokeY = 0;
+
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    const onPointerDown = (e: PointerEvent) => {
+      audio.unlock();
+      if (e.button === 2) {
+        pointerSecondaryDown = true;
+        return;
+      }
+      if (e.button === 0) {
+        // On touch devices, canvas drag aims/looks smoothly while the dedicated FIRE button fires
+        if (phaseRef.current === 'flying' && e.pointerType !== 'touch') {
+          pointerPrimaryDown = true;
+        }
+        isDragging = true;
+        lastPtrX = e.clientX;
+        lastPtrY = e.clientY;
+      }
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouseYokeX = THREE.MathUtils.clamp(((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
+      mouseYokeY = THREE.MathUtils.clamp(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1, -1, 1);
+
+      if (!isDragging) return;
+      const dx = e.clientX - lastPtrX;
+      const dy = e.clientY - lastPtrY;
+      lastPtrX = e.clientX;
+      lastPtrY = e.clientY;
+
+      if (simRef.current.playMode === 'air') {
+        orbitYaw -= dx * 0.006;
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, -0.35, 1.25);
+      } else {
+        groundAimYaw -= dx * 0.0055;
+        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.0045, -0.5, 0.72);
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.button === 2) pointerSecondaryDown = false;
+      if (e.button === 0) {
+        pointerPrimaryDown = false;
+        isDragging = false;
+      }
+    };
+    const onWheel = (e: WheelEvent) => {
+      orbitDistScale = THREE.MathUtils.clamp(orbitDistScale + e.deltaY * 0.0008, 0.55, 2.2);
+    };
+
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = Math.max(1, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    // Zero-GC reusable math objects
+    const _camDesired = new THREE.Vector3();
+    const _camLook = new THREE.Vector3();
+    const _camUp = new THREE.Vector3(0, 1, 0);
+    const _offset = new THREE.Vector3();
+    const _right = new THREE.Vector3();
+    const _camCurrentPos = new THREE.Vector3(0, 42, 855);
+    const _camCurrentLook = new THREE.Vector3(0, 30, 820);
+    const _fwd = new THREE.Vector3();
+    const _quatTemp = new THREE.Quaternion();
+
+    const clock = new THREE.Clock();
+    let frameId = 0;
+    let disposed = false;
+    let lastTelemetryTime = 0;
+    let lastTrailTime = 0;
+    let shakeAmount = 0;
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    const tick = () => {
+      if (disposed) return;
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+      const sim = simRef.current;
+      const curPhase = phaseRef.current;
+
+      if (sim.aircraft !== activeAircraftId) {
+        swapAircraft(sim.aircraft);
+      }
+      if (sim.playMode !== combat.mode) {
+        combat.setMode(sim.playMode, physics.position, physics.quaternion);
+      }
+      aircraftRig.root.visible = sim.playMode === 'air';
+      audio.setMuted(sim.muted);
+
+      const isActive = curPhase === 'flying' && !sim.paused;
+
+      const touch = touchRef.current;
+
+      // Weapon fire inputs (keyboard / mouse / touch buttons)
+      const firePrimary = isActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
+      const fireSecondary = isActive && (keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary);
+
+      // Flight physics when in Air mode
+      let pitch = 0;
+      let roll = 0;
+      let yaw = 0;
+      let throttleDelta = 0;
+      const brake = keys.has('KeyB');
+
+      if (isActive && sim.playMode === 'air') {
+        if (keys.has('KeyS') || keys.has('ArrowDown')) pitch += 1;
+        if (keys.has('KeyW') || keys.has('ArrowUp')) pitch -= 1;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) roll -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) roll += 1;
+        if (Math.abs(touch.moveY) > 0.08) pitch -= touch.moveY;
+        if (Math.abs(touch.moveX) > 0.08) roll += touch.moveX;
+        if (keys.has('KeyQ')) yaw -= 1;
+        if (keys.has('KeyE')) yaw += 1;
+        if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyR') || touch.throttleUp) throttleDelta += 1;
+        if (keys.has('ControlLeft') || keys.has('ControlRight') || touch.throttleDown) throttleDelta -= 1;
+
+        pitch = THREE.MathUtils.clamp(pitch, -1, 1);
+        roll = THREE.MathUtils.clamp(roll, -1, 1);
+
+        if (sim.mouseYoke && !isDragging && pitch === 0 && roll === 0) {
+          roll = Math.abs(mouseYokeX) > 0.08 ? mouseYokeX * 0.95 : 0;
+          pitch = Math.abs(mouseYokeY) > 0.08 ? mouseYokeY * 0.9 : 0;
+        }
+
+        const result = physics.step(dt, elapsed, { pitch, roll, yaw, throttleDelta, brake }, sim.weather);
+        if (result.justTouchedDown) audio.playTouchdown(result.touchdownSpeedFpm > 500);
+        if (result.passedWaypoint) audio.playWaypointChime();
+        if (result.justCrashed && physics.crashReason) {
+          audio.playExplosion(true);
+          crashCbRef.current(physics.crashReason);
+        }
+      }
+
+      // Ground Car / Soldier inputs (merged with mobile joystick)
+      const kbForward =
+        (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+        (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const kbStrafe =
+        (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+        (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const gForward = THREE.MathUtils.clamp(kbForward + (Math.abs(touch.moveY) > 0.08 ? touch.moveY : 0), -1, 1);
+      const gStrafe = THREE.MathUtils.clamp(kbStrafe + (Math.abs(touch.moveX) > 0.08 ? touch.moveX : 0), -1, 1);
+      const gSprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost;
+      const gJump = keys.has('Space') || touch.action;
+
+      // Allow Q/E to rotate turret/aim smoothly without dragging
+      if (sim.playMode !== 'air') {
+        if (keys.has('KeyQ')) groundAimYaw += 1.9 * dt;
+        if (keys.has('KeyE')) groundAimYaw -= 1.9 * dt;
+        if (sim.playMode === 'car' && !isDragging) {
+          // Gently keep turret facing car forward when driving
+          const diff = ((combat.carYaw - groundAimYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          groundAimYaw += diff * (1 - Math.exp(-2.6 * dt));
+        }
+      }
+
+      const spec = AIRCRAFT_SPECS[activeAircraftId];
+      const weatherSpec = WEATHER_PRESETS[sim.weather];
+
+      // Update aircraft model & atmosphere anchored on active player unit
+      aircraftRig.root.position.copy(physics.position);
+      aircraftRig.root.quaternion.copy(physics.quaternion);
+      const activePlayerPos = combat.getPlayerPosition(physics.position);
+
+      atmosphere.update(dt, elapsed, sim.timeOfDay, weatherSpec, activePlayerPos, fog);
+      world.update(
+        elapsed,
+        atmosphere.isNight,
+        physics.waypointsPassed,
+        sim.waypointsEnabled && curPhase === 'flying' && sim.playMode === 'air'
+      );
+
+      aircraftRig.updateVisuals({
+        dt,
+        elapsed,
+        throttle: physics.actualThrust,
+        pitchInput: physics.pitchInputSmooth,
+        rollInput: physics.rollInputSmooth,
+        yawInput: physics.yawInputSmooth,
+        flaps: physics.flaps,
+        gearDown: physics.gearDown,
+        airspeedKts: physics.airspeedMps * 1.94384,
+        isNight: atmosphere.isNight,
+        isCockpitCam: curPhase === 'flying' && sim.camera === 'cockpit' && sim.playMode === 'air',
+      });
+
+      // Emit subtle wingtip contrails in Air mode
+      if (
+        isActive &&
+        sim.playMode === 'air' &&
+        !physics.onGround &&
+        (physics.airspeedMps > 62 || physics.position.y > 720) &&
+        elapsed - lastTrailTime > 0.045
+      ) {
+        lastTrailTime = elapsed;
+        _right.set(1, 0, 0).applyQuaternion(physics.quaternion);
+        const span = activeAircraftId === 'horizon' ? 13.8 : activeAircraftId === 'falcon' ? 5.2 : 5.6;
+        for (const side of [-1, 1]) {
+          trailPositions[trailIdx * 3] = physics.position.x + _right.x * span * side;
+          trailPositions[trailIdx * 3 + 1] = physics.position.y + _right.y * span * side;
+          trailPositions[trailIdx * 3 + 2] = physics.position.z + _right.z * span * side;
+          trailIdx = (trailIdx + 1) % trailCount;
+        }
+        (trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+
+      // Camera positioning for Menu / Air / Car / On Foot
+      const camMode: CameraMode = curPhase === 'menu' ? 'orbit' : sim.camera;
+      const damp = 1 - Math.exp(-6.8 * dt);
+
+      if (curPhase === 'menu') {
+        const ang = elapsed * 0.22;
+        const dist = spec.chaseDistance * 1.35;
+        _camDesired.set(
+          physics.position.x + Math.sin(ang) * dist,
+          physics.position.y + spec.chaseHeight * 1.05 + 1.8,
+          physics.position.z + Math.cos(ang) * dist
+        );
+        _camLook.set(physics.position.x, physics.position.y + 1.2, physics.position.z - 2);
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-4 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-5 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+      } else if (sim.playMode === 'car') {
+        const dist = 13.5;
+        const bx = Math.sin(groundAimYaw) * Math.cos(groundAimPitch) * dist;
+        const bz = Math.cos(groundAimYaw) * Math.cos(groundAimPitch) * dist;
+        _camDesired.set(combat.carPos.x + bx, combat.carPos.y + 5.2 - groundAimPitch * 3.8, combat.carPos.z + bz);
+        _camLook.set(
+          combat.carPos.x - Math.sin(groundAimYaw) * 28,
+          combat.carPos.y + 2.4 + groundAimPitch * 18,
+          combat.carPos.z - Math.cos(groundAimYaw) * 28
+        );
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-10 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-12 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+      } else if (sim.playMode === 'foot') {
+        // Over-the-shoulder action camera
+        const dist = 6.2;
+        const rightOffX = Math.cos(groundAimYaw) * 1.1;
+        const rightOffZ = -Math.sin(groundAimYaw) * 1.1;
+        _camDesired.set(
+          combat.footPos.x + Math.sin(groundAimYaw) * dist + rightOffX,
+          combat.footPos.y + 2.85 - groundAimPitch * 2.2,
+          combat.footPos.z + Math.cos(groundAimYaw) * dist + rightOffZ
+        );
+        _camLook.set(
+          combat.footPos.x - Math.sin(groundAimYaw) * 32 + rightOffX,
+          combat.footPos.y + 1.85 + groundAimPitch * 22,
+          combat.footPos.z - Math.cos(groundAimYaw) * 32 + rightOffZ
+        );
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-14 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-16 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+      } else if (camMode === 'chase') {
+        if (!isDragging && Math.abs(orbitYaw) > 0.002) {
+          orbitYaw = THREE.MathUtils.lerp(orbitYaw, 0, 1 - Math.exp(-2.2 * dt));
+        }
+        _fwd.set(0, 0, -1).applyQuaternion(physics.quaternion);
+        const horizLen = Math.hypot(_fwd.x, _fwd.z) || 1;
+        const baseBackX = -_fwd.x / horizLen;
+        const baseBackZ = -_fwd.z / horizLen;
+        const cosO = Math.cos(orbitYaw);
+        const sinO = Math.sin(orbitYaw);
+        const rx = baseBackX * cosO - baseBackZ * sinO;
+        const rz = baseBackX * sinO + baseBackZ * cosO;
+        const dist = spec.chaseDistance * orbitDistScale;
+        const height = spec.chaseHeight * (0.85 + orbitPitch * 1.15);
+
+        _camDesired.set(
+          physics.position.x + rx * dist,
+          physics.position.y + height - _fwd.y * 2.2,
+          physics.position.z + rz * dist
+        );
+        _camLook.set(
+          physics.position.x + _fwd.x * 16,
+          physics.position.y + _fwd.y * 6 + 0.8,
+          physics.position.z + _fwd.z * 16
+        );
+        _camCurrentPos.lerp(_camDesired, damp);
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-10 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+
+        const speedNorm = THREE.MathUtils.clamp((physics.airspeedMps * 1.94384) / spec.maxKts, 0, 1);
+        const targetFov = 58 + speedNorm * 14;
+        if (Math.abs(camera.fov - targetFov) > 0.1) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * dt));
+          camera.updateProjectionMatrix();
+        }
+      } else if (camMode === 'cockpit') {
+        _offset.set(spec.cockpitOffset[0], spec.cockpitOffset[1], spec.cockpitOffset[2]).applyQuaternion(physics.quaternion);
+        camera.position.copy(physics.position).add(_offset);
+        _fwd.set(0, -0.04, -1).applyQuaternion(physics.quaternion);
+        _camUp.set(0, 1, 0).applyQuaternion(physics.quaternion);
+        camera.up.copy(_camUp);
+        camera.lookAt(camera.position.x + _fwd.x * 200, camera.position.y + _fwd.y * 200, camera.position.z + _fwd.z * 200);
+        if (Math.abs(camera.fov - 64) > 0.2) {
+          camera.fov = 64;
+          camera.updateProjectionMatrix();
+        }
+      } else if (camMode === 'wing') {
+        _offset.set(spec.wingCamOffset[0], spec.wingCamOffset[1], spec.wingCamOffset[2]).applyQuaternion(physics.quaternion);
+        camera.position.copy(physics.position).add(_offset);
+        _quatTemp.copy(physics.quaternion);
+        _fwd.set(-0.22, -0.06, -1).applyQuaternion(_quatTemp);
+        _camUp.set(0, 1, 0).applyQuaternion(_quatTemp);
+        camera.up.copy(_camUp);
+        camera.lookAt(camera.position.x + _fwd.x * 180, camera.position.y + _fwd.y * 180, camera.position.z + _fwd.z * 180);
+      } else if (camMode === 'orbit') {
+        const dist = spec.chaseDistance * 1.45 * orbitDistScale;
+        _camDesired.set(
+          physics.position.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * dist,
+          physics.position.y + Math.sin(orbitPitch) * dist + 2.5,
+          physics.position.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * dist
+        );
+        camera.position.lerp(_camDesired, 1 - Math.exp(-8 * dt));
+        camera.up.set(0, 1, 0);
+        camera.lookAt(physics.position);
+      } else if (camMode === 'tower') {
+        camera.position.lerp(world.towerLightPos, 1 - Math.exp(-4 * dt));
+        camera.up.set(0, 1, 0);
+        camera.lookAt(physics.position);
+        const distToPlane = camera.position.distanceTo(physics.position);
+        const zoomFov = THREE.MathUtils.clamp(1800 / Math.max(40, distToPlane), 18, 62);
+        camera.fov = THREE.MathUtils.lerp(camera.fov, zoomFov, 1 - Math.exp(-4 * dt));
+        camera.updateProjectionMatrix();
+      }
+
+      // Step Combined-Arms Battlefield Simulation (always lively even behind menu!)
+      const combatStep = combat.step(
+        dt,
+        elapsed,
+        camera,
+        physics.position,
+        physics.quaternion,
+        firePrimary,
+        fireSecondary,
+        {
+          forward: gForward,
+          strafe: gStrafe,
+          sprint: gSprint,
+          jump: gJump,
+          aimYaw: groundAimYaw,
+          aimPitch: groundAimPitch,
+          firePrimary,
+          fireSecondary,
+        },
+        isActive
+      );
+
+      if (combatStep.events.firedGun) audio.playGunShot(sim.playMode);
+      if (combatStep.events.firedMissile) audio.playMissileLaunch();
+      if (combatStep.events.explosion) audio.playExplosion(combatStep.events.explosionNear);
+      if (combatStep.events.hitConfirmed) audio.playHitTick();
+      if (combatStep.events.sectorCaptured) audio.playSectorCapture();
+      if (combatStep.events.allyBaseCaptured) baseCapCbRef.current();
+      if (combatStep.events.killEvents.length > 0) {
+        for (const ke of combatStep.events.killEvents) {
+          if (ke.isBoss) audio.playBossKill();
+          else if (ke.streak >= 2) audio.playKillStreak(ke.streak);
+        }
+        killCbRef.current(combatStep.events.killEvents);
+      }
+      if (combatStep.events.shakeImpulse > 0) {
+        shakeAmount = Math.min(1.0, shakeAmount + combatStep.events.shakeImpulse);
+      }
+      if (shakeAmount > 0.008 && isActive) {
+        const s = shakeAmount * 0.55;
+        camera.position.x += (Math.random() - 0.5) * s;
+        camera.position.y += (Math.random() - 0.5) * s;
+        shakeAmount *= Math.pow(0.86, dt * 60);
+      } else {
+        shakeAmount = 0;
+      }
+      if (combatStep.events.playerDied && isActive) {
+        crashCbRef.current(
+          sim.playMode === 'air'
+            ? 'Your aircraft was shot down by enemy forces.'
+            : sim.playMode === 'car'
+              ? 'Your armored vehicle was destroyed.'
+              : 'Your trooper was eliminated in combat.'
+        );
+      }
+
+      // Audio loop (engine hum in air, quiet wind/combat on ground)
+      audio.update(
+        dt,
+        activeAircraftId,
+        sim.playMode === 'air' ? physics.actualThrust : sim.playMode === 'car' ? Math.abs(combat.carSpeed) / 45 : 0,
+        sim.playMode === 'air' ? physics.airspeedMps * 1.94384 : sim.playMode === 'car' ? Math.abs(combat.carSpeed) * 2.5 : 10,
+        sim.playMode === 'air' ? physics.stalled : false,
+        isActive
+      );
+
+      if (elapsed - lastTelemetryTime > 0.065) {
+        lastTelemetryTime = elapsed;
+        const tel = physics.getTelemetry(sim.weather);
+        tel.braking = brake;
+        telemetryCbRef.current(tel);
+        combatCbRef.current(combatStep.telemetry);
+      }
+
+      renderer.render(scene, camera);
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+
+    if (isSoftwareGl) afterDraw(tick);
+    else frameId = requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      atmosphere.dispose();
+      world.dispose();
+      combat.dispose();
+      aircraftRig.dispose();
+      trailGeo.dispose();
+      trailMat.dispose();
+      envTex.dispose();
+      audio.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [onActionsReady]);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden">
+      <div ref={mountRef} className="w-full h-full cursor-crosshair" />
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111c]/95 z-50 text-center p-6">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-white">Graphics context interrupted</h2>
+            <p className="text-slate-400 text-sm mt-2">Restoring 3D viewport automatically…</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

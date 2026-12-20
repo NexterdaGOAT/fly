@@ -1,0 +1,178 @@
+import * as THREE from 'three';
+import type { Faction } from './combatTypes';
+import { WATER_LEVEL, getTerrainHeight } from './worldData';
+
+export interface MilitaryBaseRig {
+  group: THREE.Group;
+  radarDish: THREE.Group;
+  turretPivot: THREE.Group;
+  flagMesh: THREE.Mesh;
+  beaconLight: THREE.Mesh;
+  crateGlow: THREE.Mesh;
+  turretWorldPos: THREE.Vector3;
+  turretCooldown: number;
+  setOwnerVisual: (owner: Faction | 'neutral') => void;
+  dispose: () => void;
+}
+
+/**
+ * Builds a fortified 3D Military Base compound grounded flush on terrain:
+ * - Command bunker HQ with rotating radar dish
+ * - Reinforced perimeter walls with wide gates
+ * - Watchtower + glowing faction flag banner
+ * - Fuel tanks + illuminated weapon/gear supply crates
+ * - Automated anti-air / base defense turret that flips sides when captured!
+ */
+export function buildMilitaryBase(
+  x: number,
+  z: number,
+  initialOwner: Faction | 'neutral'
+): MilitaryBaseRig {
+  const group = new THREE.Group();
+  const groundY = Math.max(WATER_LEVEL + 0.2, getTerrainHeight(x, z));
+  group.position.set(x, groundY, z);
+
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(d: T): T => {
+    disposables.push(d);
+    return d;
+  };
+
+  const concreteMat = track(new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9, metalness: 0.08 }));
+  const darkMetalMat = track(new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.45, metalness: 0.72 }));
+  const camoMat = track(new THREE.MeshStandardMaterial({ color: 0x4b5544, roughness: 0.82, metalness: 0.12 }));
+  const crateMat = track(new THREE.MeshStandardMaterial({ color: 0x5c5340, roughness: 0.78, metalness: 0.2 }));
+
+  const initHex = initialOwner === 'ally' ? 0x38bdf8 : initialOwner === 'enemy' ? 0xef4444 : 0xfbbf24;
+  const flagMat = track(new THREE.MeshStandardMaterial({ color: initHex, emissive: initHex, emissiveIntensity: 0.35, side: THREE.DoubleSide }));
+  const beaconMat = track(new THREE.MeshBasicMaterial({ color: initHex }));
+  const crateGlowMat = track(new THREE.MeshBasicMaterial({ color: initHex, transparent: true, opacity: 0.45 }));
+
+  // Concrete base pad
+  const pad = new THREE.Mesh(track(new THREE.CylinderGeometry(52, 56, 1.2, 16)), concreteMat);
+  pad.position.y = -0.4;
+  pad.receiveShadow = true;
+  group.add(pad);
+
+  // Command Bunker HQ
+  const bunker = new THREE.Mesh(track(new THREE.BoxGeometry(24, 9, 18)), concreteMat);
+  bunker.position.set(0, 4.5, 0);
+  bunker.castShadow = true;
+  bunker.receiveShadow = true;
+  group.add(bunker);
+
+  const bunkerRoof = new THREE.Mesh(track(new THREE.BoxGeometry(26, 1.5, 20)), camoMat);
+  bunkerRoof.position.set(0, 9.6, 0);
+  group.add(bunkerRoof);
+
+  // Rotating Radar Dish on Bunker Roof
+  const radarDish = new THREE.Group();
+  radarDish.position.set(6, 11.2, 0);
+  const mast = new THREE.Mesh(track(new THREE.CylinderGeometry(0.6, 0.9, 5, 8)), darkMetalMat);
+  mast.position.y = 2;
+  radarDish.add(mast);
+  const dish = new THREE.Mesh(track(new THREE.BoxGeometry(10, 2.8, 0.8)), darkMetalMat);
+  dish.position.set(0, 5, 0);
+  dish.rotation.x = -0.22;
+  radarDish.add(dish);
+  const beaconLight = new THREE.Mesh(track(new THREE.SphereGeometry(1.1, 8, 8)), beaconMat);
+  beaconLight.position.set(0, 7.2, 0);
+  radarDish.add(beaconLight);
+  group.add(radarDish);
+
+  // Watchtower + Faction Flag Banner
+  const towerLegs = new THREE.Mesh(track(new THREE.CylinderGeometry(2.8, 4.2, 18, 6)), darkMetalMat);
+  towerLegs.position.set(-22, 9, -16);
+  group.add(towerLegs);
+  const cab = new THREE.Mesh(track(new THREE.BoxGeometry(7, 4.2, 7)), camoMat);
+  cab.position.set(-22, 19.5, -16);
+  group.add(cab);
+
+  const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.28, 13, 6)), darkMetalMat);
+  pole.position.set(-22, 26, -16);
+  group.add(pole);
+  const flagMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(8.5, 4.8)), flagMat);
+  flagMesh.position.set(-17.8, 29.8, -16);
+  group.add(flagMesh);
+
+  // Fuel Depot Tanks
+  for (let i = 0; i < 2; i++) {
+    const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(4.2, 4.2, 12, 12)), camoMat);
+    tank.rotation.z = Math.PI / 2;
+    tank.position.set(22, 4.2, -16 + i * 11);
+    tank.castShadow = true;
+    group.add(tank);
+  }
+
+  // Supply & Gear Upgrade Crates (glows with owning faction color)
+  const crateStack = new THREE.Group();
+  crateStack.position.set(20, 0, 18);
+  const c1 = new THREE.Mesh(track(new THREE.BoxGeometry(4.5, 3, 4.5)), crateMat);
+  c1.position.set(0, 1.5, 0);
+  const c2 = new THREE.Mesh(track(new THREE.BoxGeometry(3.8, 2.5, 3.8)), crateMat);
+  c2.position.set(5.2, 1.25, 0.5);
+  const crateGlow = new THREE.Mesh(track(new THREE.BoxGeometry(11.5, 4.5, 6.8)), crateGlowMat);
+  crateGlow.position.set(2.4, 2.25, 0.2);
+  crateStack.add(c1, c2, crateGlow);
+  group.add(crateStack);
+
+  // Fortified Perimeter Wall Segments with wide open entry gates (North/South/East/West)
+  const wallGeo = track(new THREE.BoxGeometry(26, 4.6, 2.4));
+  const corners: Array<[number, number, number]> = [
+    [28, 28, Math.PI / 4],
+    [-28, 28, -Math.PI / 4],
+    [28, -28, -Math.PI / 4],
+    [-28, -28, Math.PI / 4],
+  ];
+  for (const [cx, cz, ry] of corners) {
+    const w = new THREE.Mesh(wallGeo, concreteMat);
+    w.position.set(cx, 2.3, cz);
+    w.rotation.y = ry;
+    w.castShadow = true;
+    w.receiveShadow = true;
+    group.add(w);
+  }
+
+  // Automated Base Defense / Anti-Air Turret (flips teams when captured!)
+  const turretBase = new THREE.Mesh(track(new THREE.CylinderGeometry(3.2, 4.2, 3.2, 10)), concreteMat);
+  turretBase.position.set(-14, 1.6, 20);
+  group.add(turretBase);
+
+  const turretPivot = new THREE.Group();
+  turretPivot.position.set(-14, 3.8, 20);
+  const turretHead = new THREE.Mesh(track(new THREE.BoxGeometry(4.2, 2.6, 4.8)), darkMetalMat);
+  turretHead.position.y = 1.2;
+  turretPivot.add(turretHead);
+  for (const s of [-0.9, 0.9]) {
+    const barrel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.34, 6.8, 8)), darkMetalMat);
+    barrel.rotation.x = Math.PI / 2 - 0.25;
+    barrel.position.set(s, 1.8, -3.2);
+    turretPivot.add(barrel);
+  }
+  group.add(turretPivot);
+
+  const turretWorldPos = new THREE.Vector3(x - 14, groundY + 5.5, z + 20);
+
+  const setOwnerVisual = (owner: Faction | 'neutral') => {
+    const hex = owner === 'ally' ? 0x38bdf8 : owner === 'enemy' ? 0xef4444 : 0xfbbf24;
+    flagMat.color.setHex(hex);
+    flagMat.emissive.setHex(hex);
+    beaconMat.color.setHex(hex);
+    crateGlowMat.color.setHex(hex);
+  };
+
+  return {
+    group,
+    radarDish,
+    turretPivot,
+    flagMesh,
+    beaconLight,
+    crateGlow,
+    turretWorldPos,
+    turretCooldown: 1.0,
+    setOwnerVisual,
+    dispose: () => {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}

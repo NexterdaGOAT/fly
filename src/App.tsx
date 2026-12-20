@@ -1,0 +1,930 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Award, Car, Globe, Home, Plane, RotateCcw, User } from 'lucide-react';
+import { FlightViewport, type FlightViewportActions } from './components/FlightViewport';
+import { FlightHud } from './components/FlightHud';
+import { ControlDock } from './components/ControlDock';
+import { MenuOverlay } from './components/MenuOverlay';
+import { WorldMapModal } from './components/WorldMapModal';
+import { ArmoryModal } from './components/ArmoryModal';
+import { MobileControls, type TouchInputState } from './components/MobileControls';
+import type {
+  AircraftId,
+  CameraMode,
+  FlightPhase,
+  FlightTelemetry,
+  SimControlState,
+  SpawnId,
+} from './sim/types';
+import {
+  DEFAULT_COMBAT_TELEMETRY,
+  type CombatTelemetry,
+  type KillEvent,
+  type PlayMode,
+} from './sim/combatTypes';
+import { CONTINENTS, CONTINENT_MAP, type ContinentId } from './sim/continents';
+import {
+  LIVERIES,
+  MEDAL_DEFS,
+  UPGRADE_DEFS,
+  applyMissionProgress,
+  createDefaultCareer,
+  createInitialMissions,
+  getArmoryMultipliers,
+  getKillRewards,
+  getRankInfo,
+  getUpgradeCost,
+  type CareerStats,
+  type LiveryId,
+  type UpgradeKey,
+} from './sim/progression';
+
+const CAMERA_CYCLE: CameraMode[] = ['chase', 'cockpit', 'wing', 'orbit', 'tower'];
+const CAMPAIGN_STORAGE_KEY = 'skyline_world_campaign_v1';
+const CAREER_STORAGE_KEY = 'skyline_career_v1';
+
+interface CampaignState {
+  activeContinent: ContinentId;
+  conquered: ContinentId[];
+  totalKills: number;
+  totalBasesCaptured: number;
+}
+
+function loadCampaign(): CampaignState {
+  try {
+    const raw = localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CampaignState>;
+      const validIds = new Set(CONTINENTS.map((c) => c.id));
+      const conquered = Array.isArray(parsed.conquered)
+        ? parsed.conquered.filter((id): id is ContinentId => validIds.has(id))
+        : [];
+      const activeContinent =
+        parsed.activeContinent && validIds.has(parsed.activeContinent)
+          ? parsed.activeContinent
+          : 'north_america';
+      return {
+        activeContinent,
+        conquered,
+        totalKills: typeof parsed.totalKills === 'number' ? parsed.totalKills : 0,
+        totalBasesCaptured: typeof parsed.totalBasesCaptured === 'number' ? parsed.totalBasesCaptured : 0,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    activeContinent: 'north_america',
+    conquered: [],
+    totalKills: 0,
+    totalBasesCaptured: 0,
+  };
+}
+
+function loadCareer(campaign: CampaignState): CareerStats {
+  const base = createDefaultCareer();
+  try {
+    const raw = localStorage.getItem(CAREER_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CareerStats>;
+      const merged: CareerStats = {
+        ...base,
+        ...parsed,
+        upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
+        ownedLiveries: Array.isArray(parsed.ownedLiveries) && parsed.ownedLiveries.length > 0 ? parsed.ownedLiveries : ['azure'],
+        medals: Array.isArray(parsed.medals) ? parsed.medals : [],
+        missions: Array.isArray(parsed.missions) && parsed.missions.length === 3 ? parsed.missions : createInitialMissions(parsed.warTier || 1),
+      };
+      return merged;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  // Seed career with any existing campaign progress for returning players
+  return {
+    ...base,
+    totalKills: campaign.totalKills,
+    totalBasesCaptured: campaign.totalBasesCaptured,
+    xp: campaign.totalKills * 30 + campaign.totalBasesCaptured * 60 + campaign.conquered.length * 140,
+    credits: campaign.totalKills * 22 + campaign.totalBasesCaptured * 45 + campaign.conquered.length * 120,
+  };
+}
+
+const DEFAULT_TELEMETRY: FlightTelemetry = {
+  airspeedKts: 0,
+  groundSpeedKts: 0,
+  altitudeFt: 98,
+  aglFt: 0,
+  headingDeg: 0,
+  pitchDeg: 0,
+  rollDeg: 0,
+  verticalSpeedFpm: 0,
+  throttle: 0,
+  flaps: 0,
+  gearDown: true,
+  braking: false,
+  stalling: false,
+  onGround: true,
+  autopilot: false,
+  apAltitudeFt: 1500,
+  apHeadingDeg: 0,
+  posX: 0,
+  posZ: 820,
+  gForce: 1.0,
+  angleOfAttackDeg: 0,
+  nearestAirportIcao: 'KSLV',
+  nearestAirportDistNm: 0.4,
+  nearestAirportBearingDeg: 0,
+  ilsDeviation: 0,
+  glideDeviation: 0,
+  waypointsPassed: 0,
+  totalWaypoints: 9,
+  nextWaypointDistNm: 1.2,
+  nextWaypointBearingDeg: 0,
+  lastLandingMessage: null,
+  lastLandingSeverity: null,
+  crashReason: null,
+  windSpeedKts: 10,
+  windDirDeg: 300,
+  trim: 0,
+};
+
+function loadInitialState(): SimControlState {
+  try {
+    const raw = localStorage.getItem('skyline_flight_prefs');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SimControlState>;
+      return {
+        aircraft: parsed.aircraft || 'falcon',
+        playMode: parsed.playMode || 'air',
+        camera: parsed.camera || 'chase',
+        weather: parsed.weather || 'fair',
+        timeOfDay: typeof parsed.timeOfDay === 'number' ? parsed.timeOfDay : 10.2,
+        muted: Boolean(parsed.muted),
+        paused: false,
+        hudVisible: parsed.hudVisible !== false,
+        mapVisible: parsed.mapVisible !== false,
+        waypointsEnabled: parsed.waypointsEnabled !== false,
+        mouseYoke: false,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    aircraft: 'falcon',
+    playMode: 'air',
+    camera: 'chase',
+    weather: 'fair',
+    timeOfDay: 10.2,
+    muted: false,
+    paused: false,
+    hudVisible: true,
+    mapVisible: true,
+    waypointsEnabled: true,
+    mouseYoke: false,
+  };
+}
+
+export default function App() {
+  const [simState, setSimState] = useState<SimControlState>(loadInitialState);
+  const [campaign, setCampaign] = useState<CampaignState>(loadCampaign);
+  const [career, setCareer] = useState<CareerStats>(() => loadCareer(loadCampaign()));
+  const [worldMapOpen, setWorldMapOpen] = useState(false);
+  const [armoryOpen, setArmoryOpen] = useState(false);
+  const [phase, setPhase] = useState<FlightPhase>('menu');
+  const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
+  const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
+  const [combat, setCombat] = useState<CombatTelemetry>(DEFAULT_COMBAT_TELEMETRY);
+  const [crashReason, setCrashReason] = useState<string | null>(null);
+  const [careerBanner, setCareerBanner] = useState<string | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState(() =>
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0)
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    const onChange = () => setIsTouchDevice(mq.matches || navigator.maxTouchPoints > 0);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const actionsRef = useRef<FlightViewportActions | null>(null);
+  const victoryRecordedRef = useRef(false);
+  const bannerTimerRef = useRef<number | null>(null);
+  const battleModesKilledRef = useRef<Set<PlayMode>>(new Set());
+
+  const showCareerBanner = useCallback((msg: string) => {
+    setCareerBanner(msg);
+    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+  }, []);
+
+  // Persist user preferences, campaign, and lifetime career stats
+  useEffect(() => {
+    try {
+      const { paused: _paused, mouseYoke: _yoke, ...persist } = simState;
+      localStorage.setItem('skyline_flight_prefs', JSON.stringify(persist));
+    } catch {
+      // ignore storage errors
+    }
+  }, [simState]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(campaign));
+    } catch {
+      // ignore storage errors
+    }
+  }, [campaign]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify(career));
+    } catch {
+      // ignore storage errors
+    }
+  }, [career]);
+
+  // Apply career rewards, mission updates, rank-ups, and medals atomically
+  const applyCareerUpdate = useCallback(
+    (
+      updater: (prev: CareerStats) => {
+        next: CareerStats;
+        xpAdd: number;
+        crAdd: number;
+        missionEvent?: { mode?: PlayMode; kind?: 'kill' | 'base' | 'boss' | 'win' | 'streak'; value?: number }[];
+      }
+    ) => {
+      setCareer((prev) => {
+        const prevLevel = getRankInfo(prev.xp).level;
+        const { next: draft, xpAdd, crAdd, missionEvent } = updater(prev);
+        const mult = getArmoryMultipliers(draft.upgrades).rewardMult;
+        let bonusXp = Math.round(xpAdd * mult);
+        let bonusCr = Math.round(crAdd * mult);
+        let missions = draft.missions;
+        let missionsCompleted = draft.missionsCompleted;
+        const notices: string[] = [];
+
+        if (missionEvent) {
+          for (const ev of missionEvent) {
+            const res = applyMissionProgress(missions, ev, draft.warTier);
+            missions = res.nextMissions;
+            for (const c of res.completed) {
+              missionsCompleted++;
+              bonusXp += c.rewardXp;
+              bonusCr += c.rewardCredits;
+              notices.push(`Contract Complete: ${c.title} (+${c.rewardCredits} CR)`);
+            }
+          }
+        }
+
+        let updated: CareerStats = {
+          ...draft,
+          xp: draft.xp + bonusXp,
+          credits: draft.credits + bonusCr,
+          missions,
+          missionsCompleted,
+        };
+
+        const tripleThreat = battleModesKilledRef.current.size >= 3;
+        const newMedals: string[] = [];
+        for (const med of MEDAL_DEFS) {
+          if (!updated.medals.includes(med.id) && med.condition(updated, { tripleThreat })) {
+            newMedals.push(med.id);
+            updated = {
+              ...updated,
+              xp: updated.xp + med.rewardXp,
+              credits: updated.credits + med.rewardCredits,
+              medals: [...updated.medals, med.id],
+            };
+            notices.push(`Medal Earned: ${med.name} (+${med.rewardCredits} CR)`);
+          }
+        }
+
+        const nextRank = getRankInfo(updated.xp);
+        if (nextRank.level > prevLevel) {
+          actionsRef.current?.playFanfare('level');
+          showCareerBanner(`Promoted to Lv.${nextRank.level} ${nextRank.title}!`);
+        } else if (newMedals.length > 0 || notices.length > 0) {
+          actionsRef.current?.playFanfare('medal');
+          showCareerBanner(notices[0]);
+        }
+        return updated;
+      });
+    },
+    [showCareerBanner]
+  );
+
+  // Automatically record continent conquest on victory
+  useEffect(() => {
+    if (combat.battleResult === 'victory' && !victoryRecordedRef.current) {
+      victoryRecordedRef.current = true;
+      const prevConquered = campaign.conquered;
+      const isNewContinent = !prevConquered.includes(campaign.activeContinent);
+      const nextCount = isNewContinent ? prevConquered.length + 1 : prevConquered.length;
+      const completedSweep = isNewContinent && nextCount >= CONTINENTS.length;
+
+      setCampaign((prev) => ({
+        ...prev,
+        conquered: prev.conquered.includes(prev.activeContinent)
+          ? prev.conquered
+          : [...prev.conquered, prev.activeContinent],
+        totalKills: prev.totalKills + combat.kills,
+      }));
+
+      applyCareerUpdate((prev) => ({
+        next: {
+          ...prev,
+          totalWins: prev.totalWins + 1,
+          worldSweeps: completedSweep ? prev.worldSweeps + 1 : prev.worldSweeps,
+        },
+        xpAdd: completedSweep ? 650 : 220,
+        crAdd: completedSweep ? 550 : 180,
+        missionEvent: [{ kind: 'win' }],
+      }));
+    } else if (!combat.battleResult) {
+      victoryRecordedRef.current = false;
+    }
+  }, [combat.battleResult, combat.kills, campaign.conquered, campaign.activeContinent, applyCareerUpdate]);
+
+  const updateState = useCallback((patch: Partial<SimControlState>) => {
+    setSimState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleActionsReady = useCallback((actions: FlightViewportActions) => {
+    actionsRef.current = actions;
+    actions.setCampaignBases(campaign.totalBasesCaptured);
+    actions.setWarTier(career.warTier);
+    actions.setArmoryMultipliers(getArmoryMultipliers(career.upgrades));
+    const liv = LIVERIES.find((l) => l.id === career.activeLivery) || LIVERIES[0];
+    actions.setLiveryHex(liv.accentHex);
+    const c = CONTINENT_MAP[campaign.activeContinent];
+    actions.loadContinent(c.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAllyBaseCaptured = useCallback(() => {
+    setCampaign((prev) => {
+      const nextTotal = prev.totalBasesCaptured + 1;
+      actionsRef.current?.setCampaignBases(nextTotal);
+      return { ...prev, totalBasesCaptured: nextTotal };
+    });
+    applyCareerUpdate((prev) => ({
+      next: { ...prev, totalBasesCaptured: prev.totalBasesCaptured + 1 },
+      xpAdd: 95,
+      crAdd: 75,
+      missionEvent: [{ kind: 'base' }],
+    }));
+  }, [applyCareerUpdate]);
+
+  const handleKillEvents = useCallback(
+    (events: KillEvent[]) => {
+      for (const ke of events) {
+        battleModesKilledRef.current.add(ke.mode);
+      }
+      setCampaign((prev) => ({ ...prev, totalKills: prev.totalKills + events.length }));
+      applyCareerUpdate((prev) => {
+        let airKills = prev.airKills;
+        let carKills = prev.carKills;
+        let footKills = prev.footKills;
+        let bossKills = prev.bossKills;
+        let bestStreak = prev.bestStreak;
+        let xpAdd = 0;
+        let crAdd = 0;
+        const missionEvent: Array<{ mode?: PlayMode; kind?: 'kill' | 'base' | 'boss' | 'win' | 'streak'; value?: number }> = [];
+
+        for (const ke of events) {
+          if (ke.mode === 'air') airKills++;
+          else if (ke.mode === 'car') carKills++;
+          else footKills++;
+          if (ke.isBoss) {
+            bossKills++;
+            missionEvent.push({ kind: 'boss' });
+          }
+          if (ke.streak > bestStreak) bestStreak = ke.streak;
+          const r = getKillRewards(ke.kind, ke.isBoss, ke.streak);
+          xpAdd += r.xp;
+          crAdd += r.credits;
+          missionEvent.push({ kind: 'kill', mode: ke.mode });
+          missionEvent.push({ kind: 'streak', value: ke.streak });
+        }
+
+        return {
+          next: {
+            ...prev,
+            totalKills: prev.totalKills + events.length,
+            airKills,
+            carKills,
+            footKills,
+            bossKills,
+            bestStreak,
+          },
+          xpAdd,
+          crAdd,
+          missionEvent,
+        };
+      });
+    },
+    [applyCareerUpdate]
+  );
+
+  const handleBuyUpgrade = useCallback((key: UpgradeKey) => {
+    const def = UPGRADE_DEFS.find((d) => d.key === key);
+    if (!def) return;
+    setCareer((prev) => {
+      const cur = prev.upgrades[key] || 0;
+      if (cur >= def.maxLevel) return prev;
+      const cost = getUpgradeCost(def, cur);
+      if (prev.credits < cost) return prev;
+      const nextUpgrades = { ...prev.upgrades, [key]: cur + 1 };
+      actionsRef.current?.setArmoryMultipliers(getArmoryMultipliers(nextUpgrades));
+      actionsRef.current?.playFanfare('medal');
+      return {
+        ...prev,
+        credits: prev.credits - cost,
+        upgrades: nextUpgrades,
+      };
+    });
+  }, []);
+
+  const handleSelectOrBuyLivery = useCallback((id: LiveryId) => {
+    const liv = LIVERIES.find((l) => l.id === id);
+    if (!liv) return;
+    setCareer((prev) => {
+      if (prev.ownedLiveries.includes(id)) {
+        actionsRef.current?.setLiveryHex(liv.accentHex);
+        return { ...prev, activeLivery: id };
+      }
+      if (prev.credits < liv.cost) return prev;
+      actionsRef.current?.setLiveryHex(liv.accentHex);
+      actionsRef.current?.playFanfare('medal');
+      return {
+        ...prev,
+        credits: prev.credits - liv.cost,
+        ownedLiveries: [...prev.ownedLiveries, id],
+        activeLivery: id,
+      };
+    });
+  }, []);
+
+  const handleStartNextWarTier = useCallback(() => {
+    victoryRecordedRef.current = false;
+    battleModesKilledRef.current.clear();
+    const nextTier = career.warTier + 1;
+    setCareer((prev) => ({
+      ...prev,
+      warTier: nextTier,
+      missions: createInitialMissions(nextTier),
+    }));
+    setCampaign((prev) => ({
+      ...prev,
+      activeContinent: 'north_america',
+      conquered: [],
+    }));
+    const def = CONTINENT_MAP.north_america;
+    setSimState((prev) => ({ ...prev, weather: def.weather, timeOfDay: def.timeOfDay, paused: false }));
+    actionsRef.current?.setWarTier(nextTier);
+    actionsRef.current?.loadContinent('north_america');
+    setWorldMapOpen(false);
+    setPhase('flying');
+    showCareerBanner(`War Tier ${nextTier} Started — Stronger Enemies, Bigger Rewards!`);
+  }, [career.warTier, showCareerBanner]);
+
+  const handleTelemetry = useCallback((t: FlightTelemetry) => setTelemetry(t), []);
+  const handleCombatTelemetry = useCallback((ct: CombatTelemetry) => setCombat(ct), []);
+
+  const handleCrash = useCallback((reason: string) => {
+    setCrashReason(reason);
+    setPhase('crashed');
+  }, []);
+
+  const handleCameraCycle = useCallback(() => {
+    setSimState((prev) => {
+      const idx = CAMERA_CYCLE.indexOf(prev.camera);
+      return { ...prev, camera: CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length] };
+    });
+  }, []);
+
+  const handleModeSwitch = useCallback((mode: PlayMode) => {
+    setSimState((prev) => ({ ...prev, playMode: mode, paused: false }));
+    actionsRef.current?.setMode(mode);
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    setSimState((prev) => ({ ...prev, paused: !prev.paused }));
+  }, []);
+
+  const handleToggleHud = useCallback(() => {
+    setSimState((prev) => ({ ...prev, hudVisible: !prev.hudVisible }));
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setSimState((prev) => ({ ...prev, muted: !prev.muted }));
+  }, []);
+
+  const handleSelectContinent = useCallback((id: ContinentId) => {
+    const def = CONTINENT_MAP[id];
+    setCampaign((prev) => ({ ...prev, activeContinent: id }));
+    setSimState((prev) => ({
+      ...prev,
+      weather: def.weather,
+      timeOfDay: def.timeOfDay,
+      paused: false,
+    }));
+    victoryRecordedRef.current = false;
+    battleModesKilledRef.current.clear();
+    actionsRef.current?.loadContinent(id);
+    setCrashReason(null);
+    setPhase('flying');
+  }, []);
+
+  const handleSpawn = useCallback((spawnId: SpawnId, aircraftOverride?: AircraftId) => {
+    setSelectedSpawn(spawnId);
+    setCrashReason(null);
+    setSimState((prev) => ({ ...prev, paused: false }));
+    actionsRef.current?.spawn(spawnId, aircraftOverride);
+    setPhase('flying');
+  }, []);
+
+  const handleMenuAircraft = useCallback(
+    (id: AircraftId) => {
+      setSimState((prev) => ({ ...prev, aircraft: id }));
+      actionsRef.current?.spawn(selectedSpawn, id);
+    },
+    [selectedSpawn]
+  );
+
+  const handleStart = useCallback(() => {
+    actionsRef.current?.unlockAudio();
+    const def = CONTINENT_MAP[campaign.activeContinent];
+    setSimState((prev) => ({
+      ...prev,
+      weather: def.weather,
+      timeOfDay: def.timeOfDay,
+      paused: false,
+    }));
+    const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
+    setSelectedSpawn(spawnForMode);
+    battleModesKilledRef.current.clear();
+    actionsRef.current?.loadContinent(def.id);
+    actionsRef.current?.setMode(simState.playMode);
+    setCrashReason(null);
+    victoryRecordedRef.current = false;
+    setPhase('flying');
+  }, [campaign.activeContinent, simState.playMode]);
+
+  const handleRespawn = useCallback((mode: PlayMode) => {
+    setCrashReason(null);
+    setSimState((prev) => ({ ...prev, playMode: mode, paused: false }));
+    actionsRef.current?.respawnPlayer(mode);
+    setPhase('flying');
+  }, []);
+
+  const handleResetBattle = useCallback(() => {
+    setCrashReason(null);
+    victoryRecordedRef.current = false;
+    battleModesKilledRef.current.clear();
+    setSimState((prev) => ({ ...prev, paused: false }));
+    actionsRef.current?.loadContinent(campaign.activeContinent);
+    setPhase('flying');
+  }, [campaign.activeContinent]);
+
+  const handleResetCampaign = useCallback(() => {
+    victoryRecordedRef.current = false;
+    battleModesKilledRef.current.clear();
+    setCampaign({
+      activeContinent: 'north_america',
+      conquered: [],
+      totalKills: 0,
+      totalBasesCaptured: 0,
+    });
+    const def = CONTINENT_MAP.north_america;
+    setSimState((prev) => ({ ...prev, weather: def.weather, timeOfDay: def.timeOfDay }));
+    actionsRef.current?.setCampaignBases(0);
+    actionsRef.current?.loadContinent('north_america');
+  }, []);
+
+  const handleTouchInput = useCallback((patch: Partial<TouchInputState>) => {
+    actionsRef.current?.setTouchInput(patch);
+  }, []);
+
+  const activeDef = CONTINENT_MAP[campaign.activeContinent];
+  const nextUnconquered = CONTINENTS.find((c) => !campaign.conquered.includes(c.id));
+  const worldDominated = campaign.conquered.length >= CONTINENTS.length;
+  const rank = getRankInfo(career.xp);
+  const rankLabel = `Lv.${rank.level} ${rank.title}`;
+  const topMission = career.missions[0] || null;
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#09111c]">
+      <FlightViewport
+        simState={simState}
+        phase={phase}
+        initialSpawn={selectedSpawn}
+        onTelemetry={handleTelemetry}
+        onCombatTelemetry={handleCombatTelemetry}
+        onAllyBaseCaptured={handleAllyBaseCaptured}
+        onKillEvents={handleKillEvents}
+        onCrash={handleCrash}
+        onCameraCycle={handleCameraCycle}
+        onModeSwitch={handleModeSwitch}
+        onTogglePause={handleTogglePause}
+        onToggleHud={handleToggleHud}
+        onToggleMute={handleToggleMute}
+        onActionsReady={handleActionsReady}
+      />
+
+      {phase === 'menu' && (
+        <MenuOverlay
+          aircraft={simState.aircraft}
+          playMode={simState.playMode}
+          spawn={selectedSpawn}
+          weather={simState.weather}
+          timeOfDay={simState.timeOfDay}
+          activeContinentName={activeDef.name}
+          conqueredCount={campaign.conquered.length}
+          rankLabel={rankLabel}
+          credits={career.credits}
+          warTier={career.warTier}
+          onOpenWorldMap={() => setWorldMapOpen(true)}
+          onOpenArmory={() => setArmoryOpen(true)}
+          onSelectAircraft={handleMenuAircraft}
+          onSelectMode={(mode) => {
+            setSimState((prev) => ({ ...prev, playMode: mode }));
+            actionsRef.current?.setMode(mode);
+          }}
+          onSelectSpawn={(id) => {
+            setSelectedSpawn(id);
+            actionsRef.current?.spawn(id);
+          }}
+          onSelectWeather={(weather) => updateState({ weather })}
+          onChangeTime={(timeOfDay) => updateState({ timeOfDay })}
+          onStart={handleStart}
+        />
+      )}
+
+      {phase === 'flying' && (
+        <>
+          <FlightHud
+            telemetry={telemetry}
+            combat={combat}
+            aircraftId={simState.aircraft}
+            visible={simState.hudVisible}
+            mapVisible={simState.mapVisible}
+            waypointsEnabled={simState.waypointsEnabled}
+            careerBanner={careerBanner}
+            topMission={topMission}
+            onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
+          />
+
+          <ControlDock
+            state={simState}
+            throttle={telemetry.throttle}
+            autopilot={telemetry.autopilot}
+            onChangeState={updateState}
+            onModeSwitch={handleModeSwitch}
+            onSpawn={(sp) => handleSpawn(sp)}
+            onResetBattle={handleResetBattle}
+            onThrottleChange={(t) => actionsRef.current?.setThrottle(t)}
+            onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
+            onToggleGear={() => actionsRef.current?.toggleGear()}
+            onCycleFlaps={() => actionsRef.current?.cycleFlaps(telemetry.flaps >= 2 ? -2 : 1)}
+          />
+
+          {isTouchDevice && !simState.paused && !combat.battleResult && !worldMapOpen && !armoryOpen && (
+            <MobileControls
+              mode={simState.playMode}
+              missileReady={combat.missileReady}
+              onChangeInput={handleTouchInput}
+              onModeSwitch={handleModeSwitch}
+            />
+          )}
+
+          {/* Top-Left Navigation: Menu, World Map, Command HQ */}
+          <div
+            className="fixed z-20 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-[44vw] sm:max-w-none"
+            style={{
+              top: 'max(10px, env(safe-area-inset-top))',
+              left: 'max(10px, env(safe-area-inset-left))',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSimState((prev) => ({ ...prev, paused: false }));
+                setPhase('menu');
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:text-white cursor-pointer"
+              style={{ background: 'rgba(10, 18, 28, 0.78)' }}
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>Menu</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSimState((prev) => ({ ...prev, paused: true }));
+                setWorldMapOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-sky-400/40 text-xs font-medium text-sky-200 hover:text-white cursor-pointer"
+              style={{ background: 'rgba(10, 18, 28, 0.82)' }}
+            >
+              <Globe className="w-3.5 h-3.5 text-sky-400" />
+              <span>{activeDef.name} ({campaign.conquered.length}/7)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSimState((prev) => ({ ...prev, paused: true }));
+                setArmoryOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-400/40 text-xs font-medium text-amber-200 hover:text-white cursor-pointer"
+              style={{ background: 'rgba(10, 18, 28, 0.82)' }}
+            >
+              <Award className="w-3.5 h-3.5 text-amber-300" />
+              <span>HQ · {career.credits} CR</span>
+            </button>
+          </div>
+
+          {combat.battleResult && !worldMapOpen && !armoryOpen && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/58 p-4">
+              <div
+                className={`rounded-xl border px-8 py-6 text-center max-w-md shadow-2xl ${
+                  combat.battleResult === 'victory' ? 'border-sky-400/60' : 'border-red-400/60'
+                }`}
+                style={{ background: 'rgba(10, 18, 28, 0.96)' }}
+              >
+                <h2 className="font-display text-3xl font-bold text-white">
+                  {worldDominated && combat.battleResult === 'victory'
+                    ? 'World Dominated!'
+                    : combat.battleResult === 'victory'
+                      ? `${activeDef.name} Secured`
+                      : 'Theater Lost'}
+                </h2>
+                <p className="text-sm text-slate-300 mt-2">
+                  {worldDominated && combat.battleResult === 'victory'
+                    ? `All 7 continents secured on War Tier ${career.warTier}.`
+                    : `${campaign.conquered.length}/7 Continents · ${combat.kills} KO · ${rankLabel}`}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
+                  {worldDominated && combat.battleResult === 'victory' ? (
+                    <button
+                      type="button"
+                      onClick={handleStartNextWarTier}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm cursor-pointer"
+                    >
+                      <Award className="w-4 h-4" />
+                      Start War Tier {career.warTier + 1}
+                    </button>
+                  ) : combat.battleResult === 'victory' && nextUnconquered ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectContinent(nextUnconquered.id)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                    >
+                      <Globe className="w-4 h-4" />
+                      Invade {nextUnconquered.name}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleResetBattle}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      Retry Battle
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setArmoryOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-amber-400/40 text-amber-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    Command HQ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorldMapOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/20 text-slate-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    World Map
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {simState.paused && !combat.battleResult && !worldMapOpen && !armoryOpen && (
+            <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/45">
+              <div
+                className="rounded-xl border border-white/15 px-8 py-6 text-center shadow-2xl"
+                style={{ background: 'rgba(10, 18, 28, 0.94)' }}
+              >
+                <h2 className="font-display text-2xl font-bold text-white">Battle paused</h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  {activeDef.name} · War Tier {career.warTier} · {combat.kills} KO · {rankLabel}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
+                  <button
+                    type="button"
+                    onClick={() => updateState({ paused: false })}
+                    className="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setArmoryOpen(true)}
+                    className="px-4 py-2 rounded-lg border border-amber-400/40 text-amber-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    Command HQ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorldMapOpen(true)}
+                    className="px-4 py-2 rounded-lg border border-sky-400/40 text-sky-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    World Map
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {worldMapOpen && (
+        <WorldMapModal
+          conquered={campaign.conquered}
+          activeContinent={campaign.activeContinent}
+          totalKills={campaign.totalKills}
+          totalBasesCaptured={campaign.totalBasesCaptured}
+          warTier={career.warTier}
+          worldSweeps={career.worldSweeps}
+          onSelectContinent={(id) => {
+            handleSelectContinent(id);
+            setWorldMapOpen(false);
+          }}
+          onStartNextWarTier={handleStartNextWarTier}
+          onClose={() => {
+            setWorldMapOpen(false);
+            if (phase === 'flying' && !combat.battleResult && !armoryOpen) {
+              setSimState((prev) => ({ ...prev, paused: false }));
+            }
+          }}
+          onResetCampaign={handleResetCampaign}
+        />
+      )}
+
+      {armoryOpen && (
+        <ArmoryModal
+          career={career}
+          onBuyUpgrade={handleBuyUpgrade}
+          onSelectOrBuyLivery={handleSelectOrBuyLivery}
+          onClose={() => {
+            setArmoryOpen(false);
+            if (phase === 'flying' && !combat.battleResult && !worldMapOpen) {
+              setSimState((prev) => ({ ...prev, paused: false }));
+            }
+          }}
+        />
+      )}
+
+      {phase === 'crashed' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
+          <div
+            className="rounded-xl border border-red-400/40 px-8 py-6 text-center max-w-md shadow-2xl"
+            style={{ background: 'rgba(14, 16, 24, 0.95)' }}
+          >
+            <h2 className="font-display text-2xl font-bold text-white">Redeploy</h2>
+            <p className="text-sm text-red-200 mt-2">{crashReason || 'Unit lost in combat.'}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-6">
+              <button
+                type="button"
+                onClick={() => handleRespawn('air')}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+              >
+                <Plane className="w-4 h-4" /> Air
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRespawn('car')}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
+              >
+                <Car className="w-4 h-4" /> Car
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRespawn('foot')}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
+              >
+                <User className="w-4 h-4" /> On Foot
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
