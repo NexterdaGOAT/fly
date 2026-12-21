@@ -35,6 +35,9 @@ export interface ActiveBaseCapture {
   owner: Faction | 'neutral';
   progress: number; // -1..1
   inRepairZone: boolean;
+  raidAirDone: boolean;
+  raidCarDone: boolean;
+  raidFootDone: boolean;
 }
 
 export interface TargetProjection {
@@ -98,6 +101,10 @@ export interface CombatTelemetry {
   streakCount: number;
   streakTimer: number;
   comboLabel: string | null;
+  reloading: boolean;
+  exploreMode: boolean;
+  raidBonusReady: boolean;
+  nearestLandmark: string | null;
 }
 
 export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
@@ -145,4 +152,8 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   streakCount: 0,
   streakTimer: 0,
   comboLabel: null,
+  reloading: false,
+  exploreMode: false,
+  raidBonusReady: false,
+  nearestLandmark: null,
 };

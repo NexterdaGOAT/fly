@@ -11,6 +11,7 @@ export interface TouchInputState {
   action: boolean; // jump in foot, brake in car
   throttleUp: boolean;
   throttleDown: boolean;
+  ads: boolean;
 }
 
 export const EMPTY_TOUCH_INPUT: TouchInputState = {
@@ -22,6 +23,7 @@ export const EMPTY_TOUCH_INPUT: TouchInputState = {
   action: false,
   throttleUp: false,
   throttleDown: false,
+  ads: false,
 };
 
 interface MobileControlsProps {
@@ -68,7 +70,7 @@ export function MobileControls({
     onChangeInput({ moveX: 0, moveY: 0 });
   };
 
-  const holdButtonProps = (key: keyof Pick<TouchInputState, 'firePrimary' | 'fireSecondary' | 'boost' | 'action' | 'throttleUp' | 'throttleDown'>) => ({
+  const holdButtonProps = (key: keyof Pick<TouchInputState, 'firePrimary' | 'fireSecondary' | 'boost' | 'action' | 'throttleUp' | 'throttleDown' | 'ads'>) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -201,6 +203,16 @@ export function MobileControls({
                 <Flame className="w-3.5 h-3.5" />
                 {mode === 'car' ? 'BOOST' : 'RUN'}
               </button>
+              {mode === 'foot' && (
+                <button
+                  type="button"
+                  {...holdButtonProps('ads')}
+                  className="px-3 h-11 rounded-xl border border-amber-400/60 text-amber-200 font-display font-bold text-xs active:bg-amber-500/35 touch-none"
+                  style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                >
+                  ADS
+                </button>
+              )}
             </>
           )}
         </div>

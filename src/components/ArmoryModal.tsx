@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, Check, Coins, Shield, Sparkles, Star, Target, Wrench, X } from 'lucide-react';
+import { Award, Car, Check, Coins, Crosshair, Plane, Shield, Star, Target, UserCheck, Wrench, X } from 'lucide-react';
 import {
   LIVERIES,
   MEDAL_DEFS,
@@ -10,11 +10,23 @@ import {
   type LiveryId,
   type UpgradeKey,
 } from '../sim/progression';
+import {
+  DUTY_CATALOG,
+  PLANE_CATALOG,
+  VEHICLE_CATALOG,
+  WEAPON_CATALOG,
+} from '../sim/arsenal';
+
+type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'upgrades' | 'missions' | 'career';
 
 interface ArmoryModalProps {
   career: CareerStats;
   onBuyUpgrade: (key: UpgradeKey) => void;
   onSelectOrBuyLivery: (id: LiveryId) => void;
+  onSelectOrBuyWeapon: (id: string) => void;
+  onSelectOrBuyVehicle: (id: string) => void;
+  onSelectOrBuyPlane: (id: string) => void;
+  onSelectOrBuyDuty: (id: string) => void;
   onClose: () => void;
 }
 
@@ -22,35 +34,49 @@ export function ArmoryModal({
   career,
   onBuyUpgrade,
   onSelectOrBuyLivery,
+  onSelectOrBuyWeapon,
+  onSelectOrBuyVehicle,
+  onSelectOrBuyPlane,
+  onSelectOrBuyDuty,
   onClose,
 }: ArmoryModalProps) {
-  const [tab, setTab] = useState<'armory' | 'missions' | 'career'>('armory');
+  const [tab, setTab] = useState<HQTab>('weapons');
   const rank = getRankInfo(career.xp);
 
+  const tabs: Array<{ id: HQTab; label: string; icon: typeof Wrench }> = [
+    { id: 'weapons', label: 'Weapons (16)', icon: Crosshair },
+    { id: 'vehicles', label: 'Cars (16)', icon: Car },
+    { id: 'planes', label: 'Aircraft (16)', icon: Plane },
+    { id: 'duties', label: 'Duties (16)', icon: UserCheck },
+    { id: 'upgrades', label: 'Tech & Paint', icon: Wrench },
+    { id: 'missions', label: `Contracts (${career.missions.length})`, icon: Target },
+    { id: 'career', label: `Medals (${career.medals.length}/${MEDAL_DEFS.length})`, icon: Shield },
+  ];
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060c14]/88 p-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060c14]/90 p-3 sm:p-4">
       <div
-        className="w-full max-w-4xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-        style={{ background: 'rgba(10, 18, 28, 0.96)' }}
+        className="w-full max-w-5xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        style={{ background: 'rgba(10, 18, 28, 0.97)' }}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-white/10">
           <div className="flex items-center gap-3">
             <Award className="w-5 h-5 text-amber-300" />
             <div>
               <h2 className="font-display text-lg font-bold text-white leading-tight flex items-center gap-2">
-                <span>Command HQ</span>
+                <span>Command HQ & Arsenal</span>
                 <span className="font-mono-num text-[11px] font-semibold text-amber-300 border border-amber-400/40 rounded px-1.5 py-0.5">
                   War Tier {career.warTier}
                 </span>
               </h2>
               <p className="text-xs text-slate-300">
-                Lv.{rank.level} {rank.title} · {career.worldSweeps} World {career.worldSweeps === 1 ? 'Sweep' : 'Sweeps'} · {career.medals.length}/{MEDAL_DEFS.length} Medals
+                Lv.{rank.level} {rank.title} · 64 Earnable Gear & Duties · {career.worldSweeps} World Sweeps
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/12 font-mono-num text-sm font-semibold text-amber-200">
               <Coins className="w-4 h-4 text-amber-300" />
               {career.credits.toLocaleString()} CR
@@ -77,13 +103,9 @@ export function ArmoryModal({
           </span>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 px-5 py-2.5 border-b border-white/10">
-          {[
-            { id: 'armory' as const, label: 'Armory & Liveries', icon: Wrench },
-            { id: 'missions' as const, label: `Missions (${career.missions.length})`, icon: Target },
-            { id: 'career' as const, label: `Medals & Career (${career.medals.length}/${MEDAL_DEFS.length})`, icon: Shield },
-          ].map((item) => {
+        {/* Navigation Tabs (horizontally scrollable on mobile) */}
+        <div className="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/10 overflow-x-auto">
+          {tabs.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
@@ -91,7 +113,7 @@ export function ArmoryModal({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-sky-400 bg-sky-500/20 text-white'
                     : 'border-white/10 text-slate-300 hover:text-white hover:border-white/25'
@@ -104,46 +126,189 @@ export function ArmoryModal({
           })}
         </div>
 
-        {/* Content Body */}
-        <div className="p-5 overflow-y-auto flex-1">
-          {tab === 'armory' && (
+        {/* Body */}
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+          {tab === 'weapons' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {WEAPON_CATALOG.map((w) => {
+                const owned = career.ownedWeapons.includes(w.id);
+                const active = career.activeWeaponId === w.id;
+                const canAfford = career.credits >= w.cost;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    disabled={!owned && !canAfford}
+                    onClick={() => onSelectOrBuyWeapon(w.id)}
+                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/18 text-white'
+                        : owned
+                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                          : canAfford
+                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/5 text-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: w.swatch }} />
+                      <span className="font-mono-num text-[9px] text-slate-400">{w.category}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                    </div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
+                    <div className="font-mono-num text-[10px] text-slate-300">
+                      DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
+                    </div>
+                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${w.cost} CR`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'vehicles' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {VEHICLE_CATALOG.map((v) => {
+                const owned = career.ownedVehicles.includes(v.id);
+                const active = career.activeVehicleId === v.id;
+                const canAfford = career.credits >= v.cost;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    disabled={!owned && !canAfford}
+                    onClick={() => onSelectOrBuyVehicle(v.id)}
+                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/18 text-white'
+                        : owned
+                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                          : canAfford
+                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/5 text-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: v.swatch }} />
+                      <span className="font-mono-num text-[9px] text-slate-400">{v.category}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                    </div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{v.name}</div>
+                    <div className="font-mono-num text-[10px] text-slate-300">
+                      HP {160 + v.hpBonus} · SPD {Math.round(v.speedMult * 100)}% · SHL {Math.round(v.shellDmgMult * 100)}%
+                    </div>
+                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${v.cost} CR`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'planes' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {PLANE_CATALOG.map((p) => {
+                const owned = career.ownedPlanes.includes(p.id);
+                const active = career.activePlaneId === p.id;
+                const canAfford = career.credits >= p.cost;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={!owned && !canAfford}
+                    onClick={() => onSelectOrBuyPlane(p.id)}
+                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/18 text-white'
+                        : owned
+                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                          : canAfford
+                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/5 text-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: p.swatch }} />
+                      <span className="font-mono-num text-[9px] text-slate-400">{p.category}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                    </div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{p.name}</div>
+                    <div className="font-mono-num text-[10px] text-slate-300">
+                      HP {120 + p.hpBonus} · GUN {Math.round(p.gunDmgMult * 100)}% · MSL {Math.round(p.missileDmgMult * 100)}%
+                    </div>
+                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${p.cost} CR`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'duties' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {DUTY_CATALOG.map((d) => {
+                const owned = career.ownedDuties.includes(d.id);
+                const active = career.activeDutyId === d.id;
+                const canAfford = career.credits >= d.cost;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    disabled={!owned && !canAfford}
+                    onClick={() => onSelectOrBuyDuty(d.id)}
+                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/18 text-white'
+                        : owned
+                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                          : canAfford
+                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/5 text-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num text-[9px] text-sky-300">{d.category}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                    </div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{d.name}</div>
+                    <div className="text-[10px] text-slate-300">{d.perkSummary}</div>
+                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {active ? 'ACTIVE DUTY' : owned ? 'ASSIGN' : `${d.cost} CR`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'upgrades' && (
             <div className="flex flex-col gap-5">
-              {/* 5 Permanent Upgrade Tracks */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {UPGRADE_DEFS.map((def) => {
                   const lvl = career.upgrades[def.key] || 0;
                   const maxed = lvl >= def.maxLevel;
                   const cost = getUpgradeCost(def, lvl);
                   const canAfford = career.credits >= cost;
-
                   return (
-                    <div
-                      key={def.key}
-                      className="rounded-xl border border-white/12 bg-white/5 p-3.5 flex flex-col gap-2"
-                    >
+                    <div key={def.key} className="rounded-xl border border-white/12 bg-white/5 p-3.5 flex flex-col gap-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <h3 className="font-display font-semibold text-sm text-white">{def.name}</h3>
                           <p className="text-[11px] text-slate-400 mt-0.5">{def.desc}</p>
                         </div>
-                        <span className="font-mono-num text-[11px] text-sky-300 shrink-0">
-                          {def.perLevelLabel}
-                        </span>
+                        <span className="font-mono-num text-[11px] text-sky-300 shrink-0">{def.perLevelLabel}</span>
                       </div>
-
                       <div className="flex items-center justify-between gap-3 pt-1">
                         <div className="flex items-center gap-1">
                           {Array.from({ length: def.maxLevel }).map((_, i) => (
-                            <div
-                              key={i}
-                              className={`h-2 w-6 rounded-sm ${i < lvl ? 'bg-sky-400' : 'bg-white/12'}`}
-                            />
+                            <div key={i} className={`h-2 w-6 rounded-sm ${i < lvl ? 'bg-sky-400' : 'bg-white/12'}`} />
                           ))}
-                          <span className="font-mono-num text-[11px] text-slate-400 ml-1.5">
-                            {lvl}/{def.maxLevel}
-                          </span>
+                          <span className="font-mono-num text-[11px] text-slate-400 ml-1.5">{lvl}/{def.maxLevel}</span>
                         </div>
-
                         <button
                           type="button"
                           disabled={maxed || !canAfford}
@@ -163,46 +328,26 @@ export function ArmoryModal({
                   );
                 })}
               </div>
-
-              {/* Aircraft Squadron Liveries */}
               <div className="pt-3 border-t border-white/10">
-                <div className="flex items-center gap-2 mb-2.5">
-                  <Sparkles className="w-4 h-4 text-sky-300" />
-                  <h3 className="font-display font-semibold text-sm text-white">Squadron Liveries</h3>
-                </div>
+                <h3 className="font-display font-semibold text-sm text-white mb-2.5">Quick Paint Schemes</h3>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {LIVERIES.map((liv) => {
                     const owned = career.ownedLiveries.includes(liv.id);
                     const active = career.activeLivery === liv.id;
                     const canBuy = career.credits >= liv.cost;
-
                     return (
                       <button
                         key={liv.id}
                         type="button"
                         disabled={!owned && !canBuy}
                         onClick={() => onSelectOrBuyLivery(liv.id)}
-                        className={`rounded-lg border p-2.5 text-left cursor-pointer disabled:cursor-not-allowed transition-colors ${
-                          active
-                            ? 'border-sky-400 bg-sky-500/18 text-white'
-                            : owned
-                              ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
-                              : canBuy
-                                ? 'border-amber-400/40 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                                : 'border-white/10 bg-white/5 text-slate-500'
+                        className={`rounded-lg border p-2.5 text-left cursor-pointer disabled:cursor-not-allowed ${
+                          active ? 'border-sky-400 bg-sky-500/18 text-white' : owned ? 'border-white/15 bg-white/5 text-slate-200' : canBuy ? 'border-amber-400/40 bg-amber-500/10 text-amber-100' : 'border-white/10 bg-white/5 text-slate-500'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span
-                            className="w-5 h-5 rounded-full border border-white/30"
-                            style={{ backgroundColor: liv.swatch }}
-                          />
-                          {active && <Check className="w-3.5 h-3.5 text-sky-300" />}
-                        </div>
-                        <div className="text-[11px] font-semibold leading-tight">{liv.name}</div>
-                        <div className="font-mono-num text-[10px] text-slate-400 mt-0.5">
-                          {active ? 'Equipped' : owned ? 'Owned' : liv.unlockNote}
-                        </div>
+                        <span className="w-4 h-4 rounded-full block mb-1" style={{ backgroundColor: liv.swatch }} />
+                        <div className="text-[11px] font-semibold">{liv.name}</div>
+                        <div className="font-mono-num text-[10px] text-slate-400">{active ? 'Active' : owned ? 'Owned' : liv.unlockNote}</div>
                       </button>
                     );
                   })}
@@ -213,42 +358,28 @@ export function ArmoryModal({
 
           {tab === 'missions' && (
             <div className="flex flex-col gap-3">
-              <p className="text-xs text-slate-400">
-                Active tactical contracts automatically pay out Credits & XP and rotate in new bounties as you finish them.
-              </p>
               {career.missions.map((m) => {
                 const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
                 return (
-                  <div
-                    key={m.id}
-                    className="rounded-xl border border-white/12 bg-white/5 p-4 flex flex-col gap-2"
-                  >
+                  <div key={m.id} className="rounded-xl border border-white/12 bg-white/5 p-4 flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="font-display font-semibold text-sm text-white">{m.title}</h3>
-                      <span className="font-mono-num text-xs text-amber-300 shrink-0">
-                        +{m.rewardCredits} CR · +{m.rewardXp} XP
-                      </span>
+                      <span className="font-mono-num text-xs text-amber-300 shrink-0">+{m.rewardCredits} CR · +{m.rewardXp} XP</span>
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="flex-1 h-2 rounded-full bg-white/12 overflow-hidden">
-                        <div className="h-full bg-amber-400 transition-all duration-200" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-amber-400" style={{ width: `${pct}%` }} />
                       </div>
-                      <span className="font-mono-num text-xs text-slate-300 w-12 text-right">
-                        {m.progress}/{m.target}
-                      </span>
+                      <span className="font-mono-num text-xs text-slate-300 w-12 text-right">{m.progress}/{m.target}</span>
                     </div>
                   </div>
                 );
               })}
-              <div className="text-[11px] text-slate-400 pt-1">
-                Total Contracts Completed: <strong className="text-white font-mono-num">{career.missionsCompleted}</strong>
-              </div>
             </div>
           )}
 
           {tab === 'career' && (
             <div className="flex flex-col gap-4">
-              {/* Career Stats Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {[
                   { label: 'Total Kills', value: career.totalKills },
@@ -257,7 +388,7 @@ export function ArmoryModal({
                   { label: 'Boss Aces Down', value: career.bossKills },
                   { label: 'Air Kills', value: career.airKills },
                   { label: 'Car Kills', value: career.carKills },
-                  { label: 'Foot Kills', value: career.footKills },
+                  { label: 'FPS Foot Kills', value: career.footKills },
                   { label: 'Theater Wins', value: career.totalWins },
                 ].map((st) => (
                   <div key={st.label} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2.5">
@@ -266,31 +397,15 @@ export function ArmoryModal({
                   </div>
                 ))}
               </div>
-
-              {/* Medals Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {MEDAL_DEFS.map((med) => {
                   const unlocked = career.medals.includes(med.id);
                   return (
-                    <div
-                      key={med.id}
-                      className={`rounded-lg border p-3 flex items-start gap-2.5 ${
-                        unlocked
-                          ? 'border-amber-400/55 bg-amber-500/12'
-                          : 'border-white/10 bg-white/5 opacity-60'
-                      }`}
-                    >
-                      <Star
-                        className={`w-4 h-4 shrink-0 mt-0.5 ${
-                          unlocked ? 'text-amber-300 fill-amber-300' : 'text-slate-500'
-                        }`}
-                      />
+                    <div key={med.id} className={`rounded-lg border p-3 flex items-start gap-2.5 ${unlocked ? 'border-amber-400/55 bg-amber-500/12' : 'border-white/10 bg-white/5 opacity-60'}`}>
+                      <Star className={`w-4 h-4 shrink-0 mt-0.5 ${unlocked ? 'text-amber-300 fill-amber-300' : 'text-slate-500'}`} />
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-white truncate">{med.name}</div>
                         <div className="text-[10px] text-slate-300 mt-0.5 leading-snug">{med.desc}</div>
-                        <div className="font-mono-num text-[9px] text-amber-200/85 mt-1">
-                          {unlocked ? 'EARNED' : `Reward: +${med.rewardCredits} CR · +${med.rewardXp} XP`}
-                        </div>
                       </div>
                     </div>
                   );

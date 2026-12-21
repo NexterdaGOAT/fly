@@ -248,6 +248,27 @@ export function FlightHud({
             <div className="text-[10px] text-amber-200/90 mt-1 text-center">
               {c.activeBase.owner === 'ally' ? 'Resupply & Gear Online' : `Unlocks: ${c.activeBase.reward}`}
             </div>
+            {c.activeBase.owner !== 'ally' && (
+              <div className="grid grid-cols-3 gap-1 mt-1.5 font-mono-num text-[9px] text-center">
+                <div className={`rounded px-1 py-0.5 border ${c.activeBase.raidAirDone ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200' : 'border-white/15 text-slate-400'}`}>
+                  {c.activeBase.raidAirDone ? '✓' : '1.'} AIR
+                </div>
+                <div className={`rounded px-1 py-0.5 border ${c.activeBase.raidCarDone ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200' : 'border-white/15 text-slate-400'}`}>
+                  {c.activeBase.raidCarDone ? '✓' : '2.'} CAR
+                </div>
+                <div className={`rounded px-1 py-0.5 border ${c.activeBase.raidFootDone ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200' : 'border-white/15 text-slate-400'}`}>
+                  {c.activeBase.raidFootDone ? '✓' : '3.'} FOOT
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {c.exploreMode && (
+          <div
+            className="px-3.5 py-1 rounded border border-emerald-400/70 text-emerald-200 font-display font-semibold text-xs"
+            style={{ background: 'rgba(6, 78, 59, 0.85)' }}
+          >
+            Explore Mode{c.nearestLandmark ? ` · ${c.nearestLandmark}` : ''}
           </div>
         )}
         {c.comboLabel && (
@@ -443,8 +464,14 @@ export function FlightHud({
           )}
           <div className="flex items-center gap-2">
             <span className="text-slate-200">
-              {isAir ? 'CANNON' : c.mode === 'car' ? 'AUTOCAN' : 'RIFLE'}{' '}
-              <strong className="text-white">{c.ammo}</strong>/{c.maxAmmo}
+              {c.reloading ? (
+                <span className="text-amber-300 font-semibold">RELOADING…</span>
+              ) : (
+                <>
+                  {isAir ? 'CANNON' : c.mode === 'car' ? 'AUTOCAN' : 'FPS'}{' '}
+                  <strong className="text-white">{c.ammo}</strong>/{c.maxAmmo}
+                </>
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2">

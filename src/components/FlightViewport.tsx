@@ -22,6 +22,8 @@ import { CONTINENT_MAP, type ContinentId } from '../sim/continents';
 import type { KillEvent } from '../sim/combatTypes';
 import type { ArmoryMultipliers } from '../sim/progression';
 import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
+import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
+import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -42,6 +44,10 @@ export interface FlightViewportActions {
   setLiveryHex: (hex: number) => void;
   playFanfare: (kind: 'level' | 'medal') => void;
   setTouchInput: (patch: Partial<TouchInputState>) => void;
+  setLoadout: (weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef) => void;
+  setExploreMode: (enabled: boolean) => void;
+  teleportTo: (x: number, z: number) => void;
+  triggerReload: () => void;
 }
 
 interface FlightViewportProps {
@@ -158,9 +164,14 @@ export function FlightViewport({
     const camera = new THREE.PerspectiveCamera(
       62,
       container.clientWidth / Math.max(1, container.clientHeight),
-      0.5,
+      0.08,
       26000
     );
+    scene.add(camera);
+
+    // MW3-style camera-mounted 1st-person weapon viewmodel
+    const fpsRig = buildFPSWeaponRig();
+    camera.add(fpsRig.root);
 
     const atmosphere = createAtmosphereSystem(scene, isSoftwareGl);
     const world = buildWorld(maxAniso, isSoftwareGl);
@@ -295,6 +306,28 @@ export function FlightViewport({
       setTouchInput: (patch: Partial<TouchInputState>) => {
         touchRef.current = { ...touchRef.current, ...patch };
       },
+      setLoadout: (weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef) => {
+        combat.setLoadout(weapon, vehicle, plane, duty);
+        fpsRig.setColors(weapon.bodyHex, weapon.accentHex);
+        swapAircraft(plane.airframe);
+        activeLiveryHex = plane.liveryHex;
+        aircraftRig.setAccentColor(plane.liveryHex);
+      },
+      setExploreMode: (enabled: boolean) => {
+        combat.setExploreMode(enabled);
+      },
+      teleportTo: (x: number, z: number) => {
+        if (simRef.current.playMode === 'air') {
+          physics.position.set(x, 260, z + 380);
+          physics.airspeedMps = 85;
+          physics.throttle = 0.72;
+        } else {
+          combat.resetGroundPositionsNear(x, z, 0);
+        }
+      },
+      triggerReload: () => {
+        combat.triggerReload();
+      },
     };
     onActionsReady(actions);
 
@@ -334,6 +367,7 @@ export function FlightViewport({
         audio.playGearClick();
       }
       if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
+      if (code === 'KeyR' && simRef.current.playMode === 'foot') combat.triggerReload();
       if (code === 'KeyH') hudRef.current();
       if (code === 'KeyM') muteRef.current();
       if (code === 'Escape') pauseRef.current();
@@ -475,8 +509,15 @@ export function FlightViewport({
       const touch = touchRef.current;
 
       // Weapon fire inputs (keyboard / mouse / touch buttons)
+      const isFootMode = sim.playMode === 'foot';
+      const adsActive = isActive && isFootMode && (pointerSecondaryDown || touch.ads);
       const firePrimary = isActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
-      const fireSecondary = isActive && (keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary);
+      // In MW3 Foot mode, Right-Click is ADS! Use V/Q/Mobile RPG button for RPG.
+      const fireSecondary =
+        isActive &&
+        (isFootMode
+          ? keys.has('KeyV') || touch.fireSecondary
+          : keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary);
 
       // Flight physics when in Air mode
       let pitch = 0;
@@ -621,25 +662,26 @@ export function FlightViewport({
         camera.up.set(0, 1, 0);
         camera.lookAt(_camCurrentLook);
       } else if (sim.playMode === 'foot') {
-        // Over-the-shoulder action camera
-        const dist = 6.2;
-        const rightOffX = Math.cos(groundAimYaw) * 1.1;
-        const rightOffZ = -Math.sin(groundAimYaw) * 1.1;
-        _camDesired.set(
-          combat.footPos.x + Math.sin(groundAimYaw) * dist + rightOffX,
-          combat.footPos.y + 2.85 - groundAimPitch * 2.2,
-          combat.footPos.z + Math.cos(groundAimYaw) * dist + rightOffZ
+        // MW3-style First-Person Eye Camera with smooth ADS FOV zoom & sprint head-bob
+        const headBob = combat.footSpeed > 1 && combat.footGrounded ? Math.sin(elapsed * 12) * 0.055 : 0;
+        const eyeY = combat.footPos.y + 1.66 + headBob;
+        camera.position.set(combat.footPos.x, eyeY, combat.footPos.z);
+        _fwd.set(
+          -Math.sin(groundAimYaw) * Math.cos(groundAimPitch),
+          Math.sin(groundAimPitch),
+          -Math.cos(groundAimYaw) * Math.cos(groundAimPitch)
         );
-        _camLook.set(
-          combat.footPos.x - Math.sin(groundAimYaw) * 32 + rightOffX,
-          combat.footPos.y + 1.85 + groundAimPitch * 22,
-          combat.footPos.z - Math.cos(groundAimYaw) * 32 + rightOffZ
-        );
-        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-14 * dt));
-        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-16 * dt));
-        camera.position.copy(_camCurrentPos);
         camera.up.set(0, 1, 0);
-        camera.lookAt(_camCurrentLook);
+        camera.lookAt(
+          camera.position.x + _fwd.x * 40,
+          camera.position.y + _fwd.y * 40,
+          camera.position.z + _fwd.z * 40
+        );
+        const targetFov = adsActive ? 42 : gSprint && combat.footSpeed > 10 ? 74 : 68;
+        if (Math.abs(camera.fov - targetFov) > 0.15) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-14 * dt));
+          camera.updateProjectionMatrix();
+        }
       } else if (camMode === 'chase') {
         if (!isDragging && Math.abs(orbitYaw) > 0.002) {
           orbitYaw = THREE.MathUtils.lerp(orbitYaw, 0, 1 - Math.exp(-2.2 * dt));
@@ -782,6 +824,31 @@ export function FlightViewport({
         isActive
       );
 
+      // Update MW3 First-Person Weapon Viewmodel directly attached to camera
+      fpsRig.update({
+        dt,
+        elapsed,
+        visible: isFootMode && curPhase === 'flying',
+        ads: adsActive,
+        moveSpeed: combat.footSpeed,
+        firing: firePrimary && combat.ammo > 0 && !combatStep.telemetry.reloading,
+        reloading: combatStep.telemetry.reloading,
+        recoilImpulse: combatStep.events.fpsRecoilImpulse,
+      });
+
+      // Find nearest real-world landmark for Explore Mode HUD callout
+      const lmList = world.getLandmarks();
+      let nearestLm: string | null = null;
+      let nearestLmDist = Infinity;
+      for (const lm of lmList) {
+        const d = Math.hypot(activePlayerPos.x - lm.x, activePlayerPos.z - lm.z);
+        if (d < nearestLmDist) {
+          nearestLmDist = d;
+          nearestLm = `${lm.name} (${Math.round(d)}m)`;
+        }
+      }
+      combatStep.telemetry.nearestLandmark = nearestLm;
+
       if (elapsed - lastTelemetryTime > 0.065) {
         lastTelemetryTime = elapsed;
         const tel = physics.getTelemetry(sim.weather);
@@ -815,6 +882,7 @@ export function FlightViewport({
       atmosphere.dispose();
       world.dispose();
       combat.dispose();
+      fpsRig.dispose();
       aircraftRig.dispose();
       trailGeo.dispose();
       trailMat.dispose();

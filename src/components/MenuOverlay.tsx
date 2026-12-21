@@ -1,4 +1,4 @@
-import { Award, Car, Globe, Plane, Sun, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Plane, Sun, User } from 'lucide-react';
 import {
   AIRCRAFT_SPECS,
   WEATHER_PRESETS,
@@ -27,6 +27,7 @@ interface MenuOverlayProps {
   onSelectWeather: (id: WeatherPreset) => void;
   onChangeTime: (h: number) => void;
   onStart: () => void;
+  onStartExplore: () => void;
 }
 
 const TIME_PRESETS = [
@@ -54,6 +55,7 @@ export function MenuOverlay({
   onSelectWeather,
   onChangeTime,
   onStart,
+  onStartExplore,
 }: MenuOverlayProps) {
   return (
     <div
@@ -115,7 +117,7 @@ export function MenuOverlay({
             {[
               { id: 'air' as PlayMode, title: 'Air Wing', desc: 'Dogfight jets, fire cannons & homing missiles', icon: Plane },
               { id: 'car' as PlayMode, title: 'Armored Car', desc: 'Drive 4x4 turret vehicle & capture sectors', icon: Car },
-              { id: 'foot' as PlayMode, title: 'On Foot', desc: 'Lead infantry with rifle & anti-air RPG', icon: User },
+              { id: 'foot' as PlayMode, title: 'On Foot (1st-Person)', desc: 'MW3-style FPS with red-dot ADS, 16 guns & RPG', icon: User },
             ].map((role) => {
               const Icon = role.icon;
               const active = playMode === role.id;
@@ -198,14 +200,24 @@ export function MenuOverlay({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onStart}
-          className="flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-lg shadow-xl cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        >
-          {playMode === 'air' ? <Plane className="w-5 h-5" /> : playMode === 'car' ? <Car className="w-5 h-5" /> : <User className="w-5 h-5" />}
-          Deploy Now
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onStartExplore}
+            className="flex items-center justify-center gap-2 px-5 py-4 rounded-xl border border-emerald-400/60 bg-emerald-600/35 hover:bg-emerald-500/45 text-emerald-100 font-display font-bold text-base shadow-xl cursor-pointer whitespace-nowrap"
+          >
+            <Compass className="w-5 h-5" />
+            Explore
+          </button>
+          <button
+            type="button"
+            onClick={onStart}
+            className="flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-lg shadow-xl cursor-pointer transition-colors whitespace-nowrap"
+          >
+            {playMode === 'air' ? <Plane className="w-5 h-5" /> : playMode === 'car' ? <Car className="w-5 h-5" /> : <User className="w-5 h-5" />}
+            Deploy Now
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -249,6 +249,15 @@ export interface CareerStats {
   medals: string[];
   missions: ActiveMission[];
   missionsCompleted: number;
+  ownedWeapons: string[];
+  activeWeaponId: string;
+  ownedVehicles: string[];
+  activeVehicleId: string;
+  ownedPlanes: string[];
+  activePlaneId: string;
+  ownedDuties: string[];
+  activeDutyId: string;
+  conqueredLocationIds: string[];
 }
 
 export const MEDAL_DEFS: MedalDef[] = [
@@ -286,6 +295,15 @@ export function createDefaultCareer(): CareerStats {
     medals: [],
     missions: createInitialMissions(1),
     missionsCompleted: 0,
+    ownedWeapons: ['w_m4'],
+    activeWeaponId: 'w_m4',
+    ownedVehicles: ['v_scout'],
+    activeVehicleId: 'v_scout',
+    ownedPlanes: ['p_falcon', 'p_skyhawk', 'p_horizon'],
+    activePlaneId: 'p_falcon',
+    ownedDuties: ['d_pilot'],
+    activeDutyId: 'd_pilot',
+    conqueredLocationIds: [],
   };
 }
 

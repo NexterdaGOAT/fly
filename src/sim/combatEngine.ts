@@ -23,6 +23,16 @@ import type { ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
 import { getArmoryMultipliers, getStreakLabel, type ArmoryMultipliers } from './progression';
+import {
+  DUTY_CATALOG,
+  PLANE_CATALOG,
+  VEHICLE_CATALOG,
+  WEAPON_CATALOG,
+  type DutyDef,
+  type PlaneDef,
+  type VehicleDef,
+  type WeaponDef,
+} from './arsenal';
 
 interface AIUnit {
   id: number;
@@ -80,6 +90,8 @@ export interface CombatEvents {
   playerDied: boolean;
   killEvents: KillEvent[];
   shakeImpulse: number;
+  fpsRecoilImpulse: number;
+  raidStageCompleted: string | null;
 }
 
 export interface PlayerGroundInput {
@@ -134,11 +146,20 @@ export class CombatEngine {
     ring: THREE.Mesh;
     baseRig: MilitaryBaseRig;
     state: SectorState;
+    raidAirDone: boolean;
+    raidCarDone: boolean;
+    raidFootDone: boolean;
   }> = [];
   private nextId = 1;
   private totalCampaignBases = 0;
   private currentGear: GearStats = computeGearStats(1, 0);
   private armory: ArmoryMultipliers = getArmoryMultipliers({ weapons: 0, armor: 0, engines: 0, radar: 0, logistics: 0 });
+  private eqWeapon: WeaponDef = WEAPON_CATALOG[0];
+  private eqVehicle: VehicleDef = VEHICLE_CATALOG[0];
+  private eqPlane: PlaneDef = PLANE_CATALOG[0];
+  private eqDuty: DutyDef = DUTY_CATALOG[0];
+  private exploreMode = false;
+  private reloading = false;
   private warTier = 1;
   private streakCount = 0;
   private streakTimer = 0;
@@ -226,6 +247,9 @@ export class CombatEngine {
         pillar,
         ring,
         baseRig,
+        raidAirDone: false,
+        raidCarDone: false,
+        raidFootDone: false,
         state: {
           id: def.id,
           code: def.code,
@@ -330,6 +354,32 @@ export class CombatEngine {
     this.warTier = Math.max(1, tier);
   }
 
+  public setExploreMode(enabled: boolean): void {
+    this.exploreMode = enabled;
+    if (enabled) {
+      this.battleResult = null;
+      this.playerHp = this.playerMaxHp;
+      this.lastEvent = 'Explore Mode — Free-roam landmarks & cities peacefully';
+      this.lastEventTimer = 3.6;
+    }
+  }
+
+  public setLoadout(weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef): void {
+    this.eqWeapon = weapon;
+    this.eqVehicle = vehicle;
+    this.eqPlane = plane;
+    this.eqDuty = duty;
+    this.refreshGearStats(false);
+    this.ammo = this.maxAmmo;
+  }
+
+  public triggerReload(): void {
+    if (this.ammo < this.maxAmmo && !this.reloading) {
+      this.reloading = true;
+      this.reloadTimer = 0;
+    }
+  }
+
   public setCampaignBases(count: number): void {
     this.totalCampaignBases = Math.max(0, count);
     this.refreshGearStats(false);
@@ -347,10 +397,20 @@ export class CombatEngine {
     const prevTier = this.currentGear.tier;
     const prevMaxHp = this.playerMaxHp;
     this.currentGear = computeGearStats(this.getHeldBasesCount(), this.totalCampaignBases);
-    const baseHp = this.mode === 'car' ? 160 : this.mode === 'air' ? 120 : 100;
-    const baseAmmo = this.mode === 'car' ? 48 : this.mode === 'air' ? 80 : 36;
-    this.playerMaxHp = baseHp + this.currentGear.maxHpBonus + this.armory.maxHpBonus;
-    this.maxAmmo = baseAmmo + this.currentGear.ammoBonus;
+    const modeHp =
+      this.mode === 'car'
+        ? 160 + this.eqVehicle.hpBonus
+        : this.mode === 'air'
+          ? 120 + this.eqPlane.hpBonus
+          : 100;
+    const modeAmmo =
+      this.mode === 'car'
+        ? 48
+        : this.mode === 'air'
+          ? 80
+          : this.eqWeapon.magSize;
+    this.playerMaxHp = Math.max(60, modeHp + this.currentGear.maxHpBonus + this.armory.maxHpBonus + this.eqDuty.hpBonus);
+    this.maxAmmo = modeAmmo + this.currentGear.ammoBonus;
     if (healBonus && this.playerMaxHp > prevMaxHp) {
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + (this.playerMaxHp - prevMaxHp));
     }
@@ -379,11 +439,14 @@ export class CombatEngine {
     this.lastEventTimer = 3.8;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
-      const s = this.sectorMeshes[i].state;
-      s.name = continent.sectorNames[i] || s.name;
-      s.owner = i === 0 ? 'ally' : i === 2 ? 'enemy' : 'neutral';
-      s.progress = i === 0 ? 1 : i === 2 ? -1 : 0;
-      this.sectorMeshes[i].baseRig.setOwnerVisual(s.owner);
+      const sm = this.sectorMeshes[i];
+      sm.state.name = continent.sectorNames[i] || sm.state.name;
+      sm.state.owner = i === 0 ? 'ally' : i === 2 ? 'enemy' : 'neutral';
+      sm.state.progress = i === 0 ? 1 : i === 2 ? -1 : 0;
+      sm.raidAirDone = false;
+      sm.raidCarDone = false;
+      sm.raidFootDone = false;
+      sm.baseRig.setOwnerVisual(sm.state.owner);
     }
     this.refreshGearStats(false);
     this.playerHp = this.playerMaxHp;
@@ -587,6 +650,8 @@ export class CombatEngine {
       playerDied: false,
       killEvents: [],
       shakeImpulse: 0,
+      fpsRecoilImpulse: 0,
+      raidStageCompleted: null,
     };
 
     const clampedDt = Math.min(dt, 0.05);
@@ -606,26 +671,38 @@ export class CombatEngine {
       if (this.lastEventTimer <= 0) this.lastEvent = null;
     }
 
-    // Gentle auto-recharge ammo if empty
-    if (this.ammo <= 0) {
+    // Active reload (R key or auto-reload when empty)
+    if (this.ammo <= 0 && !this.reloading) {
+      this.reloading = true;
+      this.reloadTimer = 0;
+    }
+    if (this.reloading) {
       this.reloadTimer += clampedDt;
-      if (this.reloadTimer >= 1.25) {
+      const reloadTarget = (this.mode === 'foot' ? this.eqWeapon.reloadSec : 1.25) * Math.max(0.55, 1 - this.eqDuty.reloadBonus);
+      if (this.reloadTimer >= reloadTarget) {
         this.ammo = this.maxAmmo;
+        this.reloading = false;
         this.reloadTimer = 0;
       }
     }
 
     const playerPos = this.getPlayerPosition(aircraftPos);
 
-    // Apply passive nano-armor repair from captured bases
-    if (active && this.playerHp > 0 && this.playerHp < this.playerMaxHp && this.currentGear.regenPerSec > 0) {
-      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + this.currentGear.regenPerSec * this.armory.repairMult * clampedDt);
+    // Apply passive nano-armor repair from captured bases + Duty perk
+    if (active && this.playerHp > 0 && this.playerHp < this.playerMaxHp && (this.currentGear.regenPerSec > 0 || this.eqDuty.repairBonus > 0)) {
+      const regen = (this.currentGear.regenPerSec + (this.eqDuty.repairBonus > 0 ? 1.2 : 0)) * (this.armory.repairMult + this.eqDuty.repairBonus);
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + regen * clampedDt);
     }
 
-    const effectiveMissileCd = this.missileCooldownMax * this.currentGear.missileReloadMult * this.armory.missileReloadMult;
-    const dmgMult = this.currentGear.damageMult * this.armory.damageMult;
+    const dutyReload = Math.max(0.55, 1 - this.eqDuty.reloadBonus);
+    const effectiveMissileCd = this.missileCooldownMax * this.currentGear.missileReloadMult * this.armory.missileReloadMult * dutyReload;
+    const dmgMult = this.currentGear.damageMult * this.armory.damageMult * (1 + this.eqDuty.dmgBonus);
     const rateMult = this.currentGear.fireRateMult * this.armory.fireRateMult;
-    const spdMult = this.currentGear.speedMult * this.armory.speedMult;
+    const spdMult =
+      this.currentGear.speedMult *
+      this.armory.speedMult *
+      (1 + this.eqDuty.speedBonus) *
+      (this.mode === 'car' ? this.eqVehicle.speedMult : this.mode === 'air' ? this.eqPlane.speedMult : 1);
 
     // 1. Update Player Ground Vehicle or On-Foot Soldier Physics
     if (active && this.mode === 'car') {
@@ -666,7 +743,7 @@ export class CombatEngine {
       }
       this.carRig.turretPivot.rotation.y = groundInput.aimYaw - this.carYaw;
 
-      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0) {
+      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = 0.1 / rateMult;
         this.ammo--;
         this._tmpDir.set(
@@ -675,7 +752,7 @@ export class CombatEngine {
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
         this._tmpVec.copy(this.carPos).add(new THREE.Vector3(0, 3.1, 0)).addScaledVector(this._tmpDir, 2.8);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 210, 'ally', true, false, 18 * dmgMult);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 210, 'ally', true, false, 18 * dmgMult * this.eqVehicle.gunDmgMult);
         events.firedGun = true;
       }
       if (groundInput.fireSecondary && this.missileCooldown <= 0) {
@@ -686,7 +763,7 @@ export class CombatEngine {
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
         this._tmpVec.copy(this.carPos).add(new THREE.Vector3(0, 3.2, 0)).addScaledVector(this._tmpDir, 3.2);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 155, 'ally', true, true, 65 * dmgMult, this.currentLockId);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 155, 'ally', true, true, 65 * dmgMult * this.eqVehicle.shellDmgMult, this.currentLockId);
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.35);
       }
@@ -726,19 +803,24 @@ export class CombatEngine {
 
       this.footRig.root.position.copy(this.footPos);
       this.footRig.root.rotation.y = this.footYaw;
-      this.footRig.animateWalk(this.footSpeed, elapsed, groundInput.firePrimary && this.ammo > 0);
+      // Hide 3rd-person body while in MW3 1st-person mode so camera never clips inside helmet
+      this.footRig.root.visible = false;
 
-      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0) {
-        this.primaryCooldown = 0.095 / rateMult;
+      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
+        this.primaryCooldown = this.eqWeapon.fireInterval / rateMult;
         this.ammo--;
+        const spreadX = (Math.random() - 0.5) * this.eqWeapon.spread;
+        const spreadY = (Math.random() - 0.5) * this.eqWeapon.spread;
         this._tmpDir.set(
-          -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch),
-          Math.sin(groundInput.aimPitch),
-          -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
+          -Math.sin(groundInput.aimYaw + spreadX) * Math.cos(groundInput.aimPitch + spreadY),
+          Math.sin(groundInput.aimPitch + spreadY),
+          -Math.cos(groundInput.aimYaw + spreadX) * Math.cos(groundInput.aimPitch + spreadY)
         ).normalize();
-        this._tmpVec.copy(this.footPos).add(new THREE.Vector3(0, 1.55, 0)).addScaledVector(this._tmpDir, 1.2);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 190, 'ally', true, false, 14 * dmgMult);
+        this._tmpVec.copy(this.footPos).add(new THREE.Vector3(0, 1.62, 0)).addScaledVector(this._tmpDir, 1.1);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 260, 'ally', true, false, this.eqWeapon.damage * dmgMult);
         events.firedGun = true;
+        events.fpsRecoilImpulse = Math.max(events.fpsRecoilImpulse, this.eqWeapon.recoil * 3.0);
+        events.shakeImpulse = Math.max(events.shakeImpulse, this.eqWeapon.recoil * 2.5);
       }
       if (groundInput.fireSecondary && this.missileCooldown <= 0) {
         this.missileCooldown = effectiveMissileCd;
@@ -748,12 +830,12 @@ export class CombatEngine {
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
         this._tmpVec.copy(this.footPos).add(new THREE.Vector3(0, 1.65, 0)).addScaledVector(this._tmpDir, 1.5);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 130, 'ally', true, true, 75 * dmgMult, this.currentLockId);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 145, 'ally', true, true, 82 * dmgMult, this.currentLockId);
         events.firedMissile = true;
-        events.shakeImpulse = Math.max(events.shakeImpulse, 0.3);
+        events.shakeImpulse = Math.max(events.shakeImpulse, 0.34);
       }
     } else if (active && this.mode === 'air') {
-      if (airFirePrimary && this.primaryCooldown <= 0 && this.ammo > 0) {
+      if (airFirePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = 0.075 / rateMult;
         this.ammo--;
         this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat).normalize();
@@ -768,14 +850,14 @@ export class CombatEngine {
         }
         const wingX = this.ammo % 2 === 0 ? -2.2 : 2.2;
         this._tmpVec.set(wingX, 0, -3.5).applyQuaternion(aircraftQuat).add(aircraftPos);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 380, 'ally', true, false, 24 * dmgMult);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 380, 'ally', true, false, 24 * dmgMult * this.eqPlane.gunDmgMult);
         events.firedGun = true;
       }
       if (airFireSecondary && this.missileCooldown <= 0) {
         this.missileCooldown = effectiveMissileCd;
         this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat).normalize();
         this._tmpVec.set(0, -1.2, -3.8).applyQuaternion(aircraftQuat).add(aircraftPos);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 220, 'ally', true, true, 88 * dmgMult, this.currentLockId);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 220, 'ally', true, true, 88 * dmgMult * this.eqPlane.missileDmgMult, this.currentLockId);
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.28);
       }
@@ -1014,8 +1096,8 @@ export class CombatEngine {
         }
       }
 
-      // Check hits on player
-      if (!remove && active && p.faction === 'enemy') {
+      // Check hits on player (disabled in Explore Mode!)
+      if (!remove && active && !this.exploreMode && p.faction === 'enemy') {
         const pHitRad = this.mode === 'air' ? 9.5 : this.mode === 'car' ? 4.2 : 1.9;
         if (p.position.distanceTo(playerPos) < pHitRad) {
           this.playerHp = Math.max(0, this.playerHp - p.damage * this.enemyDamageMult);
@@ -1078,14 +1160,33 @@ export class CombatEngine {
       let enemyPower = 0;
       let playerInside = false;
 
-      if (active) {
+      if (active && !this.exploreMode) {
         const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
         if (dp < def.radius) {
           allyPower += 1.9;
           playerInside = true;
+          // 3-Stage Multi-Domain Raid progression (Air Strike → Car Breach → Foot Assault!)
+          if (sm.state.owner !== 'ally') {
+            if (this.mode === 'air' && !sm.raidAirDone) {
+              sm.raidAirDone = true;
+              events.raidStageCompleted = 'Air Strike';
+              this.lastEvent = `Base ${sm.state.code}: Air Strike complete! Switch to Car (2) to breach`;
+              this.lastEventTimer = 4.0;
+            } else if (this.mode === 'car' && !sm.raidCarDone) {
+              sm.raidCarDone = true;
+              events.raidStageCompleted = 'Car Breach';
+              this.lastEvent = `Base ${sm.state.code}: Perimeter breached! Go On Foot (3) to secure`;
+              this.lastEventTimer = 4.0;
+            } else if (this.mode === 'foot' && !sm.raidFootDone) {
+              sm.raidFootDone = true;
+              events.raidStageCompleted = 'Foot Assault';
+              this.lastEvent = `Base ${sm.state.code}: Bunker infiltrated — finish capture!`;
+              this.lastEventTimer = 4.0;
+            }
+          }
           // Field repair & resupply when inside an allied base!
           if (sm.state.owner === 'ally') {
-            this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 8.5 * this.armory.repairMult * clampedDt);
+            this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 8.5 * (this.armory.repairMult + this.eqDuty.repairBonus) * clampedDt);
           }
         }
       }
@@ -1098,8 +1199,8 @@ export class CombatEngine {
         }
       }
 
-      // Automated base defense turret fires at rival faction units!
-      if (active && sm.state.owner !== 'neutral') {
+      // Automated base defense turret fires at rival faction units! (silent in Explore Mode)
+      if (active && !this.exploreMode && sm.state.owner !== 'neutral') {
         sm.baseRig.turretCooldown -= clampedDt;
         const tOwner = sm.state.owner;
         let tTarget: THREE.Vector3 | null = null;
@@ -1131,9 +1232,9 @@ export class CombatEngine {
         }
       }
 
-      // Slow tactical capture rate (~14 seconds sustained control solo, faster with allies)
+      // Slow tactical capture rate (~14 seconds sustained control solo, faster with allies; paused in Explore)
       const prevOwner = sm.state.owner;
-      const delta = (allyPower - enemyPower) * 0.044 * clampedDt;
+      const delta = this.exploreMode ? 0 : (allyPower - enemyPower) * 0.044 * clampedDt;
       sm.state.progress = THREE.MathUtils.clamp(sm.state.progress + delta, -1, 1);
       if (sm.state.progress >= 0.98) sm.state.owner = 'ally';
       else if (sm.state.progress <= -0.98) sm.state.owner = 'enemy';
@@ -1145,8 +1246,14 @@ export class CombatEngine {
         if (sm.state.owner === 'ally') {
           events.allyBaseCaptured = true;
           this.refreshGearStats(true);
-          this.lastEvent = `Base ${sm.state.code} captured — upgraded to ${this.currentGear.name}!`;
+          const allThree = sm.raidAirDone && sm.raidCarDone && sm.raidFootDone;
+          this.lastEvent = allThree
+            ? `3-STAGE RAID COMPLETE on Base ${sm.state.code}! Upgraded to ${this.currentGear.name}!`
+            : `Base ${sm.state.code} captured — upgraded to ${this.currentGear.name}!`;
         } else {
+          sm.raidAirDone = false;
+          sm.raidCarDone = false;
+          sm.raidFootDone = false;
           this.refreshGearStats(false);
           this.lastEvent = `Enemy captured Base ${sm.state.code}`;
         }
@@ -1161,6 +1268,9 @@ export class CombatEngine {
           owner: sm.state.owner,
           progress: sm.state.progress,
           inRepairZone: sm.state.owner === 'ally',
+          raidAirDone: sm.raidAirDone,
+          raidCarDone: sm.raidCarDone,
+          raidFootDone: sm.raidFootDone,
         };
       }
 
@@ -1172,7 +1282,7 @@ export class CombatEngine {
       else if (sm.state.owner === 'enemy') enemySectors++;
     }
 
-    if (active && !this.battleResult) {
+    if (active && !this.exploreMode && !this.battleResult) {
       this.ticketTimer += clampedDt;
       if (this.ticketTimer >= 1.5) {
         this.ticketTimer = 0;
@@ -1271,6 +1381,10 @@ export class CombatEngine {
         streakCount: this.streakCount,
         streakTimer: this.streakTimer,
         comboLabel: this.comboLabel,
+        reloading: this.reloading,
+        exploreMode: this.exploreMode,
+        raidBonusReady: Boolean(activeBase && activeBase.raidAirDone && activeBase.raidCarDone && activeBase.raidFootDone),
+        nearestLandmark: null,
       },
     };
   }

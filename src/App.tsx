@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Car, Globe, Home, Plane, RotateCcw, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Home, Plane, RotateCcw, User } from 'lucide-react';
 import { FlightViewport, type FlightViewportActions } from './components/FlightViewport';
 import { FlightHud } from './components/FlightHud';
 import { ControlDock } from './components/ControlDock';
@@ -37,6 +37,13 @@ import {
   type LiveryId,
   type UpgradeKey,
 } from './sim/progression';
+import {
+  DUTY_CATALOG,
+  PLANE_CATALOG,
+  VEHICLE_CATALOG,
+  WEAPON_CATALOG,
+} from './sim/arsenal';
+import type { AtlasLocation } from './sim/worldAtlas';
 
 const CAMERA_CYCLE: CameraMode[] = ['chase', 'cockpit', 'wing', 'orbit', 'tower'];
 const CAMPAIGN_STORAGE_KEY = 'skyline_world_campaign_v1';
@@ -91,6 +98,15 @@ function loadCareer(campaign: CampaignState): CareerStats {
         ...parsed,
         upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
         ownedLiveries: Array.isArray(parsed.ownedLiveries) && parsed.ownedLiveries.length > 0 ? parsed.ownedLiveries : ['azure'],
+        ownedWeapons: Array.isArray(parsed.ownedWeapons) && parsed.ownedWeapons.length > 0 ? parsed.ownedWeapons : base.ownedWeapons,
+        activeWeaponId: typeof parsed.activeWeaponId === 'string' && parsed.activeWeaponId ? parsed.activeWeaponId : base.activeWeaponId,
+        ownedVehicles: Array.isArray(parsed.ownedVehicles) && parsed.ownedVehicles.length > 0 ? parsed.ownedVehicles : base.ownedVehicles,
+        activeVehicleId: typeof parsed.activeVehicleId === 'string' && parsed.activeVehicleId ? parsed.activeVehicleId : base.activeVehicleId,
+        ownedPlanes: Array.isArray(parsed.ownedPlanes) && parsed.ownedPlanes.length > 0 ? parsed.ownedPlanes : base.ownedPlanes,
+        activePlaneId: typeof parsed.activePlaneId === 'string' && parsed.activePlaneId ? parsed.activePlaneId : base.activePlaneId,
+        ownedDuties: Array.isArray(parsed.ownedDuties) && parsed.ownedDuties.length > 0 ? parsed.ownedDuties : base.ownedDuties,
+        activeDutyId: typeof parsed.activeDutyId === 'string' && parsed.activeDutyId ? parsed.activeDutyId : base.activeDutyId,
+        conqueredLocationIds: Array.isArray(parsed.conqueredLocationIds) ? parsed.conqueredLocationIds : base.conqueredLocationIds,
         medals: Array.isArray(parsed.medals) ? parsed.medals : [],
         missions: Array.isArray(parsed.missions) && parsed.missions.length === 3 ? parsed.missions : createInitialMissions(parsed.warTier || 1),
       };
@@ -191,6 +207,7 @@ export default function App() {
   const [career, setCareer] = useState<CareerStats>(() => loadCareer(loadCampaign()));
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
+  const [exploreMode, setExploreMode] = useState(false);
   const [phase, setPhase] = useState<FlightPhase>('menu');
   const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
@@ -259,7 +276,8 @@ export default function App() {
       setCareer((prev) => {
         const prevLevel = getRankInfo(prev.xp).level;
         const { next: draft, xpAdd, crAdd, missionEvent } = updater(prev);
-        const mult = getArmoryMultipliers(draft.upgrades).rewardMult;
+        const activeDuty = DUTY_CATALOG.find((d) => d.id === draft.activeDutyId) || DUTY_CATALOG[0];
+        const mult = getArmoryMultipliers(draft.upgrades).rewardMult + (activeDuty?.rewardBonus || 0);
         let bonusXp = Math.round(xpAdd * mult);
         let bonusCr = Math.round(crAdd * mult);
         let missions = draft.missions;
@@ -352,6 +370,14 @@ export default function App() {
     setSimState((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const syncLoadout = useCallback((c: CareerStats) => {
+    const weapon = WEAPON_CATALOG.find((w) => w.id === c.activeWeaponId) || WEAPON_CATALOG[0];
+    const vehicle = VEHICLE_CATALOG.find((v) => v.id === c.activeVehicleId) || VEHICLE_CATALOG[0];
+    const plane = PLANE_CATALOG.find((p) => p.id === c.activePlaneId) || PLANE_CATALOG[0];
+    const duty = DUTY_CATALOG.find((d) => d.id === c.activeDutyId) || DUTY_CATALOG[0];
+    actionsRef.current?.setLoadout(weapon, vehicle, plane, duty);
+  }, []);
+
   const handleActionsReady = useCallback((actions: FlightViewportActions) => {
     actionsRef.current = actions;
     actions.setCampaignBases(campaign.totalBasesCaptured);
@@ -359,6 +385,8 @@ export default function App() {
     actions.setArmoryMultipliers(getArmoryMultipliers(career.upgrades));
     const liv = LIVERIES.find((l) => l.id === career.activeLivery) || LIVERIES[0];
     actions.setLiveryHex(liv.accentHex);
+    syncLoadout(career);
+    actions.setExploreMode(exploreMode);
     const c = CONTINENT_MAP[campaign.activeContinent];
     actions.loadContinent(c.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -468,6 +496,116 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectOrBuyWeapon = useCallback(
+    (id: string) => {
+      const item = WEAPON_CATALOG.find((w) => w.id === id);
+      if (!item) return;
+      setCareer((prev) => {
+        const level = getRankInfo(prev.xp).level;
+        if (prev.ownedWeapons.includes(id)) {
+          const next = { ...prev, activeWeaponId: id };
+          syncLoadout(next);
+          return next;
+        }
+        if (prev.credits < item.cost || level < item.rankReq) return prev;
+        const next: CareerStats = {
+          ...prev,
+          credits: prev.credits - item.cost,
+          ownedWeapons: [...prev.ownedWeapons, id],
+          activeWeaponId: id,
+        };
+        syncLoadout(next);
+        actionsRef.current?.playFanfare('medal');
+        showCareerBanner(`Equipped ${item.name}`);
+        return next;
+      });
+    },
+    [syncLoadout, showCareerBanner]
+  );
+
+  const handleSelectOrBuyVehicle = useCallback(
+    (id: string) => {
+      const item = VEHICLE_CATALOG.find((v) => v.id === id);
+      if (!item) return;
+      setCareer((prev) => {
+        const level = getRankInfo(prev.xp).level;
+        if (prev.ownedVehicles.includes(id)) {
+          const next = { ...prev, activeVehicleId: id };
+          syncLoadout(next);
+          return next;
+        }
+        if (prev.credits < item.cost || level < item.rankReq) return prev;
+        const next: CareerStats = {
+          ...prev,
+          credits: prev.credits - item.cost,
+          ownedVehicles: [...prev.ownedVehicles, id],
+          activeVehicleId: id,
+        };
+        syncLoadout(next);
+        actionsRef.current?.playFanfare('medal');
+        showCareerBanner(`Equipped ${item.name}`);
+        return next;
+      });
+    },
+    [syncLoadout, showCareerBanner]
+  );
+
+  const handleSelectOrBuyPlane = useCallback(
+    (id: string) => {
+      const item = PLANE_CATALOG.find((p) => p.id === id);
+      if (!item) return;
+      setCareer((prev) => {
+        const level = getRankInfo(prev.xp).level;
+        if (prev.ownedPlanes.includes(id)) {
+          const next = { ...prev, activePlaneId: id };
+          syncLoadout(next);
+          setSimState((s) => ({ ...s, aircraft: item.airframe }));
+          return next;
+        }
+        if (prev.credits < item.cost || level < item.rankReq) return prev;
+        const next: CareerStats = {
+          ...prev,
+          credits: prev.credits - item.cost,
+          ownedPlanes: [...prev.ownedPlanes, id],
+          activePlaneId: id,
+        };
+        syncLoadout(next);
+        setSimState((s) => ({ ...s, aircraft: item.airframe }));
+        actionsRef.current?.playFanfare('medal');
+        showCareerBanner(`Equipped ${item.name}`);
+        return next;
+      });
+    },
+    [syncLoadout, showCareerBanner]
+  );
+
+  const handleSelectOrBuyDuty = useCallback(
+    (id: string) => {
+      const item = DUTY_CATALOG.find((d) => d.id === id);
+      if (!item) return;
+      setCareer((prev) => {
+        const level = getRankInfo(prev.xp).level;
+        if (prev.ownedDuties.includes(id)) {
+          const next = { ...prev, activeDutyId: id };
+          syncLoadout(next);
+          return next;
+        }
+        if (prev.credits < item.cost || level < item.rankReq) return prev;
+        const next: CareerStats = {
+          ...prev,
+          credits: prev.credits - item.cost,
+          ownedDuties: [...prev.ownedDuties, id],
+          activeDutyId: id,
+        };
+        syncLoadout(next);
+        actionsRef.current?.playFanfare('medal');
+        showCareerBanner(`Duty Assigned: ${item.name}`);
+        return next;
+      });
+    },
+    [syncLoadout, showCareerBanner]
+  );
+
   const handleStartNextWarTier = useCallback(() => {
     victoryRecordedRef.current = false;
     battleModesKilledRef.current.clear();
@@ -523,8 +661,10 @@ export default function App() {
     setSimState((prev) => ({ ...prev, muted: !prev.muted }));
   }, []);
 
-  const handleSelectContinent = useCallback((id: ContinentId) => {
+  const handleSelectContinent = useCallback((id: ContinentId, explore?: boolean) => {
     const def = CONTINENT_MAP[id];
+    const nextExplore = explore !== undefined ? explore : exploreMode;
+    setExploreMode(nextExplore);
     setCampaign((prev) => ({ ...prev, activeContinent: id }));
     setSimState((prev) => ({
       ...prev,
@@ -534,10 +674,43 @@ export default function App() {
     }));
     victoryRecordedRef.current = false;
     battleModesKilledRef.current.clear();
+    actionsRef.current?.setExploreMode(nextExplore);
     actionsRef.current?.loadContinent(id);
     setCrashReason(null);
     setPhase('flying');
-  }, []);
+  }, [exploreMode]);
+
+  const handleDeployLocation = useCallback(
+    (loc: AtlasLocation) => {
+      const def = CONTINENT_MAP[loc.continentId];
+      setCampaign((prev) => ({ ...prev, activeContinent: loc.continentId }));
+      setSimState((prev) => ({
+        ...prev,
+        weather: def.weather,
+        timeOfDay: def.timeOfDay,
+        paused: false,
+      }));
+      victoryRecordedRef.current = false;
+      battleModesKilledRef.current.clear();
+      actionsRef.current?.setExploreMode(exploreMode);
+      actionsRef.current?.loadContinent(loc.continentId);
+      actionsRef.current?.teleportTo(loc.x, loc.z);
+      setWorldMapOpen(false);
+      setCrashReason(null);
+      setPhase('flying');
+      showCareerBanner(`Deploying to ${loc.name}…`);
+    },
+    [exploreMode, showCareerBanner]
+  );
+
+  const handleToggleExplore = useCallback(() => {
+    setExploreMode((prev) => {
+      const next = !prev;
+      actionsRef.current?.setExploreMode(next);
+      showCareerBanner(next ? 'Explore Mode — Free Roam Landmarks' : 'Combat Mode — Base Raids Active');
+      return next;
+    });
+  }, [showCareerBanner]);
 
   const handleSpawn = useCallback((spawnId: SpawnId, aircraftOverride?: AircraftId) => {
     setSelectedSpawn(spawnId);
@@ -558,6 +731,7 @@ export default function App() {
   const handleStart = useCallback(() => {
     actionsRef.current?.unlockAudio();
     const def = CONTINENT_MAP[campaign.activeContinent];
+    setExploreMode(false);
     setSimState((prev) => ({
       ...prev,
       weather: def.weather,
@@ -567,12 +741,35 @@ export default function App() {
     const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    actionsRef.current?.setExploreMode(false);
     actionsRef.current?.loadContinent(def.id);
     actionsRef.current?.setMode(simState.playMode);
     setCrashReason(null);
     victoryRecordedRef.current = false;
     setPhase('flying');
   }, [campaign.activeContinent, simState.playMode]);
+
+  const handleStartExplore = useCallback(() => {
+    actionsRef.current?.unlockAudio();
+    const def = CONTINENT_MAP[campaign.activeContinent];
+    setExploreMode(true);
+    setSimState((prev) => ({
+      ...prev,
+      weather: def.weather,
+      timeOfDay: def.timeOfDay,
+      paused: false,
+    }));
+    const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
+    setSelectedSpawn(spawnForMode);
+    battleModesKilledRef.current.clear();
+    actionsRef.current?.setExploreMode(true);
+    actionsRef.current?.loadContinent(def.id);
+    actionsRef.current?.setMode(simState.playMode);
+    setCrashReason(null);
+    victoryRecordedRef.current = false;
+    setPhase('flying');
+    showCareerBanner(`Exploring ${def.name} Landmarks`);
+  }, [campaign.activeContinent, simState.playMode, showCareerBanner]);
 
   const handleRespawn = useCallback((mode: PlayMode) => {
     setCrashReason(null);
@@ -661,6 +858,7 @@ export default function App() {
           onSelectWeather={(weather) => updateState({ weather })}
           onChangeTime={(timeOfDay) => updateState({ timeOfDay })}
           onStart={handleStart}
+          onStartExplore={handleStartExplore}
         />
       )}
 
@@ -744,6 +942,19 @@ export default function App() {
             >
               <Award className="w-3.5 h-3.5 text-amber-300" />
               <span>HQ · {career.credits} CR</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleExplore}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                exploreMode
+                  ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
+                  : 'border-white/15 text-slate-300 hover:text-white'
+              }`}
+              style={{ background: exploreMode ? 'rgba(6, 78, 59, 0.72)' : 'rgba(10, 18, 28, 0.78)' }}
+            >
+              <Compass className={`w-3.5 h-3.5 ${exploreMode ? 'text-emerald-300' : 'text-slate-400'}`} />
+              <span>{exploreMode ? 'Explore' : 'Combat'}</span>
             </button>
           </div>
 
@@ -862,10 +1073,12 @@ export default function App() {
           totalBasesCaptured={campaign.totalBasesCaptured}
           warTier={career.warTier}
           worldSweeps={career.worldSweeps}
-          onSelectContinent={(id) => {
-            handleSelectContinent(id);
+          exploreMode={exploreMode}
+          onSelectContinent={(id, explore) => {
+            handleSelectContinent(id, explore);
             setWorldMapOpen(false);
           }}
+          onDeployLocation={handleDeployLocation}
           onStartNextWarTier={handleStartNextWarTier}
           onClose={() => {
             setWorldMapOpen(false);
@@ -882,6 +1095,10 @@ export default function App() {
           career={career}
           onBuyUpgrade={handleBuyUpgrade}
           onSelectOrBuyLivery={handleSelectOrBuyLivery}
+          onSelectOrBuyWeapon={handleSelectOrBuyWeapon}
+          onSelectOrBuyVehicle={handleSelectOrBuyVehicle}
+          onSelectOrBuyPlane={handleSelectOrBuyPlane}
+          onSelectOrBuyDuty={handleSelectOrBuyDuty}
           onClose={() => {
             setArmoryOpen(false);
             if (phase === 'flying' && !combat.battleResult && !worldMapOpen) {

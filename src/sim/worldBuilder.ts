@@ -14,6 +14,7 @@ import {
   createTerrainDetailTexture,
 } from './textures';
 import type { ContinentDef } from './continents';
+import { buildContinentLandmarks, type LandmarkInfo, type LandmarkRig } from './landmarks';
 
 export interface WorldHandles {
   group: THREE.Group;
@@ -24,6 +25,7 @@ export interface WorldHandles {
   cityEmissiveMat: THREE.MeshStandardMaterial;
   towerLightPos: THREE.Vector3;
   applyContinentTheme: (continent: ContinentDef) => void;
+  getLandmarks: () => LandmarkInfo[];
   update: (elapsed: number, isNight: boolean, activeWaypointIndex: number, showWaypoints: boolean) => void;
   dispose: () => void;
 }
@@ -531,12 +533,22 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     }
   };
 
+  let activeLandmarkRig: LandmarkRig = buildContinentLandmarks('north_america');
+  group.add(activeLandmarkRig.group);
+
   const applyContinentTheme = (continent: ContinentDef) => {
     terrainMat.color.set(continent.terrainTint);
     crownMat.color.set(continent.forestTint);
+    group.remove(activeLandmarkRig.group);
+    activeLandmarkRig.dispose();
+    activeLandmarkRig = buildContinentLandmarks(continent.id);
+    group.add(activeLandmarkRig.group);
   };
 
+  const getLandmarks = () => activeLandmarkRig.landmarks;
+
   const dispose = () => {
+    activeLandmarkRig.dispose();
     for (const d of disposables) d.dispose();
   };
 
@@ -549,6 +561,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     cityEmissiveMat,
     towerLightPos,
     applyContinentTheme,
+    getLandmarks,
     update,
     dispose,
   };
