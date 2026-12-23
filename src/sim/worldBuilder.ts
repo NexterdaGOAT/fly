@@ -3,9 +3,10 @@ import {
   AIRPORTS,
   WAYPOINTS,
   WORLD_SIZE,
-  fbm,
   getTerrainHeight,
   isNearAnyAirport,
+  setActiveTerrainContinent,
+  setBaseFlattenZones,
 } from './worldData';
 import {
   createBuildingFacadeTextures,
@@ -13,8 +14,15 @@ import {
   createRunwayTexture,
   createTerrainDetailTexture,
 } from './textures';
-import type { ContinentDef } from './continents';
+import type { ContinentDef, ContinentId } from './continents';
 import { buildContinentLandmarks, type LandmarkInfo, type LandmarkRig } from './landmarks';
+import {
+  buildContinentProps,
+  getContinentCityTint,
+  getContinentSlopeRockColors,
+  writeContinentBiomeColor,
+  type ContinentPropsRig,
+} from './worldProps';
 import { addBoxCollider, addCylCollider, clearColliderGroup, setTerrainHeightGrid } from './collision';
 import { BATTLE_SECTORS } from './combatTypes';
 
@@ -37,8 +45,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const disposables: Array<{ dispose: () => void }> = [];
 
   clearColliderGroup('world');
+  setBaseFlattenZones(BATTLE_SECTORS.map((b) => ({ x: b.x, z: b.z, radius: b.radius })));
+  setActiveTerrainContinent('north_america');
 
-  // 1. Procedural High-Detail Biome Terrain Mesh
+  // 1. Procedural High-Detail Multi-Continent Biome Terrain Mesh
   const segments = isSoftwareGl ? 150 : 220;
   const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
@@ -46,74 +56,45 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
   const heightGrid = new Float32Array(pos.count);
   const colors = new Float32Array(pos.count * 3);
-  const cSand = new THREE.Color('#c8b68c');
-  const cValleyGrass = new THREE.Color('#4b6d3f');
-  const cFarmland = new THREE.Color('#667c41');
-  const cForest = new THREE.Color('#2f4c2f');
-  const cAlpineGrass = new THREE.Color('#5b6a48');
-  const cRock = new THREE.Color('#6c6e72');
-  const cDarkRock = new THREE.Color('#474b52');
-  const cSnow = new THREE.Color('#edf2f7');
-  const cSeabed = new THREE.Color('#193347');
-  const cTemp = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const h = getTerrainHeight(x, z);
-    pos.setY(i, h);
-    heightGrid[i] = h;
-
-    // Biome blending by elevation & noise
-    const n = fbm(x * 0.0009, z * 0.0009, 3);
-    const farmPatch = fbm(x * 0.0022 + 5.1, z * 0.0022 - 2.3, 2);
-
-    if (h < -2) {
-      cTemp.copy(cSeabed);
-    } else if (h < 10) {
-      cTemp.copy(cSand).lerp(cValleyGrass, THREE.MathUtils.clamp((h - 1) / 9, 0, 1));
-    } else if (h < 185) {
-      cTemp.copy(cValleyGrass).lerp(cFarmland, farmPatch > 0.52 ? 0.55 : 0.15);
-      cTemp.lerp(cForest, THREE.MathUtils.clamp((n - 0.35) * 1.4, 0, 0.72));
-    } else if (h < 470) {
-      const t = (h - 185) / 285;
-      cTemp.copy(cForest).lerp(cAlpineGrass, t * 0.7).lerp(cRock, Math.max(0, n - 0.48) * 1.2);
-    } else if (h < 820) {
-      const t = (h - 470) / 350;
-      cTemp.copy(cRock).lerp(cDarkRock, n * 0.55).lerp(cSnow, Math.max(0, t - 0.45) * 0.9);
-    } else {
-      const t = THREE.MathUtils.clamp((h - 820) / 240, 0, 1);
-      cTemp.copy(cRock).lerp(cSnow, 0.65 + t * 0.35);
-    }
-
-    // Subtle tone variation near airports for manicured turf
-    if (isNearAnyAirport(x, z, 260) && h > 12) {
-      cTemp.lerp(new THREE.Color('#4f6b3e'), 0.45);
-    }
-
-    colors[i * 3] = cTemp.r;
-    colors[i * 3 + 1] = cTemp.g;
-    colors[i * 3 + 2] = cTemp.b;
-  }
-
-  setTerrainHeightGrid(WORLD_SIZE, segments, heightGrid);
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  terrainGeo.computeVertexNormals();
+  const cTemp = new THREE.Color();
+  const cTmpA = new THREE.Color();
+  const cTmpB = new THREE.Color();
 
-  // Slightly darken steep cliff faces toward granite gray for dramatic MSFS mountain relief
-  const normals = terrainGeo.attributes.normal as THREE.BufferAttribute;
-  const colAttr = terrainGeo.attributes.color as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const ny = normals.getY(i);
-    const h = pos.getY(i);
-    if (h > 25 && ny < 0.84) {
-      const slopeRock = THREE.MathUtils.clamp((0.84 - ny) / 0.28, 0, 1);
-      cTemp.setRGB(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
-      cTemp.lerp(h > 780 ? cDarkRock : cRock, slopeRock * 0.82);
+  const rebuildTerrainGeometry = (continentId: ContinentId) => {
+    setActiveTerrainContinent(continentId);
+    const colAttr = terrainGeo.attributes.color as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const h = getTerrainHeight(x, z);
+      pos.setY(i, h);
+      heightGrid[i] = h;
+      writeContinentBiomeColor(continentId, h, x, z, cTemp, cTmpA, cTmpB);
       colAttr.setXYZ(i, cTemp.r, cTemp.g, cTemp.b);
     }
-  }
-  colAttr.needsUpdate = true;
+    pos.needsUpdate = true;
+    setTerrainHeightGrid(WORLD_SIZE, segments, heightGrid);
+    terrainGeo.computeVertexNormals();
+
+    // Slope-based cliff rock shading tailored to each continent's geology
+    const normals = terrainGeo.attributes.normal as THREE.BufferAttribute;
+    const { rock, darkRock } = getContinentSlopeRockColors(continentId);
+    for (let i = 0; i < pos.count; i++) {
+      const ny = normals.getY(i);
+      const h = pos.getY(i);
+      if (h > 25 && ny < 0.84) {
+        const slopeRock = THREE.MathUtils.clamp((0.84 - ny) / 0.28, 0, 1);
+        cTemp.setRGB(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
+        cTemp.lerp(h > 780 ? darkRock : rock, slopeRock * 0.82);
+        colAttr.setXYZ(i, cTemp.r, cTemp.g, cTemp.b);
+      }
+    }
+    colAttr.needsUpdate = true;
+    terrainGeo.computeBoundingSphere();
+  };
+
+  rebuildTerrainGeometry('north_america');
 
   const detailTex = createTerrainDetailTexture(anisotropy);
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -435,62 +416,9 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   group.add(cityMesh);
   disposables.push(cityGeo);
 
-  // 5. Dense Instanced Alpine Conifer Forest (grounded on exact terrainHeight)
-  const treeCount = isSoftwareGl ? 900 : 1850;
-  const trunkGeo = new THREE.CylinderGeometry(0.65, 1.15, 7, 5);
-  trunkGeo.translate(0, 3.5, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.95 });
-
-  // Multi-tier conifer crown merged manually using simple cone layers
-  const crownGeo = new THREE.ConeGeometry(5.5, 18, 6);
-  crownGeo.translate(0, 13, 0);
-  const crownMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.88,
-    metalness: 0.02,
-  });
-
-  const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-  const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
-  let placedTrees = 0;
-
-  for (let i = 0; i < treeCount * 6 && placedTrees < treeCount; i++) {
-    // Deterministic pseudo-random distribution across valley & mountain foothills
-    const r1 = Math.sin(i * 12.9898 + 1.3) * 43758.5453;
-    const r2 = Math.sin(i * 78.233 + 4.7) * 43758.5453;
-    const fx = r1 - Math.floor(r1);
-    const fz = r2 - Math.floor(r2);
-    const tx = (fx - 0.5) * 14500;
-    const tz = (fz - 0.5) * 14500;
-
-    if (isNearAnyAirport(tx, tz, 180)) continue;
-    const h = getTerrainHeight(tx, tz);
-    if (h < 14 || h > 560) continue;
-    const forestMask = fbm(tx * 0.00075, tz * 0.00075, 2);
-    if (forestMask < 0.36) continue;
-
-    const s = 0.85 + ((i * 29) % 45) * 0.022;
-    dummy.position.set(tx, h - 0.6, tz);
-    dummy.rotation.set(0, fx * Math.PI * 2, 0);
-    dummy.scale.set(s, s * (0.9 + fz * 0.35), s);
-    dummy.updateMatrix();
-    trunkMesh.setMatrixAt(placedTrees, dummy.matrix);
-    crownMesh.setMatrixAt(placedTrees, dummy.matrix);
-
-    const gShift = 0.24 + (fz * 0.14);
-    cTint.setRGB(0.14 + fx * 0.08, gShift, 0.13 + fx * 0.05);
-    crownMesh.setColorAt(placedTrees, cTint);
-    placedTrees++;
-  }
-  trunkMesh.count = placedTrees;
-  crownMesh.count = placedTrees;
-  trunkMesh.instanceMatrix.needsUpdate = true;
-  crownMesh.instanceMatrix.needsUpdate = true;
-  if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-  trunkMesh.computeBoundingSphere();
-  crownMesh.computeBoundingSphere();
-  group.add(trunkMesh, crownMesh);
-  disposables.push(trunkGeo, trunkMat, crownGeo, crownMat);
+  // 5. Continent-specific Forests, Log Cabins, Houses, Barns, Windmills, Rocks & Icebergs
+  let activePropsRig: ContinentPropsRig = buildContinentProps('north_america', isSoftwareGl);
+  group.add(activePropsRig.group);
 
   // 6. Scenic Coastal Lighthouse on Emerald Bay point
   const lhX = -4350;
@@ -539,6 +467,9 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const update = (elapsed: number, isNight: boolean, activeWaypointIndex: number, showWaypoints: boolean) => {
     beaconGroup.rotation.y = elapsed * 2.2;
     cityEmissiveMat.emissiveIntensity = isNight ? 1.35 : 0.0;
+    for (let i = 0; i < activePropsRig.windmillBlades.length; i++) {
+      activePropsRig.windmillBlades[i].rotation.z = elapsed * (0.9 + (i % 3) * 0.18) + i;
+    }
 
     for (let i = 0; i < nightLightSprites.length; i++) {
       const mat = nightLightSprites[i].material as THREE.SpriteMaterial;
@@ -570,10 +501,22 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
   let activeLandmarkRig: LandmarkRig = buildContinentLandmarks('north_america');
   group.add(activeLandmarkRig.group);
+  let loadedContinentId: ContinentId = 'north_america';
 
   const applyContinentTheme = (continent: ContinentDef) => {
-    terrainMat.color.set(continent.terrainTint);
-    crownMat.color.set(continent.forestTint);
+    if (continent.id !== loadedContinentId) {
+      loadedContinentId = continent.id;
+      rebuildTerrainGeometry(continent.id);
+      lighthouse.position.y = Math.max(8, getTerrainHeight(lhX, lhZ)) - 2;
+    }
+    terrainMat.color.set('#ffffff');
+    cityEmissiveMat.color.setHex(getContinentCityTint(continent.id));
+
+    group.remove(activePropsRig.group);
+    activePropsRig.dispose();
+    activePropsRig = buildContinentProps(continent.id, isSoftwareGl);
+    group.add(activePropsRig.group);
+
     group.remove(activeLandmarkRig.group);
     activeLandmarkRig.dispose();
     activeLandmarkRig = buildContinentLandmarks(continent.id);
@@ -583,6 +526,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const getLandmarks = () => activeLandmarkRig.landmarks;
 
   const dispose = () => {
+    activePropsRig.dispose();
     activeLandmarkRig.dispose();
     for (const d of disposables) d.dispose();
   };

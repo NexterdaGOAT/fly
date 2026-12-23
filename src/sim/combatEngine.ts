@@ -827,6 +827,24 @@ export class CombatEngine {
     }
   }
 
+  private regroundBasesToTerrain(): void {
+    clearColliderGroup('base');
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      const def = BATTLE_SECTORS[i];
+      const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(def.x, def.z));
+      const pillarHeight = i === 0 ? 220 : 185 + def.tier * 46;
+      sm.pillar.position.set(def.x, groundY + pillarHeight * 0.5, def.z);
+      sm.ring.position.set(def.x, groundY + 2.4, def.z);
+      this.group.remove(sm.baseRig.group);
+      sm.baseRig.dispose();
+      const newRig = buildMilitaryBase(def.x, def.z, sm.state.owner, def.tier, i);
+      newRig.group.visible = !this.exploreMode;
+      sm.baseRig = newRig;
+      this.group.add(newRig.group);
+    }
+  }
+
   public startContinentBattle(continent: ContinentDef, saved?: SavedContinentProgress | null): void {
     const tierDmgScale = 1 + (this.warTier - 1) * 0.14;
     const ai = continent.aiProfile;
@@ -863,15 +881,14 @@ export class CombatEngine {
       sm.raidAirDone = false;
       sm.raidCarDone = false;
       sm.raidFootDone = false;
-      sm.baseRig.setOwnerVisual(sm.state.owner);
       sm.pillar.visible = !this.exploreMode;
       sm.ring.visible = !this.exploreMode;
-      sm.baseRig.group.visible = !this.exploreMode;
     }
 
     if (saved && Array.isArray(saved.sectors) && saved.sectors.length > 0) {
       this.applySavedState(saved);
     }
+    this.regroundBasesToTerrain();
 
     this.lastEvent = this.exploreMode
       ? `Exploring ${continent.name} — Press L to Land or N for next landmark`

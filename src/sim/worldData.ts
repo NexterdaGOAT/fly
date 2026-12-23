@@ -1,10 +1,27 @@
 import type { AirportDef, SpawnId } from './types';
+import type { ContinentId } from './continents';
 
 export const WORLD_SIZE = 26000; // 26km x 26km playable world
 export const WATER_LEVEL = 0;
 export const METERS_TO_FEET = 3.28084;
 export const MPS_TO_KTS = 1.94384;
 export const METERS_TO_NM = 0.000539957;
+
+let activeTerrainContinent: ContinentId = 'north_america';
+const baseFlattenZones: Array<{ x: number; z: number; radius: number }> = [];
+
+export function setActiveTerrainContinent(id: ContinentId): void {
+  activeTerrainContinent = id;
+}
+
+export function getActiveTerrainContinent(): ContinentId {
+  return activeTerrainContinent;
+}
+
+export function setBaseFlattenZones(zones: Array<{ x: number; z: number; radius: number }>): void {
+  baseFlattenZones.length = 0;
+  for (const z of zones) baseFlattenZones.push(z);
+}
 
 export const AIRPORTS: AirportDef[] = [
   {
@@ -205,40 +222,144 @@ function ridgeFbm(x: number, z: number, octaves = 4): number {
  * - Southern foothills
  */
 export function getTerrainHeightRaw(x: number, z: number): number {
+  const c = activeTerrainContinent;
   const s = 0.00018;
-  const base = fbm(x * s + 11.7, z * s - 4.3, 5);
-  const detail = fbm(x * 0.00085 - 3.1, z * 0.00085 + 7.2, 3);
-  const ridges = ridgeFbm(x * 0.00024 + 2.5, z * 0.00024 - 1.9, 4);
+  const coastNoise = (fbm(x * 0.00022 + 3.1, z * 0.00022 - 1.7, 3) - 0.5) * 3200;
+  let h = 0;
 
-  // Coastline mask: ocean opens toward west (-X) and south-west
-  const coastNoise = (fbm(x * 0.00022, z * 0.00022, 3) - 0.5) * 3200;
-  const seaFactor = smoothstep(-1600, -5200, x + z * 0.28 + coastNoise);
+  if (c === 'south_america') {
+    // Amazon River basin winding diagonally + towering western/southern Andes wall
+    const base = fbm(x * s + 31.4, z * s + 12.8, 5);
+    const detail = fbm(x * 0.00085 + 9.2, z * 0.00085 - 4.1, 3);
+    const andes = ridgeFbm(x * 0.00028 + 14.3, z * 0.00028 + 5.6, 4);
+    const eastOcean = smoothstep(2200, 6800, x - z * 0.25 + coastNoise * 0.5);
+    const andesBelt = smoothstep(-400, -5600, x + z * 0.18 + coastNoise * 0.25);
+    const southPeaks = smoothstep(-600, 6400, z + coastNoise * 0.25);
+    const mWeight = Math.min(1, andesBelt * 0.95 + southPeaks * 0.48);
 
-  // Big alpine mountain belt to the east and north-east
-  const eastBelt = smoothstep(-600, 5600, x - z * 0.35 + coastNoise * 0.45);
-  const northPeaks = smoothstep(2000, -6800, z + coastNoise * 0.35);
-  const mountainWeight = Math.min(1, eastBelt * 0.92 + northPeaks * 0.42);
+    h = (base - 0.28) * 115 + (detail - 0.5) * 38;
+    h += mWeight * (andes * 1580 + base * 280);
 
-  // Secondary dramatic peak cluster northwest of bay across channel
-  const distIsland = Math.hypot(x + 8800, z + 1500);
-  const islandMask = 1 - smoothstep(1100, 3200, distIsland);
+    // Winding wide Amazon river cutting across the lush lowlands
+    const riverCenterZ = Math.sin(x * 0.00042 + 0.6) * 1900 - 1100;
+    const riverDist = Math.abs(z - riverCenterZ);
+    const inLowlands = 1 - smoothstep(-1400, -4000, x);
+    const riverCarve = (1 - smoothstep(220, 720, riverDist)) * inLowlands;
+    h = h * (1 - riverCarve * 0.92) - riverCarve * 24;
 
-  let h = (base - 0.32) * 140 + (detail - 0.5) * 40;
-  h += mountainWeight * (ridges * 1480 + base * 220);
-  h += islandMask * (ridges * 520 + 180);
+    h = h * (1 - eastOcean) + (-52 - base * 26) * eastOcean;
+  } else if (c === 'europe') {
+    // Dramatic northern fjords + rolling green central plains + jagged eastern/southern Alps
+    const base = fbm(x * s - 18.2, z * s + 27.9, 5);
+    const detail = fbm(x * 0.0009 - 7.4, z * 0.0009 + 11.3, 3);
+    const alps = ridgeFbm(x * 0.00031 - 5.2, z * 0.00031 + 19.7, 4);
+    const northSea = smoothstep(-800, -5400, z - Math.abs(x) * 0.12 + coastNoise * 0.55);
+    const fjordWave = Math.sin(x * 0.0014 + base * 3.8);
+    const fjordCarve = smoothstep(0.55, 0.92, fjordWave) * (1 - smoothstep(-2800, -100, z));
 
-  // Carve shimmering bay west of KSLV
-  const bayDist = Math.hypot((x + 3300) * 1.15, (z - 400) * 0.85);
-  const bayCarve = 1 - smoothstep(1100, 2600, bayDist);
-  h = h * (1 - bayCarve * 0.95) - bayCarve * 42;
+    const alpsBelt = smoothstep(900, 5800, x * 0.65 + z * 0.58 + coastNoise * 0.35);
+    h = (base - 0.31) * 150 + (detail - 0.5) * 44;
+    h += alpsBelt * (alps * 1650 + 180);
+    h = h * (1 - fjordCarve * 0.85) - fjordCarve * 38;
+    h = h * (1 - northSea) + (-48 - base * 24) * northSea;
+  } else if (c === 'africa') {
+    // Sweeping wind-rippled Sahara dunes + flat-topped Red Mesas + Rift canyon + shimmering oasis
+    const base = fbm(x * s + 52.3, z * s - 41.7, 5);
+    const detail = fbm(x * 0.00075 + 21.1, z * 0.00075 - 15.6, 3);
+    const dunes = Math.sin((x * 0.0013 + z * 0.0007) + base * 4.5) * 0.5 + 0.5;
+    const rawMesa = fbm(x * 0.00024 - 11.2, z * 0.00024 + 8.4, 3);
+    // Flat-topped mesa terrace shaping
+    const mesaStep = smoothstep(0.46, 0.6, rawMesa) * 280 + smoothstep(0.62, 0.72, rawMesa) * 380;
+    const kiliDist = Math.hypot(x - 3600, z + 3800);
+    const kili = (1 - smoothstep(450, 2600, kiliDist)) * (720 + ridgeFbm(x * 0.0004, z * 0.0004, 3) * 620);
 
-  // Push outer west ocean below water level
-  h = h * (1 - seaFactor) + (-55 - base * 25) * seaFactor;
+    h = 22 + base * 95 + dunes * 48 + (detail - 0.5) * 24 + mesaStep + kili;
 
-  // Gentle coastal peninsula for KBAY
+    // Carve coastal ocean to the west & shimmering oasis pool east-south
+    const westSea = smoothstep(-2800, -6800, x + coastNoise * 0.45);
+    const oasisDist = Math.hypot((x - 1650) * 1.1, (z - 1900) * 0.9);
+    const oasisCarve = 1 - smoothstep(260, 820, oasisDist);
+    h = h * (1 - oasisCarve * 0.95) - oasisCarve * 18;
+    h = h * (1 - westSea) + (-48 - base * 22) * westSea;
+  } else if (c === 'asia') {
+    // Himalayan northern snow wall + dramatic steep karst pillars + eastern Dragon Bay archipelago
+    const base = fbm(x * s - 64.1, z * s - 29.3, 5);
+    const detail = fbm(x * 0.0011 + 4.8, z * 0.0011 + 8.2, 3);
+    const himalaya = ridgeFbm(x * 0.00026 + 22.1, z * 0.00026 - 14.5, 4);
+    const karstNoise = ridgeFbm(x * 0.00058 + 7.4, z * 0.00058 + 3.1, 3);
+    const karstPillars = Math.pow(Math.max(0, karstNoise - 0.48) / 0.52, 2.2) * 620;
+
+    const northWall = smoothstep(-400, -6200, z + coastNoise * 0.35);
+    const eastBay = smoothstep(2600, 6800, x + z * 0.28 + coastNoise * 0.55);
+    const dragonIsland = 1 - smoothstep(550, 1750, Math.hypot(x - 6200, z - 2800));
+
+    h = (base - 0.3) * 130 + (detail - 0.5) * 32 + karstPillars;
+    h += northWall * (himalaya * 1780 + 260);
+    h = h * (1 - eastBay) + (-45 - base * 25) * eastBay;
+    h += dragonIsland * (220 + karstPillars * 0.7);
+  } else if (c === 'oceania') {
+    // Sun-baked Outback plains + iconic giant red monoliths/mesas + turquoise coral lagoon islands
+    const base = fbm(x * s + 88.2, z * s + 33.4, 4);
+    const detail = fbm(x * 0.0008 - 12.1, z * 0.0008 + 6.4, 3);
+    // Giant red monoliths (Uluru-inspired ridges)
+    const mono1 = (1 - smoothstep(520, 1450, Math.hypot((x - 2450) * 0.85, (z + 2350) * 1.15))) * 460;
+    const mono2 = (1 - smoothstep(420, 1200, Math.hypot((x + 2800) * 1.1, (z - 2800) * 0.9))) * 390;
+    const mono3 = (1 - smoothstep(650, 1850, Math.hypot((x - 3600) * 0.95, (z - 2100) * 1.05))) * 520;
+    const rangeNE = smoothstep(2400, 7200, x - z * 0.4) * ridgeFbm(x * 0.00028, z * 0.00028, 3) * 860;
+
+    h = 18 + (base - 0.25) * 95 + (detail - 0.5) * 26 + mono1 + mono2 + mono3 + rangeNE;
+
+    // Turquoise Coral Lagoon opening south/southwest
+    const southLagoon = smoothstep(1800, 6200, z - x * 0.22 + coastNoise * 0.45);
+    const reefAtoll = 1 - smoothstep(380, 1200, Math.hypot(x + 1200, z - 4600));
+    h = h * (1 - southLagoon) + (-36 - base * 16) * southLagoon;
+    h += reefAtoll * 85;
+  } else if (c === 'antarctica') {
+    // Frozen flat ice shelves + towering serrated glacial spires + deep polar fjord channels
+    const base = fbm(x * s - 92.6, z * s + 71.2, 4);
+    const detail = fbm(x * 0.00095 + 16.5, z * 0.00095 - 9.8, 3);
+    const spires = ridgeFbm(x * 0.00034 + 19.2, z * 0.00034 + 41.3, 4);
+    const shelf = 28 + (base - 0.35) * 42 + (detail - 0.5) * 18;
+    const outerPeaks = smoothstep(2400, 6400, Math.hypot(x - 1600, z + 1800));
+    const iceWall = smoothstep(-2200, 4800, x * 0.55 - z * 0.55 + coastNoise * 0.35);
+
+    h = shelf + Math.max(0, outerPeaks * 0.7 + iceWall * 0.5) * (spires * 1420 + 180);
+
+    // Deep icy channel west-southwest
+    const channel = smoothstep(-1800, -5600, x + z * 0.3 + coastNoise * 0.4);
+    h = h * (1 - channel) + (-56 - base * 22) * channel;
+  } else {
+    // North America: classic western ocean bay, central valley & Rocky Mountain snow peaks
+    const base = fbm(x * s + 11.7, z * s - 4.3, 5);
+    const detail = fbm(x * 0.00085 - 3.1, z * 0.00085 + 7.2, 3);
+    const ridges = ridgeFbm(x * 0.00024 + 2.5, z * 0.00024 - 1.9, 4);
+
+    const seaFactor = smoothstep(-1600, -5200, x + z * 0.28 + coastNoise);
+    const eastBelt = smoothstep(-600, 5600, x - z * 0.35 + coastNoise * 0.45);
+    const northPeaks = smoothstep(2000, -6800, z + coastNoise * 0.35);
+    const mountainWeight = Math.min(1, eastBelt * 0.92 + northPeaks * 0.42);
+
+    const distIsland = Math.hypot(x + 8800, z + 1500);
+    const islandMask = 1 - smoothstep(1100, 3200, distIsland);
+
+    h = (base - 0.32) * 140 + (detail - 0.5) * 40;
+    h += mountainWeight * (ridges * 1480 + base * 220);
+    h += islandMask * (ridges * 520 + 180);
+
+    const bayDist = Math.hypot((x + 3300) * 1.15, (z - 400) * 0.85);
+    const bayCarve = 1 - smoothstep(1100, 2600, bayDist);
+    h = h * (1 - bayCarve * 0.95) - bayCarve * 42;
+    h = h * (1 - seaFactor) + (-55 - base * 25) * seaFactor;
+  }
+
+  // Keep gentle coastal peninsula for KBAY & dry elevated plain under city (-1250, -320)
   const kbayDist = Math.hypot(x + 5400, z + 4800);
   const kbayBoost = 1 - smoothstep(700, 1800, kbayDist);
   h = h * (1 - kbayBoost * 0.85) + 18 * kbayBoost * 0.85;
+
+  const cityDist = Math.hypot(x + 1250, z + 260);
+  const cityPad = 1 - smoothstep(680, 1280, cityDist);
+  h = h * (1 - cityPad * 0.78) + 28 * cityPad * 0.78;
 
   // Soft outer rim fade down to sea at very far edges (>11km) so horizon never shows cliffs ending
   const radial = Math.hypot(x, z);
@@ -249,18 +370,30 @@ export function getTerrainHeightRaw(x: number, z: number): number {
 }
 
 /**
- * Exact authoritative ground height including flattened airport plateaus.
- * Shared by terrain geometry, tree/building placement, and aircraft collision physics!
+ * Exact authoritative ground height including flattened airport plateaus & military base pads.
+ * Shared by terrain geometry, tree/cabin/house placement, and aircraft collision physics!
  */
 export function getTerrainHeight(x: number, z: number): number {
   let h = getTerrainHeightRaw(x, z);
+
+  // Keep military base compounds dry and level on every continent map
+  for (let i = 0; i < baseFlattenZones.length; i++) {
+    const bz = baseFlattenZones[i];
+    const dist = Math.hypot(x - bz.x, z - bz.z);
+    const inner = bz.radius * 0.65;
+    const outer = bz.radius * 1.45;
+    if (dist < outer) {
+      const blend = 1 - smoothstep(inner, outer, dist);
+      const targetH = Math.max(22, Math.min(480, getTerrainHeightRaw(bz.x, bz.z)));
+      h = h * (1 - blend) + targetH * blend;
+    }
+  }
 
   for (let i = 0; i < AIRPORTS.length; i++) {
     const ap = AIRPORTS[i];
     const rad = (ap.headingDeg * Math.PI) / 180;
     const dx = x - ap.x;
     const dz = z - ap.z;
-    // Transform into airport local space where localZ aligns with runway length (inverse of rotation.y = -rad)
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const localX = dx * cos + dz * sin;
@@ -269,7 +402,6 @@ export function getTerrainHeight(x: number, z: number): number {
     const halfW = ap.runwayWidth * 0.5 + 240;
     const halfL = ap.runwayLength * 0.5 + 260;
 
-    // Rectangular signed distance with smooth falloff apron
     const ox = Math.max(0, Math.abs(localX) - halfW);
     const oz = Math.max(0, Math.abs(localZ) - halfL);
     const dist = Math.hypot(ox, oz);
