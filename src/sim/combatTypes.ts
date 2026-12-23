@@ -222,6 +222,14 @@ export interface BaseCaptureEvent {
   allThreeRaid: boolean;
 }
 
+export interface LootPickupEvent {
+  credits: number;
+  xp: number;
+  bandages: number;
+  isJackpot: boolean;
+  label: string;
+}
+
 export interface CombatTelemetry {
   mode: PlayMode;
   playerHp: number;
@@ -271,6 +279,9 @@ export interface CombatTelemetry {
   killFeed: KillFeedEntry[];
   exploreLandmarks: Array<{ name: string; x: number; z: number; discovered: boolean }>;
   discoveredCount: number;
+  inSecuredBase: boolean;
+  securedBaseName: string | null;
+  lootCrateBlips: Array<{ x: number; z: number; isJackpot: boolean }>;
 }
 
 export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
@@ -336,4 +347,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   killFeed: [],
   exploreLandmarks: [],
   discoveredCount: 0,
+  inSecuredBase: true,
+  securedBaseName: 'HQ',
+  lootCrateBlips: [],
 };

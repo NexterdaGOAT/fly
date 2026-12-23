@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Car, Compass, Globe, Home, Plane, RotateCcw, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Home, Lock, Plane, RotateCcw, User } from 'lucide-react';
 import { FlightViewport, type FlightViewportActions } from './components/FlightViewport';
 import { FlightHud } from './components/FlightHud';
 import { ControlDock } from './components/ControlDock';
@@ -23,11 +23,18 @@ import {
   type BaseCaptureEvent,
   type CombatTelemetry,
   type KillEvent,
+  type LootPickupEvent,
   type PlayMode,
 } from './sim/combatTypes';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from './sim/continents';
 import {
+  BANDAGE_COST,
+  BANDAGE_HEAL_PCT,
   LIVERIES,
+  LOOT_CRATE_COST,
+  MAX_BANDAGES,
+  MEDKIT_PACK_COST,
+  MEDKIT_PACK_COUNT,
   MEDAL_DEFS,
   UPGRADE_DEFS,
   applyMissionProgress,
@@ -133,6 +140,10 @@ function loadCareer(campaign: CampaignState): CareerStats {
           ownedDuties: Array.isArray(parsed.ownedDuties) && parsed.ownedDuties.length > 0 ? parsed.ownedDuties : base.ownedDuties,
           activeDutyId: typeof parsed.activeDutyId === 'string' && parsed.activeDutyId ? parsed.activeDutyId : base.activeDutyId,
           conqueredLocationIds: Array.isArray(parsed.conqueredLocationIds) ? parsed.conqueredLocationIds : base.conqueredLocationIds,
+          bandages:
+            typeof parsed.bandages === 'number' && Number.isFinite(parsed.bandages)
+              ? Math.min(MAX_BANDAGES, Math.max(0, Math.floor(parsed.bandages)))
+              : base.bandages,
           medals: Array.isArray(parsed.medals) ? parsed.medals : [],
           missions: validMissions ? parsed.missions! : createInitialMissions(typeof parsed.warTier === 'number' && parsed.warTier >= 1 ? parsed.warTier : 1),
         };
@@ -260,6 +271,9 @@ export default function App() {
   const [combat, setCombat] = useState<CombatTelemetry>(DEFAULT_COMBAT_TELEMETRY);
   const [crashReason, setCrashReason] = useState<string | null>(null);
   const [careerBanner, setCareerBanner] = useState<string | null>(null);
+  const [lastCrateReward, setLastCrateReward] = useState<string | null>(null);
+  const careerRef = useRef<CareerStats>(career);
+  careerRef.current = career;
   const [isTouchDevice, setIsTouchDevice] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -654,6 +668,107 @@ export default function App() {
     [syncLoadout, showCareerBanner]
   );
 
+  const handleLootPickups = useCallback(
+    (events: LootPickupEvent[]) => {
+      if (events.length === 0) return;
+      let totalCr = 0;
+      let totalXp = 0;
+      let totalBandages = 0;
+      for (const ev of events) {
+        totalCr += ev.credits;
+        totalXp += ev.xp;
+        totalBandages += ev.bandages;
+      }
+      applyCareerUpdate((prev) => ({
+        next: {
+          ...prev,
+          bandages: Math.min(MAX_BANDAGES, prev.bandages + totalBandages),
+        },
+        xpAdd: totalXp,
+        crAdd: totalCr,
+      }));
+      showCareerBanner(events[events.length - 1].label);
+    },
+    [applyCareerUpdate, showCareerBanner]
+  );
+
+  const handleUseBandage = useCallback(() => {
+    if (exploreMode || phase !== 'flying') return;
+    if (careerRef.current.bandages <= 0) {
+      showCareerBanner('No bandages left! Buy more at a secured base Shop.');
+      return;
+    }
+    const healed = actionsRef.current?.healPlayerPercent(BANDAGE_HEAL_PCT) ?? 0;
+    if (healed <= 0) {
+      showCareerBanner('HP is already full.');
+      return;
+    }
+    setCareer((prev) => ({
+      ...prev,
+      bandages: Math.max(0, prev.bandages - 1),
+    }));
+    showCareerBanner(`Bandage used! +${healed} HP`);
+  }, [exploreMode, phase, showCareerBanner]);
+
+  const handleBuyBandage = useCallback(() => {
+    if (careerRef.current.bandages >= MAX_BANDAGES || careerRef.current.credits < BANDAGE_COST) return;
+    setCareer((prev) => {
+      if (prev.bandages >= MAX_BANDAGES || prev.credits < BANDAGE_COST) return prev;
+      return {
+        ...prev,
+        credits: prev.credits - BANDAGE_COST,
+        bandages: Math.min(MAX_BANDAGES, prev.bandages + 1),
+      };
+    });
+    actionsRef.current?.playFanfare('medal');
+    showCareerBanner('Purchased +1 Field Bandage');
+  }, [showCareerBanner]);
+
+  const handleBuyMedkitPack = useCallback(() => {
+    if (careerRef.current.bandages >= MAX_BANDAGES || careerRef.current.credits < MEDKIT_PACK_COST) return;
+    setCareer((prev) => {
+      if (prev.bandages >= MAX_BANDAGES || prev.credits < MEDKIT_PACK_COST) return prev;
+      return {
+        ...prev,
+        credits: prev.credits - MEDKIT_PACK_COST,
+        bandages: Math.min(MAX_BANDAGES, prev.bandages + MEDKIT_PACK_COUNT),
+      };
+    });
+    actionsRef.current?.playFanfare('medal');
+    showCareerBanner(`Purchased Medkit Pack (+${MEDKIT_PACK_COUNT} Bandages)`);
+  }, [showCareerBanner]);
+
+  const handleBuyLootCrate = useCallback(() => {
+    if (careerRef.current.credits < LOOT_CRATE_COST) return;
+    const isJackpot = Math.random() < 0.18;
+    const rewardCr = isJackpot
+      ? Math.round(280 + Math.random() * 140)
+      : Math.round(90 + Math.random() * 155);
+    const rewardXp = isJackpot
+      ? Math.round(160 + Math.random() * 90)
+      : Math.round(65 + Math.random() * 95);
+    const rewardBandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
+    const msg = isJackpot
+      ? `JACKPOT! +${rewardCr} CR · +${rewardXp} XP · +${rewardBandages} Bandages`
+      : `Opened Crate: +${rewardCr} CR · +${rewardXp} XP · +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''}`;
+
+    applyCareerUpdate((prev) => {
+      if (prev.credits < LOOT_CRATE_COST) return { next: prev, xpAdd: 0, crAdd: 0 };
+      return {
+        next: {
+          ...prev,
+          credits: prev.credits - LOOT_CRATE_COST,
+          bandages: Math.min(MAX_BANDAGES, prev.bandages + rewardBandages),
+        },
+        xpAdd: rewardXp,
+        crAdd: rewardCr,
+      };
+    });
+    setLastCrateReward(msg);
+    actionsRef.current?.playFanfare(isJackpot ? 'level' : 'medal');
+    showCareerBanner(msg);
+  }, [applyCareerUpdate, showCareerBanner]);
+
   const handleStartNextWarTier = useCallback(() => {
     victoryRecordedRef.current = false;
     battleModesKilledRef.current.clear();
@@ -776,11 +891,24 @@ export default function App() {
     setPhase('flying');
   }, []);
 
-  const handleOpenArmoryTab = useCallback((tab: HQTab = 'planes') => {
-    setArmoryTab(tab);
-    setSimState((prev) => ({ ...prev, paused: true }));
-    setArmoryOpen(true);
-  }, []);
+  const canOpenShop =
+    phase !== 'flying' || exploreMode || Boolean(combat.battleResult) || combat.inSecuredBase;
+
+  const handleOpenArmoryTab = useCallback(
+    (tab: HQTab = 'planes') => {
+      if (phase === 'flying' && !exploreMode && !combat.battleResult && !combat.inSecuredBase) {
+        showCareerBanner('Return to a secured base to open the Shop!');
+        return;
+      }
+      setArmoryTab(tab);
+      setLastCrateReward(null);
+      if (phase === 'flying') {
+        setSimState((prev) => ({ ...prev, paused: true }));
+      }
+      setArmoryOpen(true);
+    },
+    [phase, exploreMode, combat.battleResult, combat.inSecuredBase, showCareerBanner]
+  );
 
   const handleStart = useCallback(() => {
     actionsRef.current?.unlockAudio();
@@ -877,6 +1005,8 @@ export default function App() {
         onCombatTelemetry={handleCombatTelemetry}
         onAllyBaseCaptured={handleAllyBaseCaptured}
         onKillEvents={handleKillEvents}
+        onLootPickups={handleLootPickups}
+        onUseBandage={handleUseBandage}
         onCrash={handleCrash}
         onCameraCycle={handleCameraCycle}
         onModeSwitch={handleModeSwitch}
@@ -929,7 +1059,9 @@ export default function App() {
             waypointsEnabled={simState.waypointsEnabled}
             careerBanner={careerBanner}
             topMission={topMission}
+            bandages={career.bandages}
             onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
+            onUseBandage={handleUseBandage}
             onLandOrTakeoff={() => actionsRef.current?.landOrTakeoff()}
             onNextLandmark={() => actionsRef.current?.flyToNextLandmark()}
           />
@@ -940,6 +1072,7 @@ export default function App() {
             activePlaneId={career.activePlaneId}
             throttle={telemetry.throttle}
             autopilot={telemetry.autopilot}
+            shopLocked={!canOpenShop}
             onChangeState={updateState}
             onSelectOwnedPlane={handleSelectOrBuyPlane}
             onOpenHangar={() => handleOpenArmoryTab('planes')}
@@ -995,15 +1128,33 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSimState((prev) => ({ ...prev, paused: true }));
-                setArmoryOpen(true);
+              onClick={() => handleOpenArmoryTab(canOpenShop ? 'supplies' : 'planes')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                canOpenShop
+                  ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
+                  : 'border-white/15 text-slate-400 hover:text-slate-200'
+              }`}
+              style={{
+                background: canOpenShop ? 'rgba(6, 78, 59, 0.72)' : 'rgba(10, 18, 28, 0.78)',
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-400/40 text-xs font-medium text-amber-200 hover:text-white cursor-pointer"
-              style={{ background: 'rgba(10, 18, 28, 0.82)' }}
+              title={
+                canOpenShop
+                  ? 'Open Command HQ & Shop'
+                  : 'Return to a secured base (HQ or captured B1–B15) to open the Shop'
+              }
             >
-              <Award className="w-3.5 h-3.5 text-amber-300" />
-              <span>HQ · {career.credits} CR</span>
+              {canOpenShop ? (
+                <Award className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              <span>
+                {canOpenShop
+                  ? combat.inSecuredBase && !exploreMode
+                    ? `Shop · ${combat.securedBaseName || 'Base'} · ${career.credits} CR`
+                    : `Shop · ${career.credits} CR`
+                  : `Shop (Base Req.) · ${career.credits} CR`}
+              </span>
             </button>
             <button
               type="button"
@@ -1108,10 +1259,15 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setArmoryOpen(true)}
-                    className="px-4 py-2 rounded-lg border border-amber-400/40 text-amber-200 hover:text-white text-sm cursor-pointer"
+                    onClick={() => handleOpenArmoryTab('supplies')}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border text-sm cursor-pointer ${
+                      canOpenShop
+                        ? 'border-amber-400/40 text-amber-200 hover:text-white'
+                        : 'border-white/15 text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    Command HQ
+                    {!canOpenShop && <Lock className="w-3.5 h-3.5" />}
+                    <span>{canOpenShop ? 'Shop & HQ' : 'Shop (Base Req.)'}</span>
                   </button>
                   <button
                     type="button"
@@ -1156,12 +1312,21 @@ export default function App() {
         <ArmoryModal
           career={career}
           initialTab={armoryTab}
+          inCombat={phase === 'flying' && !exploreMode}
+          securedBaseName={combat.securedBaseName}
+          playerHp={combat.playerHp}
+          playerMaxHp={combat.playerMaxHp}
+          lastCrateReward={lastCrateReward}
           onBuyUpgrade={handleBuyUpgrade}
           onSelectOrBuyLivery={handleSelectOrBuyLivery}
           onSelectOrBuyWeapon={handleSelectOrBuyWeapon}
           onSelectOrBuyVehicle={handleSelectOrBuyVehicle}
           onSelectOrBuyPlane={handleSelectOrBuyPlane}
           onSelectOrBuyDuty={handleSelectOrBuyDuty}
+          onBuyBandage={handleBuyBandage}
+          onBuyMedkitPack={handleBuyMedkitPack}
+          onBuyLootCrate={handleBuyLootCrate}
+          onUseBandage={handleUseBandage}
           onClose={() => {
             setArmoryOpen(false);
             if (phase === 'flying' && !combat.battleResult && !worldMapOpen) {

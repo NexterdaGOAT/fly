@@ -11,7 +11,7 @@ import {
   type SimControlState,
   type SpawnId,
 } from '../sim/types';
-import type { BaseCaptureEvent, CombatTelemetry, KillEvent, PlayMode } from '../sim/combatTypes';
+import type { BaseCaptureEvent, CombatTelemetry, KillEvent, LootPickupEvent, PlayMode } from '../sim/combatTypes';
 import { createAtmosphereSystem } from '../sim/atmosphere';
 import { buildWorld } from '../sim/worldBuilder';
 import { buildAircraftModel, type AircraftRig, type PlaneVisualStyle } from '../sim/aircraftModels';
@@ -49,6 +49,7 @@ export interface FlightViewportActions {
   setExploreMode: (enabled: boolean) => void;
   teleportTo: (x: number, z: number) => void;
   triggerReload: () => void;
+  healPlayerPercent: (pct: number) => number;
   landOrTakeoff: () => void;
   flyToNextLandmark: () => void;
 }
@@ -61,6 +62,8 @@ interface FlightViewportProps {
   onCombatTelemetry: (ct: CombatTelemetry) => void;
   onAllyBaseCaptured: (ev?: BaseCaptureEvent) => void;
   onKillEvents: (events: KillEvent[]) => void;
+  onLootPickups?: (events: LootPickupEvent[]) => void;
+  onUseBandage?: () => void;
   onLandmarkDiscovered?: (name: string) => void;
   onCrash: (reason: string) => void;
   onCameraCycle: () => void;
@@ -94,6 +97,8 @@ export function FlightViewport({
   onCombatTelemetry,
   onAllyBaseCaptured,
   onKillEvents,
+  onLootPickups,
+  onUseBandage,
   onLandmarkDiscovered,
   onCrash,
   onCameraCycle,
@@ -113,6 +118,8 @@ export function FlightViewport({
   const combatCbRef = useRef(onCombatTelemetry);
   const baseCapCbRef = useRef(onAllyBaseCaptured);
   const killCbRef = useRef(onKillEvents);
+  const lootCbRef = useRef(onLootPickups);
+  const bandageCbRef = useRef(onUseBandage);
   const landmarkCbRef = useRef(onLandmarkDiscovered);
   const crashCbRef = useRef(onCrash);
   const camCycleRef = useRef(onCameraCycle);
@@ -129,6 +136,8 @@ export function FlightViewport({
   combatCbRef.current = onCombatTelemetry;
   baseCapCbRef.current = onAllyBaseCaptured;
   killCbRef.current = onKillEvents;
+  lootCbRef.current = onLootPickups;
+  bandageCbRef.current = onUseBandage;
   landmarkCbRef.current = onLandmarkDiscovered;
   crashCbRef.current = onCrash;
   camCycleRef.current = onCameraCycle;
@@ -414,6 +423,11 @@ export function FlightViewport({
       triggerReload: () => {
         combat.triggerReload();
       },
+      healPlayerPercent: (pct: number) => {
+        const healed = combat.healPlayerPercent(pct);
+        if (healed > 0) audio.playMedalChime();
+        return healed;
+      },
       landOrTakeoff: () => {
         audio.unlock();
         const curMode = simRef.current.playMode;
@@ -536,6 +550,9 @@ export function FlightViewport({
       if (code === 'KeyL') actions.landOrTakeoff();
       if (code === 'KeyN') actions.flyToNextLandmark();
       if (code === 'KeyR' && simRef.current.playMode === 'foot') combat.triggerReload();
+      if (code === 'KeyB' && phaseRef.current === 'flying' && !simRef.current.paused) {
+        bandageCbRef.current?.();
+      }
       if (code === 'KeyH') hudRef.current();
       if (code === 'KeyM') muteRef.current();
       if (code === 'Escape') {
@@ -731,7 +748,7 @@ export function FlightViewport({
       let roll = 0;
       let yaw = 0;
       let throttleDelta = 0;
-      const brake = keys.has('KeyB');
+      const brake = keys.has('KeyK') || (sim.playMode === 'air' && physics.onGround && keys.has('Space'));
 
       if (isActive && sim.playMode === 'air') {
         if (keys.has('KeyS') || keys.has('ArrowDown')) pitch += 1;
@@ -1009,6 +1026,10 @@ export function FlightViewport({
           else if (ke.streak >= 2) audio.playKillStreak(ke.streak);
         }
         killCbRef.current(combatStep.events.killEvents);
+      }
+      if (combatStep.events.lootPickups.length > 0) {
+        audio.playMedalChime();
+        lootCbRef.current?.(combatStep.events.lootPickups);
       }
       if (combatStep.events.shakeImpulse > 0) {
         shakeAmount = Math.min(1.0, shakeAmount + combatStep.events.shakeImpulse);

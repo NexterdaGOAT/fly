@@ -4,6 +4,13 @@ export type UpgradeKey = 'weapons' | 'armor' | 'engines' | 'radar' | 'logistics'
 
 export type LiveryId = 'azure' | 'desert' | 'arctic' | 'obsidian' | 'solar';
 
+export const MAX_BANDAGES = 10;
+export const BANDAGE_HEAL_PCT = 0.4;
+export const BANDAGE_COST = 40;
+export const MEDKIT_PACK_COST = 100;
+export const MEDKIT_PACK_COUNT = 3;
+export const LOOT_CRATE_COST = 180;
+
 export interface UpgradeDef {
   key: UpgradeKey;
   name: string;
@@ -258,6 +265,7 @@ export interface CareerStats {
   ownedDuties: string[];
   activeDutyId: string;
   conqueredLocationIds: string[];
+  bandages: number;
 }
 
 export const MEDAL_DEFS: MedalDef[] = [
@@ -304,6 +312,7 @@ export function createDefaultCareer(): CareerStats {
     ownedDuties: ['d_pilot'],
     activeDutyId: 'd_pilot',
     conqueredLocationIds: [],
+    bandages: 2,
   };
 }
 

@@ -9,6 +9,7 @@ import {
   type Faction,
   type KillEvent,
   type KillFeedEntry,
+  type LootPickupEvent,
   type PlayMode,
   type SectorState,
   type TargetProjection,
@@ -97,6 +98,7 @@ export interface CombatEvents {
   sectorCaptured: boolean;
   allyBaseCaptured: boolean;
   baseCaptures: BaseCaptureEvent[];
+  lootPickups: LootPickupEvent[];
   playerHit: boolean;
   playerDied: boolean;
   killEvents: KillEvent[];
@@ -161,6 +163,19 @@ export class CombatEngine {
     raidCarDone: boolean;
     raidFootDone: boolean;
   }> = [];
+  private lootCrates: Array<{
+    group: THREE.Group;
+    crate: THREE.Group;
+    ring: THREE.Mesh;
+    pillar: THREE.Mesh;
+    x: number;
+    y: number;
+    z: number;
+    active: boolean;
+    respawnTimer: number;
+    isJackpot: boolean;
+    isTempDrop: boolean;
+  }> = [];
   private nextId = 1;
   private totalCampaignBases = 0;
   private currentGear: GearStats = computeGearStats(1, 0);
@@ -196,6 +211,20 @@ export class CombatEngine {
   private readonly missileMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   private readonly expSphereGeo = new THREE.SphereGeometry(1, 10, 8);
   private readonly expRingGeo = new THREE.RingGeometry(0.7, 1.0, 18);
+  private readonly crateBodyGeo = new THREE.BoxGeometry(5.2, 3.2, 3.8);
+  private readonly crateLidGeo = new THREE.BoxGeometry(5.6, 0.7, 4.2);
+  private readonly crateStrapGeo = new THREE.BoxGeometry(0.6, 3.4, 4.0);
+  private readonly crateLatchGeo = new THREE.BoxGeometry(1.1, 0.9, 0.4);
+  private readonly crateRingGeo = new THREE.RingGeometry(4.2, 5.8, 20);
+  private readonly cratePillarGeo = new THREE.CylinderGeometry(1.2, 2.8, 88, 10, 1, true);
+  private readonly crateBodyMat = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.58, metalness: 0.25 });
+  private readonly crateJackpotBodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 });
+  private readonly crateStrapMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
+  private readonly crateGoldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.45, roughness: 0.28, metalness: 0.8 });
+  private readonly crateStdRingMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+  private readonly crateJackpotRingMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
+  private readonly crateStdPillarMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  private readonly crateJackpotPillarMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
 
   // Reusable math helpers
   private readonly _tmpVec = new THREE.Vector3();
@@ -208,6 +237,7 @@ export class CombatEngine {
     this.tracerGeo.rotateX(Math.PI / 2);
     this.missileGeo.rotateX(-Math.PI / 2);
     this.expRingGeo.rotateX(-Math.PI / 2);
+    this.crateRingGeo.rotateX(-Math.PI / 2);
 
     // Player Car & Soldier rigs
     this.carRig = buildArmoredCarModel('ally', true);
@@ -281,6 +311,9 @@ export class CombatEngine {
         },
       });
     }
+
+    // Build initial in-world tactical loot crates around HQ & frontier bases
+    this.initLootCrates();
 
     // Streamed combined-arms AI pool (defends active frontier bases without 150-unit perf cost)
     const allyJets = isSoftwareGl ? 2 : 3;
@@ -413,6 +446,9 @@ export class CombatEngine {
       sm.ring.visible = !enabled;
       sm.baseRig.group.visible = !enabled;
     }
+    for (const lc of this.lootCrates) {
+      lc.group.visible = !enabled && lc.active;
+    }
     if (enabled) {
       for (const p of this.projectiles) this.group.remove(p.mesh);
       this.projectiles.length = 0;
@@ -426,6 +462,119 @@ export class CombatEngine {
       this.lastEvent = 'Combat Mode — Capture all 15 enemy bases!';
       this.lastEventTimer = 3.2;
     }
+  }
+
+  private createLootCrateEntry(x: number, z: number, isJackpot: boolean, isTempDrop = false) {
+    const gy = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+    const root = new THREE.Group();
+    const crate = new THREE.Group();
+
+    const body = new THREE.Mesh(this.crateBodyGeo, isJackpot ? this.crateJackpotBodyMat : this.crateBodyMat);
+    body.position.y = 1.6;
+    const lid = new THREE.Mesh(this.crateLidGeo, isJackpot ? this.crateGoldMat : this.crateStrapMat);
+    lid.position.y = 3.25;
+    const strapL = new THREE.Mesh(this.crateStrapGeo, isJackpot ? this.crateGoldMat : this.crateStrapMat);
+    strapL.position.set(-1.55, 1.7, 0);
+    const strapR = new THREE.Mesh(this.crateStrapGeo, isJackpot ? this.crateGoldMat : this.crateStrapMat);
+    strapR.position.set(1.55, 1.7, 0);
+    const latchF = new THREE.Mesh(this.crateLatchGeo, this.crateGoldMat);
+    latchF.position.set(0, 2.2, 2.02);
+    const latchB = new THREE.Mesh(this.crateLatchGeo, this.crateGoldMat);
+    latchB.position.set(0, 2.2, -2.02);
+    crate.add(body, lid, strapL, strapR, latchF, latchB);
+
+    const ring = new THREE.Mesh(this.crateRingGeo, isJackpot ? this.crateJackpotRingMat : this.crateStdRingMat);
+    ring.position.y = 0.6;
+    const pillar = new THREE.Mesh(this.cratePillarGeo, isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat);
+    pillar.position.y = 44;
+
+    root.add(crate, ring, pillar);
+    root.position.set(x, gy + 0.4, z);
+    root.visible = !this.exploreMode;
+    this.group.add(root);
+
+    return {
+      group: root,
+      crate,
+      ring,
+      pillar,
+      x,
+      y: gy + 0.4,
+      z,
+      active: true,
+      respawnTimer: 0,
+      isJackpot,
+      isTempDrop,
+    };
+  }
+
+  private getDefaultCrateCoords(): Array<{ x: number; z: number; isJackpot: boolean }> {
+    const out: Array<{ x: number; z: number; isJackpot: boolean }> = [];
+    // One supply crate right near Allied HQ pad so players can spot it immediately
+    const hq = BATTLE_SECTORS[0];
+    out.push({ x: hq.x + 88, z: hq.z + 92, isJackpot: false });
+    // Field crates tucked outside enemy bases across all tiers
+    const idxs = [1, 2, 3, 5, 7, 9, 11, 13, 15];
+    for (let k = 0; k < idxs.length; k++) {
+      const def = BATTLE_SECTORS[idxs[k]];
+      if (!def) continue;
+      const angle = k * 1.15 + 0.7;
+      const dist = def.radius + 36;
+      const cx = def.x + Math.cos(angle) * dist;
+      const cz = def.z + Math.sin(angle) * dist;
+      out.push({ x: cx, z: cz, isJackpot: idxs[k] >= 11 });
+    }
+    return out;
+  }
+
+  private initLootCrates(): void {
+    const coords = this.getDefaultCrateCoords();
+    for (const c of coords) {
+      this.lootCrates.push(this.createLootCrateEntry(c.x, c.z, c.isJackpot, false));
+    }
+  }
+
+  private resetLootCrates(): void {
+    for (const lc of this.lootCrates) {
+      this.group.remove(lc.group);
+    }
+    this.lootCrates.length = 0;
+    this.initLootCrates();
+  }
+
+  private dropCrateAt(x: number, z: number, isJackpot: boolean): void {
+    // Reuse an inactive temp crate if available, otherwise add up to cap of 15
+    const gy = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+    const existing = this.lootCrates.find((c) => c.isTempDrop && !c.active);
+    if (existing) {
+      existing.x = x;
+      existing.z = z;
+      existing.y = gy + 0.4;
+      existing.isJackpot = isJackpot;
+      existing.active = true;
+      existing.respawnTimer = 0;
+      existing.group.position.set(x, existing.y, z);
+      existing.ring.material = isJackpot ? this.crateJackpotRingMat : this.crateStdRingMat;
+      existing.pillar.material = isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat;
+      existing.group.visible = !this.exploreMode;
+      return;
+    }
+    if (this.lootCrates.length < 15) {
+      this.lootCrates.push(this.createLootCrateEntry(x, z, isJackpot, true));
+    }
+  }
+
+  public healPlayerPercent(pct: number): number {
+    if (this.playerHp <= 0 || this.playerHp >= this.playerMaxHp) return 0;
+    const prev = this.playerHp;
+    const amount = Math.max(1, Math.round(this.playerMaxHp * pct));
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + amount);
+    const healed = Math.max(0, Math.round(this.playerHp - prev));
+    if (healed > 0) {
+      this.lastEvent = `Bandage applied! +${healed} HP`;
+      this.lastEventTimer = 2.6;
+    }
+    return healed;
   }
 
   public setLoadout(weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef): void {
@@ -551,6 +700,7 @@ export class CombatEngine {
     this.refreshGearStats(false);
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;
+    this.resetLootCrates();
 
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
@@ -590,6 +740,7 @@ export class CombatEngine {
       sm.baseRig.setOwnerVisual(sm.state.owner);
     }
 
+    this.resetLootCrates();
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
     for (const u of this.units) this.respawnUnit(u);
@@ -781,6 +932,7 @@ export class CombatEngine {
       sectorCaptured: false,
       allyBaseCaptured: false,
       baseCaptures: [],
+      lootPickups: [],
       playerHit: false,
       playerDied: false,
       killEvents: [],
@@ -1376,12 +1528,21 @@ export class CombatEngine {
     let activeBase: CombatTelemetry['activeBase'] = null;
     let nextTargetBase: CombatTelemetry['nextTargetBase'] = null;
     let bestTargetDist = Infinity;
+    let inSecuredBase = false;
+    let securedBaseName: string | null = null;
+    let bestSecuredDist = Infinity;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
       const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
       sm.state.distanceM = Math.round(dp);
+
+      if (sm.state.owner === 'ally' && dp <= Math.max(145, def.radius) && dp < bestSecuredDist) {
+        bestSecuredDist = dp;
+        inSecuredBase = true;
+        securedBaseName = sm.state.code === 'HQ' ? 'HQ' : sm.state.code;
+      }
 
       if (sm.state.owner !== 'ally' && dp < bestTargetDist) {
         bestTargetDist = dp;
@@ -1447,9 +1608,10 @@ export class CombatEngine {
             this.playerHp = this.playerMaxHp;
             this.ammo = this.maxAmmo;
             this.refreshGearStats(true);
+            this.dropCrateAt(def.x + 36, def.z + 36, def.tier >= 3);
             this.lastEvent = allThree
-              ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR`
-              : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · ${this.getHeldBasesCount()}/${TOTAL_BASES}`;
+              ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR · Crate Dropped!`
+              : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · Supply Crate Dropped!`;
             this.lastEventTimer = 4.6;
           }
         } else {
@@ -1603,6 +1765,59 @@ export class CombatEngine {
       }
     }
 
+    // 6. Step In-World Tactical Loot Crates
+    const lootCrateBlips: Array<{ x: number; z: number; isJackpot: boolean }> = [];
+    for (const lc of this.lootCrates) {
+      if (this.exploreMode) {
+        lc.group.visible = false;
+        continue;
+      }
+      if (!lc.active) {
+        if (!lc.isTempDrop && lc.respawnTimer > 0) {
+          lc.respawnTimer -= clampedDt;
+          if (lc.respawnTimer <= 0) {
+            lc.active = true;
+            lc.group.visible = true;
+          }
+        }
+        continue;
+      }
+      lc.group.visible = true;
+      lc.crate.rotation.y = elapsed * 0.9;
+      lc.crate.position.y = Math.sin(elapsed * 2.4 + lc.x * 0.05) * 0.65;
+      const pulse = 1 + Math.sin(elapsed * 3.1) * 0.14;
+      lc.ring.scale.set(pulse, pulse, 1);
+      lootCrateBlips.push({ x: lc.x, z: lc.z, isJackpot: lc.isJackpot });
+
+      if (active) {
+        const horizDist = Math.hypot(playerPos.x - lc.x, playerPos.z - lc.z);
+        const vertDist = Math.abs(playerPos.y - (lc.y + 3));
+        const collected =
+          this.mode === 'air'
+            ? horizDist <= 62 && vertDist <= 85
+            : horizDist <= 18 && vertDist <= 28;
+        if (collected) {
+          lc.active = false;
+          lc.respawnTimer = 90;
+          lc.group.visible = false;
+          const isJackpot = lc.isJackpot || Math.random() < 0.14;
+          const credits = isJackpot
+            ? Math.round((220 + Math.random() * 80) * this.armory.rewardMult)
+            : Math.round((45 + Math.random() * 115) * this.armory.rewardMult);
+          const xp = isJackpot
+            ? Math.round((110 + Math.random() * 50) * this.armory.rewardMult)
+            : Math.round((35 + Math.random() * 85) * this.armory.rewardMult);
+          const bandages = isJackpot ? 2 : Math.random() < 0.35 ? 2 : 1;
+          const label = isJackpot
+            ? `JACKPOT CRATE! +${credits} CR · +${xp} XP · +${bandages} Bandages`
+            : `Loot Crate! +${credits} CR · +${xp} XP · +${bandages} Bandage${bandages > 1 ? 's' : ''}`;
+          events.lootPickups.push({ credits, xp, bandages, isJackpot, label });
+          this.lastEvent = label;
+          this.lastEventTimer = 3.8;
+        }
+      }
+    }
+
     const hpRatio = Math.max(0, Math.min(1, this.playerHp / Math.max(1, this.playerMaxHp)));
     const modules = {
       hull: Math.round(hpRatio * 100),
@@ -1659,6 +1874,9 @@ export class CombatEngine {
         nearestLandmark: null,
         exploreLandmarks: [],
         discoveredCount: 0,
+        inSecuredBase,
+        securedBaseName,
+        lootCrateBlips,
         penStatus,
         hitCallout: this.hitCallout,
         modules,
@@ -1686,5 +1904,19 @@ export class CombatEngine {
     this.missileMat.dispose();
     this.expSphereGeo.dispose();
     this.expRingGeo.dispose();
+    this.crateBodyGeo.dispose();
+    this.crateLidGeo.dispose();
+    this.crateStrapGeo.dispose();
+    this.crateLatchGeo.dispose();
+    this.crateRingGeo.dispose();
+    this.cratePillarGeo.dispose();
+    this.crateBodyMat.dispose();
+    this.crateJackpotBodyMat.dispose();
+    this.crateStrapMat.dispose();
+    this.crateGoldMat.dispose();
+    this.crateStdRingMat.dispose();
+    this.crateJackpotRingMat.dispose();
+    this.crateStdPillarMat.dispose();
+    this.crateJackpotPillarMat.dispose();
   }
 }

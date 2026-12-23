@@ -8,6 +8,7 @@ import {
   Compass,
   Eye,
   HelpCircle,
+  Lock,
   Map,
   MousePointer2,
   Pause,
@@ -36,6 +37,7 @@ interface ControlDockProps {
   activePlaneId: string;
   throttle: number;
   autopilot: boolean;
+  shopLocked?: boolean;
   onChangeState: (patch: Partial<SimControlState>) => void;
   onSelectOwnedPlane: (planeId: string) => void;
   onOpenHangar: () => void;
@@ -62,6 +64,7 @@ export function ControlDock({
   activePlaneId,
   throttle,
   autopilot,
+  shopLocked = false,
   onChangeState,
   onSelectOwnedPlane,
   onOpenHangar,
@@ -258,9 +261,14 @@ export function ControlDock({
                   <button
                     type="button"
                     onClick={onOpenHangar}
-                    className="px-2 py-1 rounded border border-amber-400/45 text-amber-200 hover:bg-amber-500/15 cursor-pointer whitespace-nowrap text-[11px]"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded border cursor-pointer whitespace-nowrap text-[11px] ${
+                      shopLocked
+                        ? 'border-white/15 text-slate-400 hover:text-slate-200'
+                        : 'border-amber-400/45 text-amber-200 hover:bg-amber-500/15'
+                    }`}
                   >
-                    Hangar ({ownedPlanes.length}/16)
+                    {shopLocked && <Lock className="w-3 h-3" />}
+                    <span>{shopLocked ? 'Shop (Base Req.)' : `Hangar (${ownedPlanes.length}/16)`}</span>
                   </button>
                 </div>
                 <div className="flex items-center gap-1">

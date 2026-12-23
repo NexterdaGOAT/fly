@@ -12,7 +12,9 @@ interface FlightHudProps {
   waypointsEnabled: boolean;
   careerBanner?: string | null;
   topMission?: { title: string; progress: number; target: number } | null;
+  bandages?: number;
   onToggleAutopilot: () => void;
+  onUseBandage?: () => void;
   onLandOrTakeoff?: () => void;
   onNextLandmark?: () => void;
 }
@@ -37,7 +39,9 @@ export function FlightHud({
   waypointsEnabled,
   careerBanner,
   topMission,
+  bandages = 0,
   onToggleAutopilot,
+  onUseBandage,
   onLandOrTakeoff,
   onNextLandmark,
 }: FlightHudProps) {
@@ -540,6 +544,21 @@ export function FlightHud({
                     fill={b.faction === 'ally' ? '#60a5fa' : '#f87171'}
                   />
                 ))}
+
+                {/* Tactical Loot Crates */}
+                {c.lootCrateBlips.map((lc, i) => (
+                  <g key={`lc_${i}`} transform={`translate(${lc.x}, ${lc.z}) rotate(45)`}>
+                    <rect
+                      x={lc.isJackpot ? -135 : -105}
+                      y={lc.isJackpot ? -135 : -105}
+                      width={lc.isJackpot ? 270 : 210}
+                      height={lc.isJackpot ? 270 : 210}
+                      fill={lc.isJackpot ? '#fbbf24' : '#34d399'}
+                      stroke="#09111c"
+                      strokeWidth="36"
+                    />
+                  </g>
+                ))}
               </>
             )}
 
@@ -632,6 +651,26 @@ export function FlightHud({
             </div>
           )}
         </div>
+
+        {!c.exploreMode && onUseBandage && (
+          <>
+            <div className="h-10 w-px bg-white/10" />
+            <button
+              type="button"
+              onClick={onUseBandage}
+              disabled={bandages <= 0 || c.playerHp >= c.playerMaxHp}
+              className={`pointer-events-auto flex flex-col items-center justify-center rounded-md border px-2 py-1 text-[10px] font-mono-num transition-colors ${
+                bandages > 0 && c.playerHp < c.playerMaxHp
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/35 cursor-pointer'
+                  : 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed opacity-70'
+              }`}
+              title="Use Bandage (B) — Restore +40% HP"
+            >
+              <span className="font-bold text-xs leading-none">+ {bandages}</span>
+              <span className="text-[9px] text-slate-300 mt-0.5">Heal (B)</span>
+            </button>
+          </>
+        )}
 
         {isAir && (
           <>

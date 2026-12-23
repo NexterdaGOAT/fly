@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Award, Car, Check, Coins, Crosshair, Lock, Plane, Shield, Star, Target, UserCheck, Wrench, X } from 'lucide-react';
+import { Award, Car, Check, Coins, Crosshair, HeartPulse, Lock, Package, Plane, Shield, Star, Target, UserCheck, Wrench, X } from 'lucide-react';
 import {
+  BANDAGE_COST,
+  BANDAGE_HEAL_PCT,
   LIVERIES,
+  LOOT_CRATE_COST,
+  MAX_BANDAGES,
+  MEDKIT_PACK_COST,
+  MEDKIT_PACK_COUNT,
   MEDAL_DEFS,
   UPGRADE_DEFS,
   getRankInfo,
@@ -17,29 +23,47 @@ import {
   WEAPON_CATALOG,
 } from '../sim/arsenal';
 
-export type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'upgrades' | 'missions' | 'career';
+export type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'supplies' | 'upgrades' | 'missions' | 'career';
 
 interface ArmoryModalProps {
   career: CareerStats;
   initialTab?: HQTab;
+  inCombat?: boolean;
+  securedBaseName?: string | null;
+  playerHp?: number;
+  playerMaxHp?: number;
+  lastCrateReward?: string | null;
   onBuyUpgrade: (key: UpgradeKey) => void;
   onSelectOrBuyLivery: (id: LiveryId) => void;
   onSelectOrBuyWeapon: (id: string) => void;
   onSelectOrBuyVehicle: (id: string) => void;
   onSelectOrBuyPlane: (id: string) => void;
   onSelectOrBuyDuty: (id: string) => void;
+  onBuyBandage: () => void;
+  onBuyMedkitPack: () => void;
+  onBuyLootCrate: () => void;
+  onUseBandage: () => void;
   onClose: () => void;
 }
 
 export function ArmoryModal({
   career,
   initialTab = 'planes',
+  inCombat = false,
+  securedBaseName = null,
+  playerHp = 100,
+  playerMaxHp = 100,
+  lastCrateReward = null,
   onBuyUpgrade,
   onSelectOrBuyLivery,
   onSelectOrBuyWeapon,
   onSelectOrBuyVehicle,
   onSelectOrBuyPlane,
   onSelectOrBuyDuty,
+  onBuyBandage,
+  onBuyMedkitPack,
+  onBuyLootCrate,
+  onUseBandage,
   onClose,
 }: ArmoryModalProps) {
   const [tab, setTab] = useState<HQTab>(initialTab);
@@ -51,6 +75,7 @@ export function ArmoryModal({
 
   const tabs: Array<{ id: HQTab; label: string; icon: typeof Wrench }> = [
     { id: 'planes', label: `Aircraft (${career.ownedPlanes.length}/${PLANE_CATALOG.length})`, icon: Plane },
+    { id: 'supplies', label: `Supplies (${career.bandages}/${MAX_BANDAGES})`, icon: HeartPulse },
     { id: 'vehicles', label: `Cars & Tanks (${career.ownedVehicles.length}/${VEHICLE_CATALOG.length})`, icon: Car },
     { id: 'weapons', label: `Weapons (${career.ownedWeapons.length}/${WEAPON_CATALOG.length})`, icon: Crosshair },
     { id: 'duties', label: `Duties (${career.ownedDuties.length}/${DUTY_CATALOG.length})`, icon: UserCheck },
@@ -86,6 +111,7 @@ export function ArmoryModal({
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 Lv.{rank.level} {rank.title} · Credits-only unlock · War Tier {career.warTier}
+                {inCombat && securedBaseName ? ` · Docked at ${securedBaseName}` : ''}
               </p>
             </div>
           </div>
@@ -187,6 +213,129 @@ export function ArmoryModal({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {tab === 'supplies' && (
+            <div className="flex flex-col gap-4">
+              {/* Current Bandage Stock & Quick Heal */}
+              <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
+                    <HeartPulse className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <div>
+                    <div className="font-display font-semibold text-base text-white">
+                      Field Bandages: <span className="font-mono-num text-emerald-300">{career.bandages}/{MAX_BANDAGES}</span>
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      Press <span className="font-mono-num font-semibold text-white">B</span> in combat to apply a bandage (+{Math.round(BANDAGE_HEAL_PCT * 100)}% Max HP).
+                      {inCombat ? ` Current HP: ${playerHp}/${playerMaxHp}` : ''}
+                    </p>
+                  </div>
+                </div>
+                {inCombat && (
+                  <button
+                    type="button"
+                    disabled={career.bandages <= 0 || playerHp >= playerMaxHp}
+                    onClick={onUseBandage}
+                    className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      career.bandages > 0 && playerHp < playerMaxHp
+                        ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                        : 'bg-white/10 text-slate-500 border border-white/10'
+                    }`}
+                  >
+                    {playerHp >= playerMaxHp ? 'HP Full' : career.bandages <= 0 ? 'No Bandages' : `Use Bandage (+${Math.round(playerMaxHp * BANDAGE_HEAL_PCT)} HP)`}
+                  </button>
+                )}
+              </div>
+
+              {lastCrateReward && (
+                <div className="rounded-xl border border-amber-400/60 bg-amber-500/15 px-4 py-2.5 text-sm font-semibold text-amber-200 flex items-center gap-2">
+                  <Package className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>{lastCrateReward}</span>
+                </div>
+              )}
+
+              {/* Shop Supply Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl border border-white/15 bg-white/5 p-4 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <HeartPulse className="w-5 h-5 text-emerald-300" />
+                    <span className="font-mono-num text-[11px] text-emerald-300">+1 Bandage</span>
+                  </div>
+                  <h3 className="font-display font-semibold text-base text-white">Field Bandage</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Restores {Math.round(BANDAGE_HEAL_PCT * 100)}% of your max HP in Air, Tank, or Foot mode. Max carry {MAX_BANDAGES}.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={career.bandages >= MAX_BANDAGES || career.credits < BANDAGE_COST}
+                    onClick={onBuyBandage}
+                    className={`mt-auto pt-2 py-2 px-3 rounded-lg font-mono-num text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      career.bandages >= MAX_BANDAGES
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                        : career.credits >= BANDAGE_COST
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          : 'bg-white/10 text-slate-500 border border-white/10'
+                    }`}
+                  >
+                    {career.bandages >= MAX_BANDAGES ? 'Inventory Full' : `Buy · ${BANDAGE_COST} CR`}
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-emerald-400/35 bg-white/5 p-4 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <HeartPulse className="w-5 h-5 text-emerald-400" />
+                    <span className="font-mono-num text-[11px] text-emerald-300">+{MEDKIT_PACK_COUNT} Bandages</span>
+                  </div>
+                  <h3 className="font-display font-semibold text-base text-white">Medkit Pack (×{MEDKIT_PACK_COUNT})</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Bundle discount for three field bandages (saves 20 CR). Refills up to {MAX_BANDAGES} max.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={career.bandages >= MAX_BANDAGES || career.credits < MEDKIT_PACK_COST}
+                    onClick={onBuyMedkitPack}
+                    className={`mt-auto pt-2 py-2 px-3 rounded-lg font-mono-num text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      career.bandages >= MAX_BANDAGES
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                        : career.credits >= MEDKIT_PACK_COST
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          : 'bg-white/10 text-slate-500 border border-white/10'
+                    }`}
+                  >
+                    {career.bandages >= MAX_BANDAGES ? 'Inventory Full' : `Buy Pack · ${MEDKIT_PACK_COST} CR`}
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-amber-400/45 bg-amber-500/10 p-4 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <Package className="w-5 h-5 text-amber-300" />
+                    <span className="font-mono-num text-[11px] text-amber-300">Random Drop</span>
+                  </div>
+                  <h3 className="font-display font-semibold text-base text-white">Tactical Loot Crate</h3>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    Opens immediately! Grants randomized Credits (up to 420 CR jackpot), bonus XP, and 1–3 Bandages.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={career.credits < LOOT_CRATE_COST}
+                    onClick={onBuyLootCrate}
+                    className={`mt-auto pt-2 py-2 px-3 rounded-lg font-mono-num text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                      career.credits >= LOOT_CRATE_COST
+                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                        : 'bg-white/10 text-slate-500 border border-white/10'
+                    }`}
+                  >
+                    Open Crate · {LOOT_CRATE_COST} CR
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-300">
+                <strong className="text-white">Field Supply Tip:</strong> Glowing green and gold Loot Crates also spawn near enemy bases and drop on newly captured pads (shown as diamonds on your radar). Return to HQ or any secured base to open the Shop during battle.
+              </div>
             </div>
           )}
 
