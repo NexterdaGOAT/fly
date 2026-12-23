@@ -11,7 +11,15 @@ import {
   type SimControlState,
   type SpawnId,
 } from '../sim/types';
-import type { BaseCaptureEvent, CombatTelemetry, KillEvent, LootPickupEvent, PlayMode } from '../sim/combatTypes';
+import type {
+  BaseCaptureEvent,
+  CombatTelemetry,
+  KillEvent,
+  LootPickupEvent,
+  PlayMode,
+  SavedContinentProgress,
+  SavedPlayerSnapshot,
+} from '../sim/combatTypes';
 import { createAtmosphereSystem } from '../sim/atmosphere';
 import { buildWorld } from '../sim/worldBuilder';
 import { buildAircraftModel, type AircraftRig, type PlaneVisualStyle } from '../sim/aircraftModels';
@@ -38,7 +46,11 @@ export interface FlightViewportActions {
   setMode: (mode: PlayMode) => void;
   resetBattle: () => void;
   respawnPlayer: (mode: PlayMode) => void;
-  loadContinent: (id: ContinentId) => void;
+  loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => void;
+  getContinentSaveState: () => SavedContinentProgress;
+  getPlayerSaveSnapshot: (continentId: ContinentId) => SavedPlayerSnapshot;
+  restorePlayerSnapshot: (snap: SavedPlayerSnapshot) => void;
+  setDiscoveredLandmarks: (names: string[]) => void;
   setCampaignBases: (count: number) => void;
   setArmoryMultipliers: (mults: ArmoryMultipliers) => void;
   setWarTier: (tier: number) => void;
@@ -357,15 +369,72 @@ export function FlightViewport({
           combat.resetGroundPositionsNear(0, -140, 0);
         }
       },
-      loadContinent: (id: ContinentId) => {
+      loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => {
         audio.unlock();
         const c = CONTINENT_MAP[id];
         world.applyContinentTheme(c);
         rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
-        combat.startContinentBattle(c);
+        combat.startContinentBattle(c, saved);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      getContinentSaveState: () => combat.exportState(),
+      getPlayerSaveSnapshot: (continentId: ContinentId) => {
+        const mode = simRef.current.playMode;
+        const pos = combat.getPlayerPosition(physics.position);
+        let yaw = 0;
+        if (mode === 'air') {
+          const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(physics.quaternion);
+          yaw = Math.atan2(-fwd.x, -fwd.z);
+        } else if (mode === 'car') {
+          yaw = combat.carYaw;
+        } else {
+          yaw = combat.footYaw;
+        }
+        return {
+          continentId,
+          mode,
+          x: Math.round(pos.x * 10) / 10,
+          y: Math.round(pos.y * 10) / 10,
+          z: Math.round(pos.z * 10) / 10,
+          yaw: Math.round(yaw * 1000) / 1000,
+          hpRatio: combat.playerMaxHp > 0 ? Math.max(0.05, Math.min(1, combat.playerHp / combat.playerMaxHp)) : 1,
+          ammo: Math.round(combat.ammo),
+          exploreMode: exploreModeActive,
+        };
+      },
+      restorePlayerSnapshot: (snap: SavedPlayerSnapshot) => {
+        if (!Number.isFinite(snap.x) || !Number.isFinite(snap.z) || !Number.isFinite(snap.y)) return;
+        const mode = snap.mode === 'car' || snap.mode === 'foot' ? snap.mode : 'air';
+        const sx = THREE.MathUtils.clamp(snap.x, -6400, 6400);
+        const sz = THREE.MathUtils.clamp(snap.z, -6400, 6400);
+        const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
+        if (mode === 'air') {
+          const sy = Math.max(groundY + 12, Math.min(2600, snap.y));
+          physics.position.set(sx, sy, sz);
+          physics.quaternion.setFromEuler(new THREE.Euler(0, Number.isFinite(snap.yaw) ? snap.yaw : 0, 0, 'YXZ'));
+          const airborne = sy > groundY + 18;
+          physics.airspeedMps = airborne ? 82 : 0;
+          physics.throttle = airborne ? 0.72 : 0;
+          physics.gearDown = !airborne;
+          physics.onGround = !airborne;
+          physics.crashed = false;
+          physics.crashReason = null;
+          combat.setMode('air', physics.position, physics.quaternion);
+          aircraftRig.root.visible = true;
+        } else {
+          combat.setMode(mode, physics.position, physics.quaternion);
+          combat.restoreGroundPose(sx, sz, Number.isFinite(snap.yaw) ? snap.yaw : 0, mode);
+          aircraftRig.root.visible = false;
+        }
+        combat.restoreVitals(snap.hpRatio, snap.ammo);
+      },
+      setDiscoveredLandmarks: (names: string[]) => {
+        discoveredLandmarks.clear();
+        for (const n of names) {
+          if (typeof n === 'string' && n) discoveredLandmarks.add(n);
+        }
       },
       setCampaignBases: (count: number) => {
         combat.setCampaignBases(count);

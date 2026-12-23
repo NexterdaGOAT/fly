@@ -7,6 +7,7 @@ import {
   type ContinentId,
 } from '../sim/continents';
 import { computeGearStats } from '../sim/gearSystem';
+import { TOTAL_BASES, type SavedContinentProgress } from '../sim/combatTypes';
 import { TOTAL_ATLAS_COUNT, WORLD_ATLAS, type AtlasLocation } from '../sim/worldAtlas';
 
 interface WorldMapModalProps {
@@ -17,6 +18,7 @@ interface WorldMapModalProps {
   warTier: number;
   worldSweeps: number;
   exploreMode: boolean;
+  continentProgress?: Partial<Record<ContinentId, SavedContinentProgress>>;
   onSelectContinent: (id: ContinentId, explore?: boolean) => void;
   onDeployLocation: (loc: AtlasLocation) => void;
   onStartNextWarTier: () => void;
@@ -32,6 +34,7 @@ export function WorldMapModal({
   warTier,
   worldSweeps,
   exploreMode,
+  continentProgress,
   onSelectContinent,
   onDeployLocation,
   onStartNextWarTier,
@@ -175,7 +178,15 @@ export function WorldMapModal({
                         {c.name}
                       </text>
                       <text x={c.mapCenter[0]} y={c.mapCenter[1] + 20} textAnchor="middle" fill={won ? '#7dd3fc' : isActive ? '#fde68a' : '#fca5a5'} fontSize="10" fontFamily="JetBrains Mono, monospace">
-                        {WORLD_ATLAS[c.id].length} SITES · {won ? 'OWNED' : isActive ? 'ACTIVE' : 'ENEMY'}
+                        {(() => {
+                          const saved = continentProgress?.[c.id];
+                          const held = won
+                            ? TOTAL_BASES
+                            : saved
+                              ? saved.sectors.filter((s) => s.owner === 'ally').length
+                              : 1;
+                          return `${held}/${TOTAL_BASES} BASES · ${won ? 'OWNED' : isActive ? 'ACTIVE' : 'ENEMY'}`;
+                        })()}
                       </text>
                     </g>
                   );
@@ -215,7 +226,15 @@ export function WorldMapModal({
                         <span className="text-xs font-semibold truncate">{c.name}</span>
                       </div>
                       <span className="font-mono-num text-[10px] text-amber-300/90 ml-2 shrink-0">
-                        T{c.aiProfile.tier} · {c.aiProfile.label.replace(' AI', '')}
+                        {(() => {
+                          const saved = continentProgress?.[c.id];
+                          const held = won
+                            ? TOTAL_BASES
+                            : saved
+                              ? saved.sectors.filter((s) => s.owner === 'ally').length
+                              : 1;
+                          return `T${c.aiProfile.tier} · ${held}/${TOTAL_BASES}`;
+                        })()}
                       </span>
                     </button>
                   );

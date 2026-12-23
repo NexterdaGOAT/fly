@@ -11,6 +11,7 @@ import {
   type KillFeedEntry,
   type LootPickupEvent,
   type PlayMode,
+  type SavedContinentProgress,
   type SectorState,
   type TargetProjection,
   type UnitKind,
@@ -743,7 +744,90 @@ export class CombatEngine {
     }
   }
 
-  public startContinentBattle(continent: ContinentDef): void {
+  public exportState(): SavedContinentProgress {
+    return {
+      sectors: this.sectorMeshes.map((sm) => ({
+        id: sm.state.id,
+        owner: sm.state.owner,
+        progress: sm.state.progress,
+        garrisonAlive: sm.state.garrisonAlive,
+        garrisonMax: sm.state.garrisonMax,
+        raidAirDone: sm.raidAirDone,
+        raidCarDone: sm.raidCarDone,
+        raidFootDone: sm.raidFootDone,
+      })),
+      kills: this.kills,
+      battleResult: this.battleResult,
+    };
+  }
+
+  public applySavedState(saved: SavedContinentProgress): void {
+    const byId = new Map(saved.sectors.map((s) => [s.id, s]));
+    let allyBases = 0;
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      const rec = byId.get(sm.state.id);
+      if (rec) {
+        if (i === 0) {
+          sm.state.owner = 'ally';
+          sm.state.progress = 1;
+          sm.state.garrisonAlive = 0;
+        } else {
+          sm.state.owner = rec.owner === 'ally' ? 'ally' : rec.owner === 'neutral' ? 'neutral' : 'enemy';
+          sm.state.progress = sm.state.owner === 'ally' ? 1 : THREE.MathUtils.clamp(rec.progress, -1, 0.97);
+          sm.state.garrisonMax = Math.max(sm.state.garrisonMax, Math.max(0, Math.round(rec.garrisonMax)));
+          sm.state.garrisonAlive =
+            sm.state.owner === 'ally'
+              ? 0
+              : Math.min(sm.state.garrisonMax, Math.max(0, Math.round(rec.garrisonAlive)));
+        }
+        sm.raidAirDone = Boolean(rec.raidAirDone);
+        sm.raidCarDone = Boolean(rec.raidCarDone);
+        sm.raidFootDone = Boolean(rec.raidFootDone);
+        sm.baseRig.setOwnerVisual(sm.state.owner);
+        const col =
+          sm.state.owner === 'ally'
+            ? 0x38bdf8
+            : sm.state.garrisonAlive <= 0
+              ? 0xfbbf24
+              : BATTLE_SECTORS[i].tier >= 4
+                ? 0xdc2626
+                : 0xef4444;
+        (sm.pillar.material as THREE.MeshBasicMaterial).color.setHex(col);
+        (sm.ring.material as THREE.MeshBasicMaterial).color.setHex(col);
+      }
+      if (sm.state.owner === 'ally') allyBases++;
+    }
+    this.allyScore = allyBases;
+    this.enemyScore = Math.max(0, TOTAL_BASES - allyBases);
+    this.kills = Math.max(0, Math.round(saved.kills || 0));
+    this.battleResult =
+      this.enemyScore <= 0
+        ? 'victory'
+        : saved.battleResult === 'victory' || saved.battleResult === 'defeat'
+          ? saved.battleResult
+          : null;
+  }
+
+  public restoreVitals(hpRatio: number, ammo: number): void {
+    const safeRatio = THREE.MathUtils.clamp(hpRatio, 0.05, 1);
+    this.playerHp = Math.max(1, Math.round(this.playerMaxHp * safeRatio));
+    this.ammo = Math.max(0, Math.min(this.maxAmmo, Math.round(ammo)));
+    this.reloading = false;
+  }
+
+  public restoreGroundPose(x: number, z: number, yaw: number, mode: PlayMode): void {
+    this.resetGroundPositionsNear(x, z, yaw);
+    if (mode === 'car') {
+      this.carYaw = yaw;
+      this.carRig.root.rotation.y = yaw;
+    } else if (mode === 'foot') {
+      this.footYaw = yaw;
+      this.footRig.root.rotation.y = yaw;
+    }
+  }
+
+  public startContinentBattle(continent: ContinentDef, saved?: SavedContinentProgress | null): void {
     const tierDmgScale = 1 + (this.warTier - 1) * 0.14;
     const ai = continent.aiProfile;
     const el = continent.enemyLoadout;
@@ -767,10 +851,6 @@ export class CombatEngine {
     this.killFeed = [];
     this.hitCallout = null;
     this.hitCalloutTimer = 0;
-    this.lastEvent = this.exploreMode
-      ? `Exploring ${continent.name} — Press L to Land or N for next landmark`
-      : `${continent.name} (${ai.label}) · ${el.planeName}, ${el.vehicleName}, ${el.weaponName}`;
-    this.lastEventTimer = 5.2;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
@@ -788,6 +868,18 @@ export class CombatEngine {
       sm.ring.visible = !this.exploreMode;
       sm.baseRig.group.visible = !this.exploreMode;
     }
+
+    if (saved && Array.isArray(saved.sectors) && saved.sectors.length > 0) {
+      this.applySavedState(saved);
+    }
+
+    this.lastEvent = this.exploreMode
+      ? `Exploring ${continent.name} — Press L to Land or N for next landmark`
+      : saved && this.allyScore > 1
+        ? `Resumed ${continent.name} (${this.allyScore}/${TOTAL_BASES} bases secured) · ${ai.label}`
+        : `${continent.name} (${ai.label}) · ${el.planeName}, ${el.vehicleName}, ${el.weaponName}`;
+    this.lastEventTimer = 5.2;
+
     this.refreshGearStats(false);
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;

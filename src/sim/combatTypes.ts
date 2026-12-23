@@ -230,6 +230,35 @@ export interface LootPickupEvent {
   label: string;
 }
 
+export interface SavedSectorState {
+  id: string;
+  owner: Faction | 'neutral';
+  progress: number;
+  garrisonAlive: number;
+  garrisonMax: number;
+  raidAirDone: boolean;
+  raidCarDone: boolean;
+  raidFootDone: boolean;
+}
+
+export interface SavedContinentProgress {
+  sectors: SavedSectorState[];
+  kills: number;
+  battleResult: 'victory' | 'defeat' | null;
+}
+
+export interface SavedPlayerSnapshot {
+  continentId: string;
+  mode: PlayMode;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hpRatio: number;
+  ammo: number;
+  exploreMode: boolean;
+}
+
 export interface CombatTelemetry {
   mode: PlayMode;
   playerHp: number;

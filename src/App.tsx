@@ -25,6 +25,8 @@ import {
   type KillEvent,
   type LootPickupEvent,
   type PlayMode,
+  type SavedContinentProgress,
+  type SavedPlayerSnapshot,
 } from './sim/combatTypes';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from './sim/continents';
 import {
@@ -65,6 +67,10 @@ interface CampaignState {
   conquered: ContinentId[];
   totalKills: number;
   totalBasesCaptured: number;
+  continentProgress: Partial<Record<ContinentId, SavedContinentProgress>>;
+  discoveredLandmarks: string[];
+  exploreMode: boolean;
+  playerSnapshot: SavedPlayerSnapshot | null;
 }
 
 function loadCampaign(): CampaignState {
@@ -81,6 +87,50 @@ function loadCampaign(): CampaignState {
           parsed.activeContinent && validIds.has(parsed.activeContinent)
             ? parsed.activeContinent
             : 'north_america';
+        const continentProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {};
+        if (parsed.continentProgress && typeof parsed.continentProgress === 'object') {
+          for (const id of validIds) {
+            const entry = parsed.continentProgress[id];
+            if (entry && Array.isArray(entry.sectors) && entry.sectors.length > 0) {
+              continentProgress[id] = {
+                sectors: entry.sectors,
+                kills: typeof entry.kills === 'number' && Number.isFinite(entry.kills) ? entry.kills : 0,
+                battleResult:
+                  entry.battleResult === 'victory' || entry.battleResult === 'defeat' ? entry.battleResult : null,
+              };
+            }
+          }
+        }
+        const discoveredLandmarks = Array.isArray(parsed.discoveredLandmarks)
+          ? parsed.discoveredLandmarks.filter((s): s is string => typeof s === 'string')
+          : [];
+        const rawSnap = parsed.playerSnapshot;
+        const playerSnapshot: SavedPlayerSnapshot | null =
+          rawSnap &&
+          typeof rawSnap === 'object' &&
+          typeof rawSnap.continentId === 'string' &&
+          validIds.has(rawSnap.continentId as ContinentId) &&
+          typeof rawSnap.x === 'number' &&
+          Number.isFinite(rawSnap.x) &&
+          typeof rawSnap.y === 'number' &&
+          Number.isFinite(rawSnap.y) &&
+          typeof rawSnap.z === 'number' &&
+          Number.isFinite(rawSnap.z)
+            ? {
+                continentId: rawSnap.continentId,
+                mode: rawSnap.mode === 'car' || rawSnap.mode === 'foot' ? rawSnap.mode : 'air',
+                x: rawSnap.x,
+                y: rawSnap.y,
+                z: rawSnap.z,
+                yaw: typeof rawSnap.yaw === 'number' && Number.isFinite(rawSnap.yaw) ? rawSnap.yaw : 0,
+                hpRatio:
+                  typeof rawSnap.hpRatio === 'number' && Number.isFinite(rawSnap.hpRatio)
+                    ? rawSnap.hpRatio
+                    : 1,
+                ammo: typeof rawSnap.ammo === 'number' && Number.isFinite(rawSnap.ammo) ? rawSnap.ammo : 60,
+                exploreMode: Boolean(rawSnap.exploreMode),
+              }
+            : null;
         return {
           activeContinent,
           conquered,
@@ -89,6 +139,10 @@ function loadCampaign(): CampaignState {
             typeof parsed.totalBasesCaptured === 'number' && Number.isFinite(parsed.totalBasesCaptured)
               ? parsed.totalBasesCaptured
               : 0,
+          continentProgress,
+          discoveredLandmarks,
+          exploreMode: Boolean(parsed.exploreMode),
+          playerSnapshot,
         };
       }
     }
@@ -100,6 +154,10 @@ function loadCampaign(): CampaignState {
     conquered: [],
     totalKills: 0,
     totalBasesCaptured: 0,
+    continentProgress: {},
+    discoveredLandmarks: [],
+    exploreMode: false,
+    playerSnapshot: null,
   };
 }
 
@@ -264,7 +322,7 @@ export default function App() {
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [armoryTab, setArmoryTab] = useState<HQTab>('planes');
-  const [exploreMode, setExploreMode] = useState(false);
+  const [exploreMode, setExploreMode] = useState<boolean>(() => campaign.exploreMode);
   const [phase, setPhase] = useState<FlightPhase>('menu');
   const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
@@ -274,8 +332,14 @@ export default function App() {
   const [lastCrateReward, setLastCrateReward] = useState<string | null>(null);
   const careerRef = useRef<CareerStats>(career);
   careerRef.current = career;
+  const campaignRef = useRef<CampaignState>(campaign);
+  campaignRef.current = campaign;
   const activeContinentRef = useRef(campaign.activeContinent);
   activeContinentRef.current = campaign.activeContinent;
+  const phaseRef = useRef<FlightPhase>(phase);
+  phaseRef.current = phase;
+  const exploreModeRef = useRef<boolean>(exploreMode);
+  exploreModeRef.current = exploreMode;
   const [isTouchDevice, setIsTouchDevice] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -320,6 +384,54 @@ export default function App() {
       // ignore storage errors
     }
   }, [campaign]);
+
+  const saveProgressNow = useCallback((includePlayerSnap = true) => {
+    const actions = actionsRef.current;
+    if (!actions) return;
+    const activeId = activeContinentRef.current;
+    const continentSave = actions.getContinentSaveState();
+    const playerSnap =
+      includePlayerSnap && phaseRef.current === 'flying'
+        ? actions.getPlayerSaveSnapshot(activeId)
+        : campaignRef.current.playerSnapshot;
+
+    const nextCampaign: CampaignState = {
+      ...campaignRef.current,
+      exploreMode: exploreModeRef.current,
+      continentProgress: {
+        ...campaignRef.current.continentProgress,
+        [activeId]: continentSave,
+      },
+      playerSnapshot: playerSnap,
+    };
+    campaignRef.current = nextCampaign;
+    try {
+      localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(nextCampaign));
+      localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify(careerRef.current));
+    } catch {
+      // ignore storage errors
+    }
+    setCampaign(nextCampaign);
+  }, []);
+
+  useEffect(() => {
+    const onHide = () => saveProgressNow(true);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') saveProgressNow(true);
+    };
+    window.addEventListener('beforeunload', onHide);
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => {
+      if (phaseRef.current === 'flying') saveProgressNow(true);
+    }, 2500);
+    return () => {
+      window.removeEventListener('beforeunload', onHide);
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [saveProgressNow]);
 
   useEffect(() => {
     try {
@@ -446,26 +558,42 @@ export default function App() {
 
   const handleActionsReady = useCallback((actions: FlightViewportActions) => {
     actionsRef.current = actions;
-    actions.setCampaignBases(campaign.totalBasesCaptured);
-    actions.setWarTier(career.warTier);
-    actions.setArmoryMultipliers(getArmoryMultipliers(career.upgrades));
-    const liv = LIVERIES.find((l) => l.id === career.activeLivery) || LIVERIES[0];
+    const savedCampaign = campaignRef.current;
+    actions.setCampaignBases(savedCampaign.totalBasesCaptured);
+    actions.setWarTier(careerRef.current.warTier);
+    actions.setArmoryMultipliers(getArmoryMultipliers(careerRef.current.upgrades));
+    const liv = LIVERIES.find((l) => l.id === careerRef.current.activeLivery) || LIVERIES[0];
     actions.setLiveryHex(liv.accentHex);
-    const activePlane = PLANE_CATALOG.find((p) => p.id === career.activePlaneId) || PLANE_CATALOG[0];
+    const activePlane = PLANE_CATALOG.find((p) => p.id === careerRef.current.activePlaneId) || PLANE_CATALOG[0];
     setSimState((prev) => ({ ...prev, aircraft: activePlane.airframe }));
-    syncLoadout(career);
-    actions.setExploreMode(exploreMode);
-    const c = CONTINENT_MAP[campaign.activeContinent];
-    actions.loadContinent(c.id);
+    syncLoadout(careerRef.current);
+    actions.setDiscoveredLandmarks(savedCampaign.discoveredLandmarks);
+    actions.setExploreMode(savedCampaign.exploreMode);
+    const c = CONTINENT_MAP[savedCampaign.activeContinent];
+    const savedCont = savedCampaign.continentProgress[c.id] || null;
+    actions.loadContinent(c.id, savedCont);
+    if (savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === c.id) {
+      actions.restorePlayerSnapshot(savedCampaign.playerSnapshot);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAllyBaseCaptured = useCallback((ev?: BaseCaptureEvent) => {
     const rewardMult = CONTINENT_MAP[activeContinentRef.current]?.aiProfile.rewardMult ?? 1;
+    const activeId = activeContinentRef.current;
+    const snap = actionsRef.current?.getContinentSaveState();
     setCampaign((prev) => {
       const nextTotal = prev.totalBasesCaptured + 1;
       actionsRef.current?.setCampaignBases(nextTotal);
-      return { ...prev, totalBasesCaptured: nextTotal };
+      const next: CampaignState = {
+        ...prev,
+        totalBasesCaptured: nextTotal,
+        continentProgress: snap
+          ? { ...prev.continentProgress, [activeId]: snap }
+          : prev.continentProgress,
+      };
+      campaignRef.current = next;
+      return next;
     });
     applyCareerUpdate((prev) => ({
       next: { ...prev, totalBasesCaptured: prev.totalBasesCaptured + 1 },
@@ -786,11 +914,13 @@ export default function App() {
       ...prev,
       activeContinent: 'north_america',
       conquered: [],
+      continentProgress: {},
+      playerSnapshot: null,
     }));
     const def = CONTINENT_MAP.north_america;
     setSimState((prev) => ({ ...prev, weather: def.weather, timeOfDay: def.timeOfDay, paused: false }));
     actionsRef.current?.setWarTier(nextTier);
-    actionsRef.current?.loadContinent('north_america');
+    actionsRef.current?.loadContinent('north_america', null);
     setWorldMapOpen(false);
     setPhase('flying');
     showCareerBanner(`War Tier ${nextTier} Started — Stronger Enemies, Bigger Rewards!`);
@@ -817,8 +947,12 @@ export default function App() {
   }, []);
 
   const handleTogglePause = useCallback(() => {
-    setSimState((prev) => ({ ...prev, paused: !prev.paused }));
-  }, []);
+    setSimState((prev) => {
+      const nextPaused = !prev.paused;
+      if (nextPaused) saveProgressNow(true);
+      return { ...prev, paused: nextPaused };
+    });
+  }, [saveProgressNow]);
 
   const handleToggleHud = useCallback(() => {
     setSimState((prev) => ({ ...prev, hudVisible: !prev.hudVisible }));
@@ -829,39 +963,66 @@ export default function App() {
   }, []);
 
   const handleSelectContinent = useCallback((id: ContinentId, explore?: boolean) => {
+    const actions = actionsRef.current;
+    const prevId = activeContinentRef.current;
+    const prevSave = actions?.getContinentSaveState();
     const def = CONTINENT_MAP[id];
     const nextExplore = explore !== undefined ? explore : exploreMode;
     setExploreMode(nextExplore);
-    setCampaign((prev) => ({ ...prev, activeContinent: id }));
+    const mergedProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {
+      ...campaignRef.current.continentProgress,
+      ...(prevSave ? { [prevId]: prevSave } : {}),
+    };
+    const nextSaved = mergedProgress[id] || null;
+    setCampaign((prev) => ({
+      ...prev,
+      activeContinent: id,
+      exploreMode: nextExplore,
+      continentProgress: mergedProgress,
+      playerSnapshot:
+        prev.playerSnapshot && prev.playerSnapshot.continentId === id ? prev.playerSnapshot : null,
+    }));
     setSimState((prev) => ({
       ...prev,
       weather: def.weather,
       timeOfDay: def.timeOfDay,
       paused: false,
     }));
-    victoryRecordedRef.current = false;
+    victoryRecordedRef.current = Boolean(nextSaved?.battleResult === 'victory');
     battleModesKilledRef.current.clear();
-    actionsRef.current?.setExploreMode(nextExplore);
-    actionsRef.current?.loadContinent(id);
+    actions?.setExploreMode(nextExplore);
+    actions?.loadContinent(id, nextSaved);
     setCrashReason(null);
     setPhase('flying');
   }, [exploreMode]);
 
   const handleDeployLocation = useCallback(
     (loc: AtlasLocation) => {
+      const actions = actionsRef.current;
+      const prevId = activeContinentRef.current;
+      const prevSave = actions?.getContinentSaveState();
       const def = CONTINENT_MAP[loc.continentId];
-      setCampaign((prev) => ({ ...prev, activeContinent: loc.continentId }));
+      const mergedProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {
+        ...campaignRef.current.continentProgress,
+        ...(prevSave ? { [prevId]: prevSave } : {}),
+      };
+      const nextSaved = mergedProgress[loc.continentId] || null;
+      setCampaign((prev) => ({
+        ...prev,
+        activeContinent: loc.continentId,
+        continentProgress: mergedProgress,
+      }));
       setSimState((prev) => ({
         ...prev,
         weather: def.weather,
         timeOfDay: def.timeOfDay,
         paused: false,
       }));
-      victoryRecordedRef.current = false;
+      victoryRecordedRef.current = Boolean(nextSaved?.battleResult === 'victory');
       battleModesKilledRef.current.clear();
-      actionsRef.current?.setExploreMode(exploreMode);
-      actionsRef.current?.loadContinent(loc.continentId);
-      actionsRef.current?.teleportTo(loc.x, loc.z);
+      actions?.setExploreMode(exploreMode);
+      actions?.loadContinent(loc.continentId, nextSaved);
+      actions?.teleportTo(loc.x, loc.z);
       setWorldMapOpen(false);
       setCrashReason(null);
       setPhase('flying');
@@ -873,6 +1034,7 @@ export default function App() {
   const handleToggleExplore = useCallback(() => {
     setExploreMode((prev) => {
       const next = !prev;
+      setCampaign((c) => ({ ...c, exploreMode: next }));
       actionsRef.current?.setExploreMode(next);
       showCareerBanner(next ? 'Explore Mode — Free Roam Landmarks' : 'Combat Mode — Base Raids Active');
       return next;
@@ -881,6 +1043,12 @@ export default function App() {
 
   const handleLandmarkDiscovered = useCallback(
     (name: string) => {
+      setCampaign((prev) => ({
+        ...prev,
+        discoveredLandmarks: prev.discoveredLandmarks.includes(name)
+          ? prev.discoveredLandmarks
+          : [...prev.discoveredLandmarks, name],
+      }));
       applyCareerUpdate((prev) => ({ next: prev, xpAdd: 120, crAdd: 100 }));
       showCareerBanner(`Discovered ${name}! +100 CR · +120 XP`);
     },
@@ -916,29 +1084,44 @@ export default function App() {
 
   const handleStart = useCallback(() => {
     actionsRef.current?.unlockAudio();
-    const def = CONTINENT_MAP[campaign.activeContinent];
+    const savedCampaign = campaignRef.current;
+    const def = CONTINENT_MAP[savedCampaign.activeContinent];
+    const savedCont = savedCampaign.continentProgress[def.id] || null;
+    const savedSnap =
+      savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id
+        ? savedCampaign.playerSnapshot
+        : null;
+    const targetMode = savedSnap ? savedSnap.mode : simState.playMode;
     setExploreMode(false);
     setSimState((prev) => ({
       ...prev,
+      playMode: targetMode,
       weather: def.weather,
       timeOfDay: def.timeOfDay,
       paused: false,
     }));
-    const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
+    const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
     actionsRef.current?.setExploreMode(false);
-    actionsRef.current?.loadContinent(def.id);
-    actionsRef.current?.setMode(simState.playMode);
+    actionsRef.current?.loadContinent(def.id, savedCont);
+    if (savedSnap) {
+      actionsRef.current?.restorePlayerSnapshot(savedSnap);
+    } else {
+      actionsRef.current?.setMode(targetMode);
+    }
     setCrashReason(null);
-    victoryRecordedRef.current = false;
+    victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');
     setPhase('flying');
-  }, [campaign.activeContinent, simState.playMode]);
+  }, [simState.playMode]);
 
   const handleStartExplore = useCallback(() => {
     actionsRef.current?.unlockAudio();
-    const def = CONTINENT_MAP[campaign.activeContinent];
+    const savedCampaign = campaignRef.current;
+    const def = CONTINENT_MAP[savedCampaign.activeContinent];
+    const savedCont = savedCampaign.continentProgress[def.id] || null;
     setExploreMode(true);
+    setCampaign((prev) => ({ ...prev, exploreMode: true }));
     setSimState((prev) => ({
       ...prev,
       weather: def.weather,
@@ -949,13 +1132,17 @@ export default function App() {
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
     actionsRef.current?.setExploreMode(true);
-    actionsRef.current?.loadContinent(def.id);
-    actionsRef.current?.setMode(simState.playMode);
+    actionsRef.current?.loadContinent(def.id, savedCont);
+    if (savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id) {
+      actionsRef.current?.restorePlayerSnapshot(savedCampaign.playerSnapshot);
+    } else {
+      actionsRef.current?.setMode(simState.playMode);
+    }
     setCrashReason(null);
-    victoryRecordedRef.current = false;
+    victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');
     setPhase('flying');
     showCareerBanner(`Exploring ${def.name} Landmarks`);
-  }, [campaign.activeContinent, simState.playMode, showCareerBanner]);
+  }, [simState.playMode, showCareerBanner]);
 
   const handleRespawn = useCallback((mode: PlayMode) => {
     setCrashReason(null);
@@ -969,23 +1156,43 @@ export default function App() {
     victoryRecordedRef.current = false;
     battleModesKilledRef.current.clear();
     setSimState((prev) => ({ ...prev, paused: false }));
-    actionsRef.current?.loadContinent(campaign.activeContinent);
+    const activeId = campaign.activeContinent;
+    setCampaign((prev) => {
+      const nextProgress = { ...prev.continentProgress };
+      delete nextProgress[activeId];
+      return {
+        ...prev,
+        continentProgress: nextProgress,
+        playerSnapshot:
+          prev.playerSnapshot && prev.playerSnapshot.continentId === activeId
+            ? null
+            : prev.playerSnapshot,
+      };
+    });
+    actionsRef.current?.loadContinent(activeId, null);
     setPhase('flying');
   }, [campaign.activeContinent]);
 
   const handleResetCampaign = useCallback(() => {
     victoryRecordedRef.current = false;
     battleModesKilledRef.current.clear();
+    setExploreMode(false);
     setCampaign({
       activeContinent: 'north_america',
       conquered: [],
       totalKills: 0,
       totalBasesCaptured: 0,
+      continentProgress: {},
+      discoveredLandmarks: [],
+      exploreMode: false,
+      playerSnapshot: null,
     });
     const def = CONTINENT_MAP.north_america;
     setSimState((prev) => ({ ...prev, weather: def.weather, timeOfDay: def.timeOfDay }));
+    actionsRef.current?.setDiscoveredLandmarks([]);
+    actionsRef.current?.setExploreMode(false);
     actionsRef.current?.setCampaignBases(0);
-    actionsRef.current?.loadContinent('north_america');
+    actionsRef.current?.loadContinent('north_america', null);
   }, []);
 
   const handleTouchInput = useCallback((patch: Partial<TouchInputState>) => {
@@ -1368,6 +1575,7 @@ export default function App() {
           warTier={career.warTier}
           worldSweeps={career.worldSweeps}
           exploreMode={exploreMode}
+          continentProgress={campaign.continentProgress}
           onSelectContinent={(id, explore) => {
             handleSelectContinent(id, explore);
             setWorldMapOpen(false);
