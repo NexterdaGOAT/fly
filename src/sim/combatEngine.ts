@@ -480,6 +480,7 @@ export class CombatEngine {
   private refreshGearStats(healBonus: boolean): void {
     const prevTier = this.currentGear.tier;
     const prevMaxHp = this.playerMaxHp;
+    const prevRatio = prevMaxHp > 0 ? Math.max(0, Math.min(1, this.playerHp / prevMaxHp)) : 1;
     this.currentGear = computeGearStats(this.getHeldBasesCount(), this.totalCampaignBases);
     const modeHp =
       this.mode === 'car'
@@ -495,12 +496,16 @@ export class CombatEngine {
           : this.eqWeapon.magSize;
     this.playerMaxHp = Math.max(60, modeHp + this.currentGear.maxHpBonus + this.armory.maxHpBonus + this.eqDuty.hpBonus);
     this.maxAmmo = modeAmmo + this.currentGear.ammoBonus;
-    if (healBonus && this.playerMaxHp > prevMaxHp) {
-      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + (this.playerMaxHp - prevMaxHp));
-    }
     if (this.currentGear.tier > prevTier) {
       this.ammo = this.maxAmmo;
       this.playerHp = this.playerMaxHp;
+    } else if (healBonus && this.playerMaxHp > prevMaxHp) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + (this.playerMaxHp - prevMaxHp));
+    } else if (this.playerMaxHp !== prevMaxHp) {
+      this.playerHp =
+        this.playerHp <= 0
+          ? 0
+          : Math.max(1, Math.min(this.playerMaxHp, prevRatio * this.playerMaxHp));
     }
   }
 
@@ -677,7 +682,6 @@ export class CombatEngine {
     }
     this.refreshGearStats(false);
     this.ammo = this.maxAmmo;
-    this.playerHp = this.playerMaxHp;
 
     this.carRig.root.visible = nextMode === 'car';
     this.footRig.root.visible = nextMode === 'foot';
