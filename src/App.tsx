@@ -274,6 +274,8 @@ export default function App() {
   const [lastCrateReward, setLastCrateReward] = useState<string | null>(null);
   const careerRef = useRef<CareerStats>(career);
   careerRef.current = career;
+  const activeContinentRef = useRef(campaign.activeContinent);
+  activeContinentRef.current = campaign.activeContinent;
   const [isTouchDevice, setIsTouchDevice] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -459,6 +461,7 @@ export default function App() {
   }, []);
 
   const handleAllyBaseCaptured = useCallback((ev?: BaseCaptureEvent) => {
+    const rewardMult = CONTINENT_MAP[activeContinentRef.current]?.aiProfile.rewardMult ?? 1;
     setCampaign((prev) => {
       const nextTotal = prev.totalBasesCaptured + 1;
       actionsRef.current?.setCampaignBases(nextTotal);
@@ -466,14 +469,15 @@ export default function App() {
     });
     applyCareerUpdate((prev) => ({
       next: { ...prev, totalBasesCaptured: prev.totalBasesCaptured + 1 },
-      xpAdd: ev ? ev.rewardXp : 95,
-      crAdd: ev ? ev.rewardCredits : 75,
+      xpAdd: Math.round((ev ? ev.rewardXp : 95) * rewardMult),
+      crAdd: Math.round((ev ? ev.rewardCredits : 75) * rewardMult),
       missionEvent: [{ kind: 'base' }],
     }));
   }, [applyCareerUpdate]);
 
   const handleKillEvents = useCallback(
     (events: KillEvent[]) => {
+      const rewardMult = CONTINENT_MAP[activeContinentRef.current]?.aiProfile.rewardMult ?? 1;
       for (const ke of events) {
         battleModesKilledRef.current.add(ke.mode);
       }
@@ -498,8 +502,8 @@ export default function App() {
           }
           if (ke.streak > bestStreak) bestStreak = ke.streak;
           const r = getKillRewards(ke.kind, ke.isBoss, ke.streak);
-          xpAdd += r.xp;
-          crAdd += r.credits;
+          xpAdd += Math.round(r.xp * rewardMult);
+          crAdd += Math.round(r.credits * rewardMult);
           missionEvent.push({ kind: 'kill', mode: ke.mode });
           missionEvent.push({ kind: 'streak', value: ke.streak });
         }

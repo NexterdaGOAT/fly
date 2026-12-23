@@ -24,7 +24,7 @@ import {
   type SoldierRig,
 } from './combatModels';
 import { WATER_LEVEL } from './worldData';
-import type { ContinentDef } from './continents';
+import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
 import { getArmoryMultipliers, getStreakLabel, type ArmoryMultipliers } from './progression';
@@ -187,6 +187,11 @@ export class CombatEngine {
   private exploreMode = false;
   private reloading = false;
   private warTier = 1;
+  private activeContinent: ContinentDef = CONTINENTS[0];
+  private activeAIProfile: ContinentAIProfile = CONTINENTS[0].aiProfile;
+  private prevPlayerPos = new THREE.Vector3();
+  private playerVel = new THREE.Vector3();
+  private hasPrevPlayerPos = false;
   private streakCount = 0;
   private streakTimer = 0;
   private comboLabel: string | null = null;
@@ -373,7 +378,7 @@ export class CombatEngine {
     const x = base.x + Math.cos(angle) * rad;
     const z = base.z + Math.sin(angle) * rad;
     const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
-    const tierScale = faction === 'enemy' ? 1 + base.tier * 0.14 : 1;
+    const tierScale = faction === 'enemy' ? (1 + base.tier * 0.14) * this.activeAIProfile.hpMult : 1;
     const baseHp = (kind === 'jet' ? (isBoss ? 255 : 85) : kind === 'car' ? 108 : 42) * tierScale;
 
     const unit: AIUnit = {
@@ -658,13 +663,99 @@ export class CombatEngine {
     }
   }
 
+  private disposeRigObject(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          for (const m of child.material) m.dispose();
+        } else {
+          child.material.dispose();
+        }
+      }
+    });
+  }
+
+  private rebuildEnemyUnitModels(continent: ContinentDef): void {
+    const ai = continent.aiProfile;
+    const el = continent.enemyLoadout;
+    const enemyPlane = PLANE_CATALOG.find((p) => p.id === el.planeId) || PLANE_CATALOG[0];
+    const enemyVehicle = VEHICLE_CATALOG.find((v) => v.id === el.vehicleId) || VEHICLE_CATALOG[0];
+    const enemyWeapon = WEAPON_CATALOG.find((w) => w.id === el.weaponId) || WEAPON_CATALOG[0];
+
+    const suitHex = ai.tier >= 6 ? 0x1e2430 : ai.tier >= 4 ? 0x4b3b34 : 0x5c2e2e;
+    const glowHex = ai.tier >= 6 ? 0xfbbf24 : 0xef4444;
+
+    for (const u of this.units) {
+      if (u.faction !== 'enemy') continue;
+      if (u.kind === 'jet' && u.jetRig) {
+        this.group.remove(u.jetRig.root);
+        this.disposeRigObject(u.jetRig.root);
+        const rig = buildCombatJetModel('enemy', {
+          hullHex: enemyPlane.hullHex,
+          secondaryHex: enemyPlane.secondaryHex,
+          glowHex: enemyPlane.liveryHex,
+          wingSpan: 5.0 + ai.tier * 0.25,
+          twinTail: ai.tier >= 2,
+          stealthChine: ai.tier >= 6,
+        });
+        if (u.isBoss) {
+          rig.root.scale.setScalar(1.52);
+          const crown = new THREE.Mesh(
+            new THREE.OctahedronGeometry(2.1, 0),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+          );
+          crown.position.set(0, 4.2, 0);
+          rig.root.add(crown);
+        }
+        rig.root.position.copy(u.position);
+        rig.root.visible = !this.exploreMode && u.alive;
+        u.jetRig = rig;
+        this.group.add(rig.root);
+      } else if (u.kind === 'car' && u.carRig) {
+        this.group.remove(u.carRig.root);
+        this.disposeRigObject(u.carRig.root);
+        const rig = buildArmoredCarModel('enemy', false, {
+          chassisStyle: enemyVehicle.chassisStyle,
+          paintHex: enemyVehicle.paintHex,
+          secondaryHex: enemyVehicle.secondaryHex,
+          accentHex: enemyVehicle.accentHex,
+        });
+        rig.root.position.copy(u.position);
+        rig.root.visible = !this.exploreMode && u.alive;
+        u.carRig = rig;
+        this.group.add(rig.root);
+      } else if (u.kind === 'soldier' && u.soldierRig) {
+        this.group.remove(u.soldierRig.root);
+        this.disposeRigObject(u.soldierRig.root);
+        const rig = buildSoldierModel('enemy', false, {
+          suitHex,
+          gearHex: enemyVehicle.secondaryHex,
+          accentHex: enemyWeapon.accentHex,
+          glowHex,
+          gunHex: enemyWeapon.bodyHex,
+        });
+        rig.root.position.copy(u.position);
+        rig.root.visible = !this.exploreMode && u.alive;
+        u.soldierRig = rig;
+        this.group.add(rig.root);
+      }
+    }
+  }
+
   public startContinentBattle(continent: ContinentDef): void {
     const tierDmgScale = 1 + (this.warTier - 1) * 0.14;
+    const ai = continent.aiProfile;
+    const el = continent.enemyLoadout;
+    this.activeContinent = continent;
+    this.activeAIProfile = ai;
     this.allyMaxScore = TOTAL_BASES;
     this.enemyMaxScore = ENEMY_BASE_COUNT;
     this.allyScore = 1;
     this.enemyScore = ENEMY_BASE_COUNT;
-    this.enemyDamageMult = continent.enemyDamageMult * tierDmgScale;
+    this.enemyDamageMult = ai.damageMult * tierDmgScale;
+    this.hasPrevPlayerPos = false;
+    this.playerVel.set(0, 0, 0);
     this.kills = 0;
     this.streakCount = 0;
     this.streakTimer = 0;
@@ -678,8 +769,8 @@ export class CombatEngine {
     this.hitCalloutTimer = 0;
     this.lastEvent = this.exploreMode
       ? `Exploring ${continent.name} — Press L to Land or N for next landmark`
-      : `${continent.name}: 1 HQ vs 15 Enemy Bases — War Tier ${this.warTier}`;
-    this.lastEventTimer = 4.2;
+      : `${continent.name} (${ai.label}) · ${el.planeName}, ${el.vehicleName}, ${el.weaponName}`;
+    this.lastEventTimer = 5.2;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
@@ -704,6 +795,7 @@ export class CombatEngine {
 
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
+    this.rebuildEnemyUnitModels(continent);
     for (const u of this.units) this.respawnUnit(u);
     this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
@@ -786,7 +878,10 @@ export class CombatEngine {
       z
     );
     const baseTier = u.faction === 'enemy' ? base.tier : 0;
-    const tierHpMult = u.faction === 'enemy' ? (1 + (this.warTier - 1) * 0.16) * (1 + baseTier * 0.18) : 1;
+    const tierHpMult =
+      u.faction === 'enemy'
+        ? (1 + (this.warTier - 1) * 0.16) * (1 + baseTier * 0.18) * this.activeAIProfile.hpMult
+        : 1;
     const baseHp = u.kind === 'jet' ? (u.isBoss ? 255 : 85) : u.kind === 'car' ? 108 : 42;
     u.maxHp = Math.round(baseHp * tierHpMult);
     u.hp = u.maxHp;
@@ -978,6 +1073,15 @@ export class CombatEngine {
     }
 
     const playerPos = this.getPlayerPosition(aircraftPos);
+    if (this.hasPrevPlayerPos && clampedDt > 0.0005) {
+      this._tmpVec.copy(playerPos).sub(this.prevPlayerPos).divideScalar(Math.max(0.008, clampedDt));
+      if (this._tmpVec.lengthSq() > 180 * 180) this._tmpVec.setLength(180);
+      this.playerVel.lerp(this._tmpVec, 1 - Math.exp(-10 * clampedDt));
+    } else {
+      this.playerVel.set(0, 0, 0);
+    }
+    this.prevPlayerPos.copy(playerPos);
+    this.hasPrevPlayerPos = true;
 
     // Passive nano-armor repair from captured bases + Duty perk
     if (active && this.playerHp > 0 && this.playerHp < this.playerMaxHp && (this.currentGear.regenPerSec > 0 || this.eqDuty.repairBonus > 0)) {
@@ -1207,7 +1311,7 @@ export class CombatEngine {
               const ang = (u.id * 2.399) % (Math.PI * 2);
               const r = 56 + ((u.id * 37) % 85);
               u.position.set(nb.x + Math.cos(ang) * r, Math.max(WATER_LEVEL, getSurfaceHeight(nb.x, nb.z)), nb.z + Math.sin(ang) * r);
-              const baseTierMult = (1 + (this.warTier - 1) * 0.16) * (1 + nb.tier * 0.18);
+              const baseTierMult = (1 + (this.warTier - 1) * 0.16) * (1 + nb.tier * 0.18) * this.activeAIProfile.hpMult;
               u.maxHp = Math.round((u.kind === 'car' ? 108 : 42) * baseTierMult);
               u.hp = u.maxHp;
             }
@@ -1218,14 +1322,21 @@ export class CombatEngine {
       u.fireCooldown -= clampedDt;
       u.firingFlashTimer = Math.max(0, u.firingFlashTimer - clampedDt);
 
+      const isEnemy = u.faction === 'enemy';
+      const ai = this.activeAIProfile;
       let targetPos: THREE.Vector3 | null = null;
+      let targetVel: THREE.Vector3 | null = null;
+      let targetUnitId: number | null = null;
       let targetDist = Infinity;
       let targetIsPlayer = false;
 
-      if (u.faction === 'enemy' && active) {
+      if (isEnemy && active) {
         const dp = u.position.distanceTo(playerPos);
-        if (dp < (u.kind === 'jet' ? 1400 : 480)) {
+        const detectRange = (u.kind === 'jet' ? 1400 : u.kind === 'car' ? 540 : 420) * ai.detectionMult;
+        if (dp < detectRange) {
           targetPos = playerPos;
+          targetVel = this.playerVel;
+          targetUnitId = -1;
           targetDist = dp;
           targetIsPlayer = true;
         }
@@ -1238,31 +1349,45 @@ export class CombatEngine {
         if (d * weight < targetDist) {
           targetDist = d * weight;
           targetPos = other.position;
+          targetVel = other.velocity;
+          targetUnitId = other.id;
           targetIsPlayer = false;
         }
       }
 
-      const secIdx = u.faction === 'enemy' ? this.getActiveEnemySectorIdx(u) : Math.max(0, this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z));
+      const secIdx = isEnemy ? this.getActiveEnemySectorIdx(u) : Math.max(0, this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z));
       const sector = BATTLE_SECTORS[secIdx];
-      const tierDmgBoost = u.faction === 'enemy' ? 1 + sector.tier * 0.12 : 1;
+      const tierDmgBoost = isEnemy ? 1 + sector.tier * 0.12 : 1;
 
       if (u.kind === 'jet' && u.jetRig) {
-        const goalX = targetPos ? targetPos.x : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 520;
-        const goalZ = targetPos ? targetPos.z : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 520;
+        let goalX = targetPos ? targetPos.x : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 520;
+        let goalZ = targetPos ? targetPos.z : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 520;
         const terrainAt = Math.max(WATER_LEVEL, getSurfaceHeight(u.position.x, u.position.z));
-        const desiredAlt = Math.max(terrainAt + 145, targetPos ? Math.max(targetPos.y, 190) : 290 + Math.sin(elapsed + u.orbitPhase) * 70);
+        let desiredAlt = Math.max(terrainAt + 145, targetPos ? Math.max(targetPos.y, 190) : 290 + Math.sin(elapsed + u.orbitPhase) * 70);
+
+        if (isEnemy && targetPos && targetIsPlayer && targetDist < 420 && ai.evasionChance > 0) {
+          const breakWave = Math.sin(elapsed * (1.8 + ai.tier * 0.25) + u.id);
+          const breakAmt = 260 * ai.evasionChance;
+          goalX += Math.cos(u.yaw) * breakWave * breakAmt;
+          goalZ += -Math.sin(u.yaw) * breakWave * breakAmt;
+          desiredAlt = Math.max(terrainAt + 145, desiredAlt + Math.cos(elapsed * (1.4 + ai.tier * 0.2) + u.id) * 110 * ai.evasionChance);
+        }
 
         const desiredYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
         const yawDiff = ((desiredYaw - u.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-        u.yaw += THREE.MathUtils.clamp(yawDiff, -1.25 * clampedDt, 1.25 * clampedDt);
+        const maxTurn = 1.25 * (isEnemy ? ai.turnRateMult : 1);
+        u.yaw += THREE.MathUtils.clamp(yawDiff, -maxTurn * clampedDt, maxTurn * clampedDt);
         u.roll = THREE.MathUtils.lerp(u.roll, THREE.MathUtils.clamp(-yawDiff * 1.4, -1.05, 1.05), 1 - Math.exp(-5 * clampedDt));
         const altErr = desiredAlt - u.position.y;
-        u.pitch = THREE.MathUtils.lerp(u.pitch, THREE.MathUtils.clamp(altErr * 0.008, -0.4, 0.4), 1 - Math.exp(-4 * clampedDt));
+        u.pitch = THREE.MathUtils.lerp(u.pitch, THREE.MathUtils.clamp(altErr * 0.008, -0.45, 0.45), 1 - Math.exp(-4 * clampedDt));
 
-        const spd = 74 + (u.faction === 'enemy' ? sector.tier * 3.5 : 0);
-        u.position.x += -Math.sin(u.yaw) * Math.cos(u.pitch) * spd * clampedDt;
-        u.position.z += -Math.cos(u.yaw) * Math.cos(u.pitch) * spd * clampedDt;
-        u.position.y += Math.sin(u.pitch) * spd * clampedDt;
+        const spd = (74 + (isEnemy ? sector.tier * 3.5 : 0)) * (isEnemy ? ai.speedMult : 1);
+        u.velocity.set(
+          -Math.sin(u.yaw) * Math.cos(u.pitch) * spd,
+          Math.sin(u.pitch) * spd,
+          -Math.cos(u.yaw) * Math.cos(u.pitch) * spd
+        );
+        u.position.addScaledVector(u.velocity, clampedDt);
         if (u.position.y < terrainAt + 80) u.position.y = terrainAt + 80;
 
         u.jetRig.root.position.copy(u.position);
@@ -1270,20 +1395,52 @@ export class CombatEngine {
         u.jetRig.root.rotation.set(u.pitch, u.yaw, u.roll);
         u.jetRig.afterburner.scale.set(1, 1, 0.85 + Math.sin(elapsed * 42 + u.id) * 0.22);
 
-        if (active && targetPos && targetDist < 980 && u.fireCooldown <= 0) {
-          u.fireCooldown = Math.max(0.75, (targetIsPlayer ? 1.65 : 1.15) - sector.tier * 0.08);
-          this._tmpDir.copy(targetPos).sub(u.position).normalize();
-          this._tmpVec.copy(u.position).addScaledVector(this._tmpDir, 7);
-          this.fireProjectile(this._tmpVec, this._tmpDir, 240, u.faction, false, false, (targetIsPlayer ? 5 : 14) * tierDmgBoost);
+        const jetFireRange = 980 * (isEnemy ? ai.detectionMult : 1);
+        if (active && targetPos && targetDist < jetFireRange && u.fireCooldown <= 0) {
+          const baseCd = Math.max(0.7, (targetIsPlayer ? 1.65 : 1.15) - sector.tier * 0.08);
+          u.fireCooldown = isEnemy ? Math.max(0.45, baseCd / ai.fireRateMult) : baseCd;
+          const projSpd = 240 * (isEnemy ? ai.projectileSpeedMult : 1);
+          const leadT = isEnemy && targetVel ? Math.min(1.6, targetDist / projSpd) * ai.leadAccuracy : 0;
+          this._tmpVec2.copy(targetPos);
+          if (targetVel && leadT > 0) this._tmpVec2.addScaledVector(targetVel, leadT);
+          const fireMissile = isEnemy && targetDist < 900 && Math.random() < ai.missileChance;
+          if (fireMissile) {
+            this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
+            this._tmpVec.copy(u.position).addScaledVector(this._tmpDir, 7.5);
+            this.fireProjectile(this._tmpVec, this._tmpDir, Math.max(195, projSpd * 0.82), u.faction, false, true, (targetIsPlayer ? 12 : 24) * tierDmgBoost, targetUnitId);
+          } else {
+            const bursts = isEnemy ? ai.burstCount : 1;
+            for (let b = 0; b < bursts; b++) {
+              this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
+              if (bursts > 1) {
+                const spread = 0.032 * (1 - ai.leadAccuracy * 0.5);
+                this._tmpDir.x += (Math.random() - 0.5) * spread;
+                this._tmpDir.y += (Math.random() - 0.5) * spread;
+                this._tmpDir.z += (Math.random() - 0.5) * spread;
+                this._tmpDir.normalize();
+              }
+              this._tmpVec.copy(u.position).addScaledVector(this._tmpDir, 7 + b * 2.5);
+              this.fireProjectile(this._tmpVec, this._tmpDir, projSpd, u.faction, false, false, (targetIsPlayer ? 5 : 14) * tierDmgBoost);
+            }
+          }
         }
       } else if (u.kind === 'car' && u.carRig) {
-        const goalX = sector.x + Math.cos(elapsed * 0.22 + u.orbitPhase) * 110;
-        const goalZ = sector.z + Math.sin(elapsed * 0.22 + u.orbitPhase) * 110;
+        let goalX = sector.x + Math.cos(elapsed * 0.22 + u.orbitPhase) * 110;
+        let goalZ = sector.z + Math.sin(elapsed * 0.22 + u.orbitPhase) * 110;
+        if (isEnemy && targetPos && targetDist < 420 && ai.evasionChance > 0.1) {
+          const flankAng = elapsed * (0.45 + ai.tier * 0.08) + u.orbitPhase;
+          const standoff = 135;
+          goalX = targetPos.x + Math.cos(flankAng) * standoff;
+          goalZ = targetPos.z + Math.sin(flankAng) * standoff;
+        }
         const desiredYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
         const yawDiff = ((desiredYaw - u.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-        u.yaw += THREE.MathUtils.clamp(yawDiff, -1.1 * clampedDt, 1.1 * clampedDt);
-        const spd = targetPos && targetDist < 120 ? 5 : 14;
+        const maxTurn = 1.1 * (isEnemy ? ai.turnRateMult : 1);
+        u.yaw += THREE.MathUtils.clamp(yawDiff, -maxTurn * clampedDt, maxTurn * clampedDt);
+        const spd = (targetPos && targetDist < 120 ? 7 : 14) * (isEnemy ? ai.speedMult : 1);
 
+        const prevX = u.position.x;
+        const prevZ = u.position.z;
         const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
         const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
         if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 1.5) {
@@ -1295,18 +1452,39 @@ export class CombatEngine {
           u.yaw += 1.6 * clampedDt;
         }
         u.position.y = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(u.position.x, u.position.z));
+        u.velocity.set((u.position.x - prevX) / Math.max(0.008, clampedDt), 0, (u.position.z - prevZ) / Math.max(0.008, clampedDt));
         u.carRig.root.position.copy(u.position);
         u.carRig.root.rotation.y = u.yaw;
         for (const w of u.carRig.wheels) w.rotation.x -= spd * clampedDt * 1.3;
 
-        if (targetPos && targetDist < 420) {
-          const tYaw = Math.atan2(-(targetPos.x - u.position.x), -(targetPos.z - u.position.z));
+        const carFireRange = 420 * (isEnemy ? ai.detectionMult : 1);
+        if (targetPos && targetDist < carFireRange) {
+          const projSpd = 140 * (isEnemy ? ai.projectileSpeedMult : 1);
+          const leadT = isEnemy && targetVel ? Math.min(1.4, targetDist / projSpd) * ai.leadAccuracy : 0;
+          this._tmpVec2.copy(targetPos).add(new THREE.Vector3(0, 1.5, 0));
+          if (targetVel && leadT > 0) this._tmpVec2.addScaledVector(targetVel, leadT);
+          const tYaw = Math.atan2(-(this._tmpVec2.x - u.position.x), -(this._tmpVec2.z - u.position.z));
           u.carRig.turretPivot.rotation.y = tYaw - u.yaw;
           if (active && u.fireCooldown <= 0) {
-            u.fireCooldown = Math.max(0.85, (targetIsPlayer ? 1.85 : 1.25) - sector.tier * 0.1);
-            this._tmpDir.copy(targetPos).add(new THREE.Vector3(0, 1.5, 0)).sub(u.position).normalize();
+            const baseCd = Math.max(0.8, (targetIsPlayer ? 1.85 : 1.25) - sector.tier * 0.1);
+            u.fireCooldown = isEnemy ? Math.max(0.5, baseCd / ai.fireRateMult) : baseCd;
+            const fireMissile = isEnemy && Math.random() < ai.missileChance * 0.7;
+            this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
             this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 3.0, 0)).addScaledVector(this._tmpDir, 3);
-            this.fireProjectile(this._tmpVec, this._tmpDir, 140, u.faction, false, false, (targetIsPlayer ? 6 : 16) * tierDmgBoost);
+            if (fireMissile) {
+              this.fireProjectile(this._tmpVec, this._tmpDir, Math.max(135, projSpd * 0.9), u.faction, false, true, (targetIsPlayer ? 11 : 24) * tierDmgBoost, targetUnitId);
+            } else {
+              const bursts = isEnemy ? Math.min(2, ai.burstCount) : 1;
+              for (let b = 0; b < bursts; b++) {
+                this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
+                if (bursts > 1) {
+                  this._tmpDir.x += (Math.random() - 0.5) * 0.025;
+                  this._tmpDir.z += (Math.random() - 0.5) * 0.025;
+                  this._tmpDir.normalize();
+                }
+                this.fireProjectile(this._tmpVec, this._tmpDir, projSpd, u.faction, false, false, (targetIsPlayer ? 6 : 16) * tierDmgBoost);
+              }
+            }
           }
         }
       } else if (u.kind === 'soldier' && u.soldierRig) {
@@ -1314,10 +1492,12 @@ export class CombatEngine {
         const goalZ = sector.z + Math.sin(u.orbitPhase) * 80;
         const dGoal = Math.hypot(goalX - u.position.x, goalZ - u.position.z);
         let spd = 0;
+        const prevX = u.position.x;
+        const prevZ = u.position.z;
         if (dGoal > 14 && !(targetPos && targetDist < 85)) {
           const moveYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
           u.yaw = moveYaw;
-          spd = 6.2;
+          spd = 6.2 * (isEnemy ? ai.speedMult : 1);
           const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
           const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
           if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 0.8) {
@@ -1327,18 +1507,47 @@ export class CombatEngine {
           }
         } else if (targetPos) {
           u.yaw = Math.atan2(-(targetPos.x - u.position.x), -(targetPos.z - u.position.z));
+          if (isEnemy && ai.evasionChance > 0.12 && targetDist < 190) {
+            const strafeDir = Math.sin(elapsed * (1.8 + ai.tier * 0.28) + u.id) >= 0 ? 1 : -1;
+            const strafeYaw = u.yaw + (Math.PI / 2) * strafeDir;
+            spd = 5.0 * ai.speedMult * ai.evasionChance;
+            const nx = u.position.x - Math.sin(strafeYaw) * spd * clampedDt;
+            const nz = u.position.z - Math.cos(strafeYaw) * spd * clampedDt;
+            if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 0.8) {
+              const c = resolveGroundCollision(nx, u.position.y, nz, 0.8, 1.8, false);
+              u.position.x = c.x;
+              u.position.z = c.z;
+            }
+          }
         }
         u.position.y = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(u.position.x, u.position.z));
+        u.velocity.set((u.position.x - prevX) / Math.max(0.008, clampedDt), 0, (u.position.z - prevZ) / Math.max(0.008, clampedDt));
         u.soldierRig.root.position.copy(u.position);
         u.soldierRig.root.rotation.y = u.yaw;
         u.soldierRig.animateWalk(spd, elapsed + u.id * 0.7, u.firingFlashTimer > 0);
 
-        if (active && targetPos && targetDist < 260 && u.fireCooldown <= 0) {
-          u.fireCooldown = Math.max(0.55, (targetIsPlayer ? 1.15 : 0.8) - sector.tier * 0.06 + Math.random() * 0.25);
+        const soldierFireRange = 260 * (isEnemy ? ai.detectionMult : 1);
+        if (active && targetPos && targetDist < soldierFireRange && u.fireCooldown <= 0) {
+          const baseCd = Math.max(0.5, (targetIsPlayer ? 1.15 : 0.8) - sector.tier * 0.06 + Math.random() * 0.22);
+          u.fireCooldown = isEnemy ? Math.max(0.32, baseCd / ai.fireRateMult) : baseCd;
           u.firingFlashTimer = 0.12;
-          this._tmpDir.copy(targetPos).add(new THREE.Vector3(0, 1.3, 0)).sub(u.position).normalize();
-          this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(this._tmpDir, 1.2);
-          this.fireProjectile(this._tmpVec, this._tmpDir, 125, u.faction, false, false, (targetIsPlayer ? 3 : 8) * tierDmgBoost);
+          const projSpd = 125 * (isEnemy ? ai.projectileSpeedMult : 1);
+          const leadT = isEnemy && targetVel ? Math.min(1.0, targetDist / projSpd) * ai.leadAccuracy : 0;
+          this._tmpVec2.copy(targetPos).add(new THREE.Vector3(0, 1.3, 0));
+          if (targetVel && leadT > 0) this._tmpVec2.addScaledVector(targetVel, leadT);
+          const bursts = isEnemy ? ai.burstCount : 1;
+          for (let b = 0; b < bursts; b++) {
+            this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
+            if (bursts > 1) {
+              const spread = 0.036 * (1 - ai.leadAccuracy * 0.45);
+              this._tmpDir.x += (Math.random() - 0.5) * spread;
+              this._tmpDir.y += (Math.random() - 0.5) * spread;
+              this._tmpDir.z += (Math.random() - 0.5) * spread;
+              this._tmpDir.normalize();
+            }
+            this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(this._tmpDir, 1.2 + b * 0.8);
+            this.fireProjectile(this._tmpVec, this._tmpDir, projSpd, u.faction, false, false, (targetIsPlayer ? 3 : 8) * tierDmgBoost);
+          }
         }
       }
     }
@@ -1349,12 +1558,20 @@ export class CombatEngine {
       p.life -= clampedDt;
 
       if (p.isMissile && p.targetId !== null) {
-        const tgt = this.units.find((u) => u.id === p.targetId && u.alive);
-        if (tgt) {
+        if (p.targetId === -1 && p.faction === 'enemy' && active && !this.exploreMode) {
           const speed = p.velocity.length();
-          this._tmpVec.copy(tgt.position).sub(p.position).normalize();
-          this._tmpDir.copy(p.velocity).normalize().lerp(this._tmpVec, 1 - Math.exp(-6.5 * clampedDt)).normalize();
+          this._tmpVec.copy(playerPos).sub(p.position).normalize();
+          const turnRate = 2.1 + this.activeAIProfile.tier * 0.14;
+          this._tmpDir.copy(p.velocity).normalize().lerp(this._tmpVec, 1 - Math.exp(-turnRate * clampedDt)).normalize();
           p.velocity.copy(this._tmpDir).multiplyScalar(speed);
+        } else {
+          const tgt = this.units.find((u) => u.id === p.targetId && u.alive);
+          if (tgt) {
+            const speed = p.velocity.length();
+            this._tmpVec.copy(tgt.position).sub(p.position).normalize();
+            this._tmpDir.copy(p.velocity).normalize().lerp(this._tmpVec, 1 - Math.exp(-6.5 * clampedDt)).normalize();
+            p.velocity.copy(this._tmpDir).multiplyScalar(speed);
+          }
         }
       }
 
@@ -1801,12 +2018,13 @@ export class CombatEngine {
           lc.respawnTimer = 90;
           lc.group.visible = false;
           const isJackpot = lc.isJackpot || Math.random() < 0.14;
+          const rewardScale = this.armory.rewardMult * this.activeAIProfile.rewardMult;
           const credits = isJackpot
-            ? Math.round((220 + Math.random() * 80) * this.armory.rewardMult)
-            : Math.round((45 + Math.random() * 115) * this.armory.rewardMult);
+            ? Math.round((220 + Math.random() * 80) * rewardScale)
+            : Math.round((45 + Math.random() * 115) * rewardScale);
           const xp = isJackpot
-            ? Math.round((110 + Math.random() * 50) * this.armory.rewardMult)
-            : Math.round((35 + Math.random() * 85) * this.armory.rewardMult);
+            ? Math.round((110 + Math.random() * 50) * rewardScale)
+            : Math.round((35 + Math.random() * 85) * rewardScale);
           const bandages = isJackpot ? 2 : Math.random() < 0.35 ? 2 : 1;
           const label = isJackpot
             ? `JACKPOT CRATE! +${credits} CR · +${xp} XP · +${bandages} Bandages`

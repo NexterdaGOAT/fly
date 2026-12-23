@@ -408,20 +408,44 @@ export function buildArmoredCarModel(
 /**
  * Articulated composite 3D Soldier / Infantry Avatar with swinging legs/arms, helmet visor, vest, backpack, and rifle.
  */
-export function buildSoldierModel(faction: Faction, isPlayer = false): SoldierRig {
+export interface SoldierVisualStyle {
+  suitHex: number;
+  gearHex: number;
+  accentHex: number;
+  glowHex: number;
+  gunHex?: number;
+}
+
+export interface JetVisualStyle {
+  hullHex: number;
+  secondaryHex: number;
+  glowHex: number;
+  wingSpan?: number;
+  twinTail?: boolean;
+  stealthChine?: boolean;
+}
+
+export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverride?: SoldierVisualStyle): SoldierRig {
   const root = new THREE.Group();
   const col = getFactionColors(faction, isPlayer);
+  const sCol = styleOverride || {
+    suitHex: col.primary,
+    gearHex: col.secondary,
+    accentHex: col.accent,
+    glowHex: col.glow,
+    gunHex: 0x1e242c,
+  };
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(d: T): T => {
     disposables.push(d);
     return d;
   };
 
-  const suitMat = track(new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.72, metalness: 0.15 }));
-  const gearMat = track(new THREE.MeshStandardMaterial({ color: col.secondary, roughness: 0.58, metalness: 0.35 }));
-  const accentMat = track(new THREE.MeshStandardMaterial({ color: col.accent, roughness: 0.35, metalness: 0.45 }));
-  const visorMat = track(new THREE.MeshPhysicalMaterial({ color: col.glow, roughness: 0.1, metalness: 0.6, emissive: col.glow, emissiveIntensity: 0.35 }));
-  const gunMat = track(new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.4, metalness: 0.8 }));
+  const suitMat = track(new THREE.MeshStandardMaterial({ color: sCol.suitHex, roughness: 0.72, metalness: 0.15 }));
+  const gearMat = track(new THREE.MeshStandardMaterial({ color: sCol.gearHex, roughness: 0.58, metalness: 0.35 }));
+  const accentMat = track(new THREE.MeshStandardMaterial({ color: sCol.accentHex, roughness: 0.35, metalness: 0.45 }));
+  const visorMat = track(new THREE.MeshPhysicalMaterial({ color: sCol.glowHex, roughness: 0.1, metalness: 0.6, emissive: sCol.glowHex, emissiveIntensity: 0.38 }));
+  const gunMat = track(new THREE.MeshStandardMaterial({ color: sCol.gunHex ?? 0x1e242c, roughness: 0.35, metalness: 0.82 }));
 
   const torso = new THREE.Group();
   torso.position.set(0, 0.95, 0);
@@ -542,27 +566,36 @@ export function buildSoldierModel(faction: Faction, isPlayer = false): SoldierRi
 /**
  * Sleek fast AI Fighter Jet model (Azure Allies vs Crimson Dominion) for aerial dogfights.
  */
-export function buildCombatJetModel(faction: Faction): CombatJetRig {
+export function buildCombatJetModel(faction: Faction, styleOverride?: JetVisualStyle): CombatJetRig {
   const root = new THREE.Group();
   const col = getFactionColors(faction, false);
+  const jCol = styleOverride || {
+    hullHex: col.primary,
+    secondaryHex: col.secondary,
+    glowHex: col.glow,
+    wingSpan: 5.4,
+    twinTail: true,
+    stealthChine: false,
+  };
+  const wingSpan = jCol.wingSpan ?? 5.4;
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(d: T): T => {
     disposables.push(d);
     return d;
   };
 
-  const hullMat = track(new THREE.MeshStandardMaterial({ color: col.primary, roughness: 0.38, metalness: 0.55 }));
-  const darkMat = track(new THREE.MeshStandardMaterial({ color: col.secondary, roughness: 0.45, metalness: 0.62 }));
-  const canopyMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.05, metalness: 0.4, clearcoat: 1 }));
-  const glowMat = track(new THREE.MeshBasicMaterial({ color: col.glow }));
+  const hullMat = track(new THREE.MeshStandardMaterial({ color: jCol.hullHex, roughness: jCol.stealthChine ? 0.52 : 0.36, metalness: jCol.stealthChine ? 0.35 : 0.55 }));
+  const darkMat = track(new THREE.MeshStandardMaterial({ color: jCol.secondaryHex, roughness: 0.44, metalness: 0.62 }));
+  const canopyMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.05, metalness: 0.45, clearcoat: 1 }));
+  const glowMat = track(new THREE.MeshBasicMaterial({ color: jCol.glowHex }));
 
   const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(0.82, 0.6, 8.6, 10)).rotateX(Math.PI / 2), hullMat);
-  fuse.scale.set(1.15, 0.78, 1);
+  fuse.scale.set(jCol.stealthChine ? 1.55 : 1.15, jCol.stealthChine ? 0.62 : 0.78, 1);
   root.add(fuse);
 
-  const nose = new THREE.Mesh(track(new THREE.ConeGeometry(0.6, 3.4, 10)).rotateX(-Math.PI / 2), darkMat);
-  nose.scale.set(1.15, 0.78, 1);
-  nose.position.set(0, 0, -5.9);
+  const nose = new THREE.Mesh(track(new THREE.ConeGeometry(0.6, 3.6, 10)).rotateX(-Math.PI / 2), darkMat);
+  nose.scale.set(jCol.stealthChine ? 1.45 : 1.15, jCol.stealthChine ? 0.6 : 0.78, 1);
+  nose.position.set(0, 0, -6.0);
   root.add(nose);
 
   const canopy = new THREE.Mesh(track(new THREE.SphereGeometry(0.62, 10, 8)), canopyMat);
@@ -571,9 +604,9 @@ export function buildCombatJetModel(faction: Faction): CombatJetRig {
   root.add(canopy);
 
   const shape = new THREE.Shape();
-  shape.moveTo(-5.4, 2.4);
+  shape.moveTo(-wingSpan, 2.4);
   shape.lineTo(0, -1.8);
-  shape.lineTo(5.4, 2.4);
+  shape.lineTo(wingSpan, 2.4);
   shape.lineTo(1.8, 3.2);
   shape.lineTo(-1.8, 3.2);
   shape.closePath();
@@ -583,14 +616,22 @@ export function buildCombatJetModel(faction: Faction): CombatJetRig {
   wings.position.set(0, 0.1, 0.35);
   root.add(wings);
 
-  for (const s of [-1, 1]) {
-    const fin = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 2.1, 1.9)), darkMat);
-    fin.position.set(s * 0.95, 1.15, 3.3);
-    fin.rotation.z = s * -0.22;
+  if (jCol.twinTail === false) {
+    const fin = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 2.25, 2.0)), darkMat);
+    fin.position.set(0, 1.25, 3.3);
     root.add(fin);
+  } else {
+    for (const s of [-1, 1]) {
+      const fin = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 2.2, 2.0)), darkMat);
+      fin.position.set(s * 1.1, 1.18, 3.3);
+      fin.rotation.z = s * (jCol.stealthChine ? -0.42 : -0.22);
+      root.add(fin);
+    }
+  }
 
+  for (const s of [-1, 1]) {
     const tip = new THREE.Mesh(track(new THREE.SphereGeometry(0.32, 6, 6)), glowMat);
-    tip.position.set(s * 5.2, 0.12, 2.5);
+    tip.position.set(s * (wingSpan - 0.2), 0.12, 2.5);
     root.add(tip);
   }
 
@@ -599,9 +640,9 @@ export function buildCombatJetModel(faction: Faction): CombatJetRig {
     flameGeo,
     track(
       new THREE.MeshBasicMaterial({
-        color: faction === 'ally' ? 0x38bdf8 : 0xf97316,
+        color: faction === 'ally' ? 0x38bdf8 : jCol.glowHex,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.82,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })

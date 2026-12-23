@@ -214,7 +214,9 @@ export function WorldMapModal({
                         {won ? <Check className="w-3.5 h-3.5 text-sky-400" /> : selected ? <Swords className="w-3.5 h-3.5 text-amber-300" /> : <Shield className="w-3.5 h-3.5 text-red-400" />}
                         <span className="text-xs font-semibold truncate">{c.name}</span>
                       </div>
-                      <span className="font-mono-num text-[10px] text-slate-400 ml-2">{WORLD_ATLAS[c.id].length} sites</span>
+                      <span className="font-mono-num text-[10px] text-amber-300/90 ml-2 shrink-0">
+                        T{c.aiProfile.tier} · {c.aiProfile.label.replace(' AI', '')}
+                      </span>
                     </button>
                   );
                 })}
@@ -224,9 +226,25 @@ export function WorldMapModal({
                 <div>
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-display font-bold text-base text-white">{activeDef.name}</h3>
-                    <span className="font-mono-num text-[11px] text-amber-300">{activeDef.enemyTickets} Tickets</span>
+                    <span className="font-mono-num text-[10px] text-amber-300">
+                      {activeDef.aiProfile.label} · {activeDef.aiProfile.rewardMult.toFixed(1)}× CR/XP
+                    </span>
                   </div>
                   <p className="text-[11px] text-sky-300">{activeDef.theater}</p>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1 text-[10px]">
+                    <div className="rounded border border-white/10 bg-white/5 px-1.5 py-1 min-w-0">
+                      <div className="text-slate-400 uppercase text-[9px] leading-none">Plane</div>
+                      <div className="text-slate-100 font-medium truncate mt-0.5">{activeDef.enemyLoadout.planeName}</div>
+                    </div>
+                    <div className="rounded border border-white/10 bg-white/5 px-1.5 py-1 min-w-0">
+                      <div className="text-slate-400 uppercase text-[9px] leading-none">Armor</div>
+                      <div className="text-slate-100 font-medium truncate mt-0.5">{activeDef.enemyLoadout.vehicleName}</div>
+                    </div>
+                    <div className="rounded border border-white/10 bg-white/5 px-1.5 py-1 min-w-0">
+                      <div className="text-slate-400 uppercase text-[9px] leading-none">Gun</div>
+                      <div className="text-slate-100 font-medium truncate mt-0.5">{activeDef.enemyLoadout.weaponName}</div>
+                    </div>
+                  </div>
                 </div>
                 <button
                   type="button"
