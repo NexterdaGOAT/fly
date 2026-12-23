@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AircraftId } from './types';
 import type { PlaneVisualId } from './arsenal';
-import { createAirlinerHullTexture, createGlowSpriteTexture } from './textures';
+import { createGlowSpriteTexture } from './textures';
 
 export interface PlaneVisualStyle {
   visualId: PlaneVisualId;
@@ -567,15 +567,19 @@ export function buildAircraftModel(
 
     const fuseLen = isDarkstar ? 11.4 : v === 'f15_eagle' ? 9.6 : 8.8;
     const fuseW = isDarkstar ? 1.45 : isTwinEngine ? 1.38 : 1.15;
-    const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(0.62, isTwinEngine ? 0.96 : 0.84, fuseLen, isStealth ? 8 : 12)).rotateX(Math.PI / 2), bodyMat);
-    fuse.scale.set(fuseW, 1, 0.78);
+    // Note: rotateX(+PI/2) maps +Y -> +Z (tail) and -Y -> -Z (nose), so radiusTop=tail, radiusBottom=nose
+    const fuse = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(isTwinEngine ? 0.96 : 0.84, 0.62, fuseLen, isStealth ? 8 : 12)).rotateX(Math.PI / 2),
+      bodyMat
+    );
+    fuse.scale.set(fuseW, 0.78, 1);
     fuse.castShadow = true;
     bodyGroup.add(fuse);
 
     const noseLen = isDarkstar ? 4.8 : 3.4;
     const nose = new THREE.Mesh(track(new THREE.ConeGeometry(0.62, noseLen, isStealth ? 6 : 12)).rotateX(-Math.PI / 2), darkMat);
-    nose.position.set(0, 0, -fuseLen * 0.5 - noseLen * 0.48);
-    nose.scale.set(isDarkstar ? 1.35 : 1.08, 1, 0.76);
+    nose.position.set(0, 0, -fuseLen * 0.5 - noseLen * 0.46);
+    nose.scale.set(fuseW, 0.78, 1);
     nose.castShadow = true;
     bodyGroup.add(nose);
 
@@ -750,22 +754,56 @@ export function buildAircraftModel(
   } else {
     // Horizon 737 airliner OR AC-130 Spectre heavy gunship
     const isGunship = v === 'ac130_spectre';
-    const hullTex = track(createAirlinerHullTexture(anisotropy));
-    const hullMat = isGunship
-      ? track(new THREE.MeshStandardMaterial({ color: style.hullHex, roughness: 0.68, metalness: 0.34 }))
-      : track(new THREE.MeshPhysicalMaterial({ map: hullTex, roughness: 0.24, metalness: 0.14, clearcoat: 0.85, clearcoatRoughness: 0.12 }));
-    const whiteMat = track(
-      new THREE.MeshPhysicalMaterial({ color: style.hullHex, roughness: isGunship ? 0.66 : 0.26, metalness: isGunship ? 0.3 : 0.12, clearcoat: isGunship ? 0.2 : 0.8 })
+    const hullMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: style.hullHex,
+        roughness: isGunship ? 0.66 : 0.24,
+        metalness: isGunship ? 0.32 : 0.14,
+        clearcoat: isGunship ? 0.2 : 0.85,
+        clearcoatRoughness: 0.12,
+      })
     );
+    const whiteMat = hullMat;
     const wingMat = track(new THREE.MeshStandardMaterial({ color: isGunship ? style.secondaryHex : 0xcbd5e1, roughness: 0.42, metalness: 0.34 }));
     const tailMat = track(new THREE.MeshPhysicalMaterial({ color: style.secondaryHex, roughness: 0.32, metalness: 0.25, clearcoat: 0.6 }));
     const accentMat = track(new THREE.MeshStandardMaterial({ color: style.liveryHex, roughness: 0.32, metalness: 0.35 }));
     liveryMat = accentMat;
     const glassMat = track(new THREE.MeshPhysicalMaterial({ color: style.canopyHex, roughness: 0.06, metalness: 0.35, clearcoat: 1.0 }));
 
-    const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(1.65, 1.65, 18.2, 22)).rotateX(Math.PI / 2).rotateY(Math.PI / 2), hullMat);
+    // Fuselage aligned straight front-to-back along Z (NO rotateY!)
+    const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(1.65, 1.65, 18.2, 22)).rotateX(Math.PI / 2), hullMat);
     fuse.castShadow = true;
     bodyGroup.add(fuse);
+
+    // Side cheatline stripes & upright cabin windows on airliner (or dark belly band on gunship)
+    if (!isGunship) {
+      const belly = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(1.66, 1.66, 18.1, 18, 1, true, -Math.PI * 0.36, Math.PI * 0.72)).rotateX(Math.PI / 2),
+        tailMat
+      );
+      bodyGroup.add(belly);
+
+      const stripeGeo = track(new THREE.BoxGeometry(0.1, 0.22, 17.8));
+      const winGeo = track(new THREE.BoxGeometry(0.08, 0.28, 0.22));
+      const winMat = track(new THREE.MeshStandardMaterial({ color: 0x0f2035, roughness: 0.15, metalness: 0.5 }));
+      for (const side of [-1, 1]) {
+        const stripe = new THREE.Mesh(stripeGeo, accentMat);
+        stripe.position.set(side * 1.64, -0.05, 0);
+        bodyGroup.add(stripe);
+        for (let wz = -6.8; wz <= 6.8; wz += 0.85) {
+          const w = new THREE.Mesh(winGeo, winMat);
+          w.position.set(side * 1.62, 0.42, wz);
+          bodyGroup.add(w);
+        }
+      }
+    } else {
+      const stripeGeo = track(new THREE.BoxGeometry(0.12, 0.22, 17.6));
+      for (const side of [-1, 1]) {
+        const stripe = new THREE.Mesh(stripeGeo, accentMat);
+        stripe.position.set(side * 1.64, 0.05, 0);
+        bodyGroup.add(stripe);
+      }
+    }
 
     const nose = new THREE.Mesh(track(new THREE.SphereGeometry(1.65, 18, 14)), whiteMat);
     nose.scale.set(1, 0.94, 2.15);
@@ -797,7 +835,6 @@ export function buildAircraftModel(
     bodyGroup.add(lWing);
 
     if (isGunship) {
-      // Side-firing 105mm howitzer & autocannons + belly radar pod
       for (const gz of [-2.2, 0.6, 3.2]) {
         const gun = new THREE.Mesh(track(new THREE.CylinderGeometry(0.14, 0.18, 2.2, 8).rotateZ(Math.PI / 2)), darkMetalMat);
         gun.position.set(-2.35, -0.35, gz);
@@ -818,11 +855,15 @@ export function buildAircraftModel(
     const engOffsets = isGunship ? [-9.2, -5.2, 5.2, 9.2] : [-5.2, 5.2];
     for (const ex of engOffsets) {
       const eng = new THREE.Group();
-      const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(isGunship ? 0.65 : 1.08, isGunship ? 0.6 : 0.96, isGunship ? 3.2 : 3.6, 16)).rotateX(Math.PI / 2), whiteMat);
+      // Wide intake faces forward (-Z), narrower exhaust faces rear (+Z)
+      const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(isGunship ? 0.6 : 0.96, isGunship ? 0.65 : 1.08, isGunship ? 3.2 : 3.6, 16)).rotateX(Math.PI / 2), whiteMat);
       eng.add(cowl);
       const lip = new THREE.Mesh(track(new THREE.TorusGeometry(isGunship ? 0.62 : 1.04, 0.1, 8, 16)), chromeMat);
       lip.position.z = isGunship ? -1.58 : -1.78;
       eng.add(lip);
+      const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 1.05, 2.2)), wingMat);
+      pylon.position.set(0, isGunship ? 0.52 : 0.95, 0.35);
+      eng.add(pylon);
       const fan = new THREE.Group();
       fan.position.z = isGunship ? -1.35 : -1.52;
       for (let b = 0; b < 6; b++) {

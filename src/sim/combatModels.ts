@@ -556,11 +556,12 @@ export function buildCombatJetModel(faction: Faction): CombatJetRig {
   const canopyMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.05, metalness: 0.4, clearcoat: 1 }));
   const glowMat = track(new THREE.MeshBasicMaterial({ color: col.glow }));
 
-  const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(0.6, 0.82, 8.6, 10)).rotateX(Math.PI / 2), hullMat);
-  fuse.scale.set(1.15, 1, 0.78);
+  const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(0.82, 0.6, 8.6, 10)).rotateX(Math.PI / 2), hullMat);
+  fuse.scale.set(1.15, 0.78, 1);
   root.add(fuse);
 
   const nose = new THREE.Mesh(track(new THREE.ConeGeometry(0.6, 3.4, 10)).rotateX(-Math.PI / 2), darkMat);
+  nose.scale.set(1.15, 0.78, 1);
   nose.position.set(0, 0, -5.9);
   root.add(nose);
 
