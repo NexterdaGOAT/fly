@@ -566,8 +566,9 @@ export function FlightViewport({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Pointer aim / orbit / weapon fire (NO-DRAG 1st-person mouselook via Pointer Lock + free mousemove fallback!)
+    // Pointer aim / orbit / weapon fire (NO-DRAG 1st-person mouselook + multi-touch safe pointerId tracking)
     let isDragging = false;
+    let activeDragPointerId: number | null = null;
     let hasLastPtr = false;
     let lastPtrX = 0;
     let lastPtrY = 0;
@@ -580,13 +581,14 @@ export function FlightViewport({
     let mouseYokeY = 0;
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    const onGesturePrevent = (e: Event) => e.preventDefault();
     const onPointerDown = (e: PointerEvent) => {
       audio.unlock();
       if (e.button === 2) {
         pointerSecondaryDown = true;
         return;
       }
-      if (e.button === 0) {
+      if (e.button === 0 || e.pointerType === 'touch') {
         if (phaseRef.current === 'flying' && e.pointerType !== 'touch') {
           pointerPrimaryDown = true;
           // Request Pointer Lock in 1st-person Foot mode for crisp infinite 360° mouselook
@@ -599,18 +601,32 @@ export function FlightViewport({
             }
           }
         }
-        isDragging = true;
-        hasLastPtr = true;
-        lastPtrX = e.clientX;
-        lastPtrY = e.clientY;
+        if (activeDragPointerId === null) {
+          activeDragPointerId = e.pointerId;
+          isDragging = true;
+          hasLastPtr = true;
+          lastPtrX = e.clientX;
+          lastPtrY = e.clientY;
+        }
       }
     };
     const onPointerMove = (e: PointerEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      mouseYokeX = THREE.MathUtils.clamp(((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
-      mouseYokeY = THREE.MathUtils.clamp(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1, -1, 1);
+      if (e.pointerType !== 'touch') {
+        const rect = renderer.domElement.getBoundingClientRect();
+        mouseYokeX = THREE.MathUtils.clamp(((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
+        mouseYokeY = THREE.MathUtils.clamp(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1, -1, 1);
+      }
 
       const isLocked = document.pointerLockElement === renderer.domElement;
+      const isActiveDrag = isDragging && (activeDragPointerId === null || e.pointerId === activeDragPointerId);
+      const isDesktopFootFreeLook =
+        phaseRef.current === 'flying' &&
+        !simRef.current.paused &&
+        simRef.current.playMode === 'foot' &&
+        e.pointerType !== 'touch';
+
+      if (!isLocked && !isDesktopFootFreeLook && !isActiveDrag) return;
+
       let dx = 0;
       let dy = 0;
       if (isLocked) {
@@ -624,12 +640,6 @@ export function FlightViewport({
       lastPtrX = e.clientX;
       lastPtrY = e.clientY;
 
-      const isDesktopFootFreeLook =
-        phaseRef.current === 'flying' &&
-        !simRef.current.paused &&
-        simRef.current.playMode === 'foot' &&
-        e.pointerType !== 'touch';
-
       if (isLocked || isDesktopFootFreeLook) {
         // No drag needed in 1st-person! Just move the mouse to look around smoothly.
         groundAimYaw -= dx * 0.0034;
@@ -637,20 +647,24 @@ export function FlightViewport({
         return;
       }
 
-      if (!isDragging) return;
+      const touchBoost = e.pointerType === 'touch' ? 1.35 : 1;
       if (simRef.current.playMode === 'air') {
-        orbitYaw -= dx * 0.006;
-        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, -0.35, 1.25);
+        orbitYaw -= dx * 0.006 * touchBoost;
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005 * touchBoost, -0.35, 1.25);
       } else {
-        groundAimYaw -= dx * 0.0055;
-        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.0045, -0.5, 0.72);
+        groundAimYaw -= dx * 0.0055 * touchBoost;
+        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.0045 * touchBoost, -0.65, 0.78);
       }
     };
     const onPointerUp = (e: PointerEvent) => {
       if (e.button === 2) pointerSecondaryDown = false;
-      if (e.button === 0) {
-        pointerPrimaryDown = false;
+      if (e.pointerId === activeDragPointerId) {
+        activeDragPointerId = null;
         isDragging = false;
+        hasLastPtr = false;
+      }
+      if (e.button === 0 && e.pointerType !== 'touch') {
+        pointerPrimaryDown = false;
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -658,9 +672,13 @@ export function FlightViewport({
     };
 
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
+    renderer.domElement.addEventListener('gesturestart', onGesturePrevent, { passive: false });
+    renderer.domElement.addEventListener('gesturechange', onGesturePrevent, { passive: false });
+    renderer.domElement.addEventListener('gestureend', onGesturePrevent, { passive: false });
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
 
     const onResize = () => {
@@ -1135,8 +1153,12 @@ export function FlightViewport({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('gesturestart', onGesturePrevent);
+      renderer.domElement.removeEventListener('gesturechange', onGesturePrevent);
+      renderer.domElement.removeEventListener('gestureend', onGesturePrevent);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);

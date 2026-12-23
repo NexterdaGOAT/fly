@@ -96,9 +96,17 @@ export function ArmoryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060c14]/90 p-3 sm:p-4">
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#060c14]/90"
+      style={{
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
+    >
       <div
-        className="w-full max-w-5xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-5xl rounded-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[94dvh]"
         style={{ background: 'rgba(10, 18, 28, 0.97)' }}
       >
         {/* Header */}

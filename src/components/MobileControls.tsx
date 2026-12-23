@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Car, Crosshair, Flame, Plane, Rocket, User } from 'lucide-react';
+import { Camera, Car, Crosshair, Flame, HeartPulse, Plane, RefreshCw, Rocket, User } from 'lucide-react';
 import type { PlayMode } from '../sim/combatTypes';
 
 export interface TouchInputState {
@@ -29,20 +29,32 @@ export const EMPTY_TOUCH_INPUT: TouchInputState = {
 interface MobileControlsProps {
   mode: PlayMode;
   missileReady: boolean;
+  exploreMode?: boolean;
+  bandages?: number;
+  canHeal?: boolean;
   onChangeInput: (patch: Partial<TouchInputState>) => void;
   onModeSwitch: (mode: PlayMode) => void;
+  onUseBandage?: () => void;
+  onReload?: () => void;
+  onCycleCamera?: () => void;
 }
 
 export function MobileControls({
   mode,
   missileReady,
+  exploreMode = false,
+  bandages = 0,
+  canHeal = false,
   onChangeInput,
   onModeSwitch,
+  onUseBandage,
+  onReload,
+  onCycleCamera,
 }: MobileControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const activePointerId = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const maxRadius = 42;
+  const maxRadius = 40;
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -70,7 +82,12 @@ export function MobileControls({
     onChangeInput({ moveX: 0, moveY: 0 });
   };
 
-  const holdButtonProps = (key: keyof Pick<TouchInputState, 'firePrimary' | 'fireSecondary' | 'boost' | 'action' | 'throttleUp' | 'throttleDown' | 'ads'>) => ({
+  const holdButtonProps = (
+    key: keyof Pick<
+      TouchInputState,
+      'firePrimary' | 'fireSecondary' | 'boost' | 'action' | 'throttleUp' | 'throttleDown' | 'ads'
+    >
+  ) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -86,38 +103,45 @@ export function MobileControls({
     },
   });
 
+  const tapStop = (fn?: () => void) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    fn?.();
+  };
+
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between select-none"
       style={{
         paddingLeft: 'max(14px, env(safe-area-inset-left))',
         paddingRight: 'max(14px, env(safe-area-inset-right))',
-        paddingBottom: 'max(28px, env(safe-area-inset-bottom))',
+        paddingBottom: 'max(18px, env(safe-area-inset-bottom))',
       }}
     >
       {/* Left Thumbstick + Quick Air/Car/Foot Mode Pills */}
-      <div className="pointer-events-auto flex flex-col items-start gap-2.5">
-        <div className="flex items-center gap-1 rounded-lg border border-white/15 p-0.5" style={{ background: 'rgba(10, 18, 28, 0.72)' }}>
-          {([
-            { id: 'air', icon: Plane, label: 'Air' },
-            { id: 'car', icon: Car, label: 'Car' },
-            { id: 'foot', icon: User, label: 'Foot' },
-          ] as const).map((item) => {
+      <div className="pointer-events-auto flex flex-col items-start gap-2 touch-none">
+        <div
+          className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5 backdrop-blur-sm"
+          style={{ background: 'rgba(10, 18, 28, 0.76)' }}
+        >
+          {(
+            [
+              { id: 'air', icon: Plane, label: 'Air' },
+              { id: 'car', icon: Car, label: 'Car' },
+              { id: 'foot', icon: User, label: 'Foot' },
+            ] as const
+          ).map((item) => {
             const Icon = item.icon;
             const active = mode === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onModeSwitch(item.id);
-                }}
-                className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
-                  active ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
+                onPointerDown={tapStop(() => onModeSwitch(item.id))}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer touch-none ${
+                  active ? 'bg-sky-500 text-slate-950' : 'text-slate-200 active:bg-white/10'
                 }`}
               >
-                <Icon className="w-3 h-3" />
+                <Icon className="w-3.5 h-3.5" />
                 {item.label}
               </button>
             );
@@ -147,14 +171,14 @@ export function MobileControls({
             e.stopPropagation();
             resetStick();
           }}
-          className="relative w-28 h-28 rounded-full border-2 border-white/25 touch-none flex items-center justify-center"
-          style={{ background: 'rgba(10, 18, 28, 0.45)' }}
+          className="relative w-28 h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full border-2 border-white/25 touch-none flex items-center justify-center backdrop-blur-[2px]"
+          style={{ background: 'rgba(10, 18, 28, 0.44)' }}
         >
           <div className="absolute w-10 h-10 rounded-full border border-white/15" />
           <div
-            className="w-12 h-12 rounded-full border-2 border-sky-300 shadow-lg"
+            className="w-12 h-12 [@media(max-height:520px)]:w-10 [@media(max-height:520px)]:h-10 rounded-full border-2 border-sky-300 shadow-lg"
             style={{
-              background: 'rgba(56, 189, 248, 0.45)',
+              background: 'rgba(56, 189, 248, 0.48)',
               transform: `translate(${knob.x}px, ${knob.y}px)`,
             }}
           />
@@ -163,52 +187,74 @@ export function MobileControls({
 
       {/* Right Touch Action Cluster */}
       <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
-        {/* Top Row: Throttle / Boost / Jump */}
-        <div className="flex items-center gap-2">
+        {/* Top Row: Throttle / Boost / Jump / ADS / Reload / Camera */}
+        <div className="flex items-center gap-1.5">
           {mode === 'air' ? (
             <>
+              {onCycleCamera && (
+                <button
+                  type="button"
+                  onPointerDown={tapStop(onCycleCamera)}
+                  className="w-10 h-10 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-xl border border-white/20 text-slate-200 flex items-center justify-center active:bg-white/25 touch-none"
+                  style={{ background: 'rgba(10, 18, 28, 0.72)' }}
+                  aria-label="Cycle Camera"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 {...holdButtonProps('throttleDown')}
-                className="w-12 h-11 rounded-xl border border-white/20 text-slate-200 font-display font-bold text-xs active:bg-white/20 touch-none"
-                style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                className="w-12 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-white/20 text-slate-200 font-display font-bold text-xs active:bg-white/25 touch-none"
+                style={{ background: 'rgba(10, 18, 28, 0.72)' }}
               >
                 THR-
               </button>
               <button
                 type="button"
                 {...holdButtonProps('throttleUp')}
-                className="w-12 h-11 rounded-xl border border-sky-400/50 text-sky-200 font-display font-bold text-xs active:bg-sky-500/35 touch-none"
-                style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                className="w-12 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-sky-400/55 text-sky-200 font-display font-bold text-xs active:bg-sky-500/35 touch-none"
+                style={{ background: 'rgba(10, 18, 28, 0.72)' }}
               >
                 THR+
               </button>
             </>
           ) : (
             <>
+              {mode === 'foot' && onReload && !exploreMode && (
+                <button
+                  type="button"
+                  onPointerDown={tapStop(onReload)}
+                  className="w-10 h-10 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-xl border border-white/20 text-slate-200 flex items-center justify-center active:bg-white/25 touch-none"
+                  style={{ background: 'rgba(10, 18, 28, 0.72)' }}
+                  aria-label="Reload Weapon"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 {...holdButtonProps('action')}
-                className="px-3 h-11 rounded-xl border border-white/20 text-slate-200 font-display font-bold text-xs active:bg-white/25 touch-none"
-                style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                className="px-3 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-white/20 text-slate-200 font-display font-bold text-xs active:bg-white/25 touch-none"
+                style={{ background: 'rgba(10, 18, 28, 0.72)' }}
               >
                 {mode === 'car' ? 'BRK' : 'JUMP'}
               </button>
               <button
                 type="button"
                 {...holdButtonProps('boost')}
-                className="px-3 h-11 rounded-xl border border-sky-400/50 text-sky-200 font-display font-bold text-xs flex items-center gap-1 active:bg-sky-500/35 touch-none"
-                style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                className="px-2.5 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-sky-400/55 text-sky-200 font-display font-bold text-xs flex items-center gap-1 active:bg-sky-500/35 touch-none"
+                style={{ background: 'rgba(10, 18, 28, 0.72)' }}
               >
                 <Flame className="w-3.5 h-3.5" />
-                {mode === 'car' ? 'BOOST' : 'RUN'}
+                {mode === 'car' ? 'BST' : 'RUN'}
               </button>
-              {mode === 'foot' && (
+              {mode === 'foot' && !exploreMode && (
                 <button
                   type="button"
                   {...holdButtonProps('ads')}
-                  className="px-3 h-11 rounded-xl border border-amber-400/60 text-amber-200 font-display font-bold text-xs active:bg-amber-500/35 touch-none"
-                  style={{ background: 'rgba(10, 18, 28, 0.68)' }}
+                  className="px-2.5 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-amber-400/60 text-amber-200 font-display font-bold text-xs active:bg-amber-500/35 touch-none"
+                  style={{ background: 'rgba(10, 18, 28, 0.72)' }}
                 >
                   ADS
                 </button>
@@ -217,32 +263,50 @@ export function MobileControls({
           )}
         </div>
 
-        {/* Bottom Row: Secondary (Missile/Shell/RPG) + Primary FIRE */}
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            {...holdButtonProps('fireSecondary')}
-            className={`w-14 h-14 rounded-full border-2 flex flex-col items-center justify-center font-display font-bold text-[10px] touch-none ${
-              missileReady
-                ? 'border-amber-300 text-amber-100 active:bg-amber-400/45'
-                : 'border-white/20 text-slate-400 opacity-65'
-            }`}
-            style={{ background: missileReady ? 'rgba(180, 83, 9, 0.55)' : 'rgba(10, 18, 28, 0.58)' }}
-          >
-            <Rocket className="w-4 h-4 mb-0.5" />
-            {mode === 'air' ? 'MSL' : mode === 'car' ? 'SHL' : 'RPG'}
-          </button>
+        {/* Bottom Row: Heal + Secondary (Missile/Shell/RPG) + Primary FIRE */}
+        {!exploreMode && (
+          <div className="flex items-center gap-2">
+            {onUseBandage && (
+              <button
+                type="button"
+                onPointerDown={tapStop(onUseBandage)}
+                className={`w-12 h-12 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-full border-2 flex flex-col items-center justify-center font-mono-num text-[10px] font-bold touch-none active:scale-95 ${
+                  canHeal
+                    ? 'border-emerald-400 text-emerald-100 bg-emerald-600/50'
+                    : 'border-white/20 text-slate-300 opacity-65 bg-slate-900/55'
+                }`}
+                aria-label="Use Bandage"
+              >
+                <HeartPulse className="w-3.5 h-3.5 leading-none" />
+                <span className="text-[9px] leading-tight">{bandages}</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            {...holdButtonProps('firePrimary')}
-            className="w-20 h-20 rounded-full border-2 border-sky-300 text-white flex flex-col items-center justify-center font-display font-bold text-xs shadow-xl active:scale-95 active:bg-sky-400/55 touch-none"
-            style={{ background: 'rgba(14, 165, 233, 0.5)' }}
-          >
-            <Crosshair className="w-6 h-6 mb-0.5" />
-            FIRE
-          </button>
-        </div>
+            <button
+              type="button"
+              {...holdButtonProps('fireSecondary')}
+              className={`w-14 h-14 [@media(max-height:520px)]:w-12 [@media(max-height:520px)]:h-12 rounded-full border-2 flex flex-col items-center justify-center font-display font-bold text-[10px] touch-none active:scale-95 ${
+                missileReady
+                  ? 'border-amber-300 text-amber-100 active:bg-amber-400/45'
+                  : 'border-white/20 text-slate-400 opacity-65'
+              }`}
+              style={{ background: missileReady ? 'rgba(180, 83, 9, 0.6)' : 'rgba(10, 18, 28, 0.6)' }}
+            >
+              <Rocket className="w-4 h-4 mb-0.5" />
+              {mode === 'air' ? 'MSL' : mode === 'car' ? 'SHL' : 'RPG'}
+            </button>
+
+            <button
+              type="button"
+              {...holdButtonProps('firePrimary')}
+              className="w-[78px] h-[78px] [@media(max-height:520px)]:w-16 [@media(max-height:520px)]:h-16 rounded-full border-2 border-sky-300 text-white flex flex-col items-center justify-center font-display font-bold text-xs shadow-xl active:scale-95 active:bg-sky-400/60 touch-none"
+              style={{ background: 'rgba(14, 165, 233, 0.54)' }}
+            >
+              <Crosshair className="w-6 h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5 mb-0.5" />
+              FIRE
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

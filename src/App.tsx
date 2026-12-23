@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Car, Compass, Globe, Home, Lock, Plane, RotateCcw, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Home, Lock, Pause, Plane, RotateCcw, User, Volume2, VolumeX } from 'lucide-react';
 import { FlightViewport, type FlightViewportActions } from './components/FlightViewport';
 import { FlightHud } from './components/FlightHud';
 import { ControlDock } from './components/ControlDock';
@@ -1060,43 +1060,52 @@ export default function App() {
             careerBanner={careerBanner}
             topMission={topMission}
             bandages={career.bandages}
+            isTouch={isTouchDevice}
             onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
             onUseBandage={handleUseBandage}
             onLandOrTakeoff={() => actionsRef.current?.landOrTakeoff()}
             onNextLandmark={() => actionsRef.current?.flyToNextLandmark()}
           />
 
-          <ControlDock
-            state={simState}
-            ownedPlanes={career.ownedPlanes}
-            activePlaneId={career.activePlaneId}
-            throttle={telemetry.throttle}
-            autopilot={telemetry.autopilot}
-            shopLocked={!canOpenShop}
-            onChangeState={updateState}
-            onSelectOwnedPlane={handleSelectOrBuyPlane}
-            onOpenHangar={() => handleOpenArmoryTab('planes')}
-            onModeSwitch={handleModeSwitch}
-            onSpawn={(sp) => handleSpawn(sp)}
-            onResetBattle={handleResetBattle}
-            onThrottleChange={(t) => actionsRef.current?.setThrottle(t)}
-            onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
-            onToggleGear={() => actionsRef.current?.toggleGear()}
-            onCycleFlaps={() => actionsRef.current?.cycleFlaps(telemetry.flaps >= 2 ? -2 : 1)}
-          />
+          {!isTouchDevice && (
+            <ControlDock
+              state={simState}
+              ownedPlanes={career.ownedPlanes}
+              activePlaneId={career.activePlaneId}
+              throttle={telemetry.throttle}
+              autopilot={telemetry.autopilot}
+              shopLocked={!canOpenShop}
+              onChangeState={updateState}
+              onSelectOwnedPlane={handleSelectOrBuyPlane}
+              onOpenHangar={() => handleOpenArmoryTab('planes')}
+              onModeSwitch={handleModeSwitch}
+              onSpawn={(sp) => handleSpawn(sp)}
+              onResetBattle={handleResetBattle}
+              onThrottleChange={(t) => actionsRef.current?.setThrottle(t)}
+              onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
+              onToggleGear={() => actionsRef.current?.toggleGear()}
+              onCycleFlaps={() => actionsRef.current?.cycleFlaps(telemetry.flaps >= 2 ? -2 : 1)}
+            />
+          )}
 
           {isTouchDevice && !simState.paused && !combat.battleResult && !worldMapOpen && !armoryOpen && (
             <MobileControls
               mode={simState.playMode}
               missileReady={combat.missileReady}
+              exploreMode={exploreMode}
+              bandages={career.bandages}
+              canHeal={career.bandages > 0 && combat.playerHp < combat.playerMaxHp}
               onChangeInput={handleTouchInput}
               onModeSwitch={handleModeSwitch}
+              onUseBandage={handleUseBandage}
+              onReload={() => actionsRef.current?.triggerReload()}
+              onCycleCamera={handleCameraCycle}
             />
           )}
 
-          {/* Top-Left Navigation: Menu, World Map, Command HQ */}
+          {/* Top-Left Navigation: single crisp row on iPhone 17, full labels on desktop */}
           <div
-            className="fixed z-20 flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-[44vw] sm:max-w-none"
+            className="fixed z-20 flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto max-w-[calc(100vw-92px)] sm:max-w-none"
             style={{
               top: 'max(10px, env(safe-area-inset-top))',
               left: 'max(10px, env(safe-area-inset-left))',
@@ -1108,11 +1117,12 @@ export default function App() {
                 setSimState((prev) => ({ ...prev, paused: false }));
                 setPhase('menu');
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:text-white cursor-pointer"
-              style={{ background: 'rgba(10, 18, 28, 0.78)' }}
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:text-white cursor-pointer shrink-0"
+              style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+              aria-label="Menu"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Menu</span>
+              {!isTouchDevice && <span className="hidden sm:inline">Menu</span>}
             </button>
             <button
               type="button"
@@ -1120,22 +1130,29 @@ export default function App() {
                 setSimState((prev) => ({ ...prev, paused: true }));
                 setWorldMapOpen(true);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-sky-400/40 text-xs font-medium text-sky-200 hover:text-white cursor-pointer"
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-sky-400/40 text-[11px] sm:text-xs font-medium text-sky-200 hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
               style={{ background: 'rgba(10, 18, 28, 0.82)' }}
             >
               <Globe className="w-3.5 h-3.5 text-sky-400" />
-              <span>{activeDef.name} ({campaign.conquered.length}/7)</span>
+              {isTouchDevice ? (
+                <span>{campaign.conquered.length}/7</span>
+              ) : (
+                <>
+                  <span className="sm:hidden">{campaign.conquered.length}/7</span>
+                  <span className="hidden sm:inline">{activeDef.name} ({campaign.conquered.length}/7)</span>
+                </>
+              )}
             </button>
             <button
               type="button"
               onClick={() => handleOpenArmoryTab(canOpenShop ? 'supplies' : 'planes')}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
                 canOpenShop
                   ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
                   : 'border-white/15 text-slate-400 hover:text-slate-200'
               }`}
               style={{
-                background: canOpenShop ? 'rgba(6, 78, 59, 0.72)' : 'rgba(10, 18, 28, 0.78)',
+                background: canOpenShop ? 'rgba(6, 78, 59, 0.78)' : 'rgba(10, 18, 28, 0.8)',
               }}
               title={
                 canOpenShop
@@ -1148,28 +1165,66 @@ export default function App() {
               ) : (
                 <Lock className="w-3.5 h-3.5 text-slate-400" />
               )}
-              <span>
-                {canOpenShop
-                  ? combat.inSecuredBase && !exploreMode
-                    ? `Shop · ${combat.securedBaseName || 'Base'} · ${career.credits} CR`
-                    : `Shop · ${career.credits} CR`
-                  : `Shop (Base Req.) · ${career.credits} CR`}
-              </span>
+              {isTouchDevice ? (
+                <span>{canOpenShop ? `${career.credits} CR` : 'Shop'}</span>
+              ) : (
+                <>
+                  <span className="sm:hidden">{canOpenShop ? `${career.credits} CR` : 'Shop'}</span>
+                  <span className="hidden sm:inline">
+                    {canOpenShop
+                      ? combat.inSecuredBase && !exploreMode
+                        ? `Shop · ${combat.securedBaseName || 'Base'} · ${career.credits} CR`
+                        : `Shop · ${career.credits} CR`
+                      : `Shop (Base Req.) · ${career.credits} CR`}
+                  </span>
+                </>
+              )}
             </button>
             <button
               type="button"
               onClick={handleToggleExplore}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap ${
                 exploreMode
                   ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
                   : 'border-white/15 text-slate-300 hover:text-white'
               }`}
-              style={{ background: exploreMode ? 'rgba(6, 78, 59, 0.72)' : 'rgba(10, 18, 28, 0.78)' }}
+              style={{ background: exploreMode ? 'rgba(6, 78, 59, 0.78)' : 'rgba(10, 18, 28, 0.8)' }}
+              aria-label={exploreMode ? 'Switch to Combat' : 'Switch to Explore'}
             >
               <Compass className={`w-3.5 h-3.5 ${exploreMode ? 'text-emerald-300' : 'text-slate-400'}`} />
-              <span>{exploreMode ? 'Explore' : 'Combat'}</span>
+              {!isTouchDevice && <span className="hidden sm:inline">{exploreMode ? 'Explore' : 'Combat'}</span>}
             </button>
           </div>
+
+          {/* Top-Right Touch Quick Controls: Mute & Pause (keeps radar cleanly below on iPhone 17) */}
+          {isTouchDevice && (
+            <div
+              className="fixed z-20 flex items-center gap-1"
+              style={{
+                top: 'max(10px, env(safe-area-inset-top))',
+                right: 'max(10px, env(safe-area-inset-right))',
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="p-1.5 rounded-lg border border-white/15 text-slate-200 cursor-pointer"
+                style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+                aria-label="Toggle Mute"
+              >
+                {simState.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleTogglePause}
+                className="p-1.5 rounded-lg border border-white/15 text-slate-200 cursor-pointer"
+                style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+                aria-label="Pause"
+              >
+                <Pause className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {combat.battleResult && !worldMapOpen && !armoryOpen && (
             <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/58 p-4">
@@ -1275,6 +1330,23 @@ export default function App() {
                     className="px-4 py-2 rounded-lg border border-sky-400/40 text-sky-200 hover:text-white text-sm cursor-pointer"
                   >
                     World Map
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimState((prev) => ({ ...prev, paused: false }));
+                      setPhase('menu');
+                    }}
+                    className="px-4 py-2 rounded-lg border border-white/15 text-slate-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    Main Menu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetBattle}
+                    className="px-4 py-2 rounded-lg border border-white/15 text-slate-300 hover:text-white text-sm cursor-pointer"
+                  >
+                    Restart
                   </button>
                 </div>
               </div>

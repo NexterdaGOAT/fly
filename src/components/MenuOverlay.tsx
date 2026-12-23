@@ -83,49 +83,49 @@ export function MenuOverlay({
         }}
       />
 
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-4xl md:text-5xl font-bold tracking-tight text-stone-100">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl sm:text-4xl md:text-5xl [@media(max-height:520px)]:text-2xl font-bold tracking-tight text-stone-100 leading-none">
             Skyline Thunder
           </h1>
-          <p className="text-sm text-stone-300 mt-1.5 max-w-lg">
-            {rankLabel} · BR {(warTier * 2.3 + conqueredCount * 0.4).toFixed(1)} · {activeContinentName} ({conqueredCount}/7) · Active: {activePlane.name}
+          <p className="text-[11px] sm:text-sm text-stone-300 mt-1 max-w-lg truncate sm:whitespace-normal">
+            {rankLabel} · {activeContinentName} ({conqueredCount}/7) · {activePlane.name}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 pointer-events-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
           <button
             type="button"
             onClick={() => onOpenArmory('planes')}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-400/50 text-amber-100 hover:bg-amber-500/20 text-sm font-semibold cursor-pointer"
+            className="flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border border-amber-400/50 text-amber-100 hover:bg-amber-500/20 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
             style={{ background: 'rgba(10, 18, 28, 0.84)' }}
           >
             <Award className="w-4 h-4 text-amber-300" />
-            Hangar ({credits} CR)
+            <span>Hangar · {credits} CR</span>
           </button>
           <button
             type="button"
             onClick={onOpenWorldMap}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-400/50 text-sky-100 hover:bg-sky-500/20 text-sm font-semibold cursor-pointer"
+            className="flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border border-sky-400/50 text-sky-100 hover:bg-sky-500/20 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
             style={{ background: 'rgba(10, 18, 28, 0.84)' }}
           >
             <Globe className="w-4 h-4 text-sky-400" />
-            World Map ({conqueredCount}/7)
+            <span>Map ({conqueredCount}/7)</span>
           </button>
         </div>
       </div>
 
-      <div className="pointer-events-auto flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div className="pointer-events-auto flex flex-col lg:flex-row lg:items-end justify-between gap-2.5 sm:gap-4">
         <div
-          className="rounded-xl border border-white/15 p-4 flex flex-col gap-3 max-w-4xl"
+          className="rounded-xl border border-white/15 p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 max-w-4xl"
           style={{ background: 'rgba(9, 16, 26, 0.86)' }}
         >
           {/* Deployment Role Selector */}
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1.5 sm:gap-2">
             {[
-              { id: 'air' as PlayMode, title: 'Air Wing', desc: `${ownedPlanes.length}/16 planes owned · Start in ${activePlane.name}`, icon: Plane },
-              { id: 'car' as PlayMode, title: 'Ground Armor', desc: '16 distinct buggies, APCs, AA, artillery & MBTs', icon: Car },
-              { id: 'foot' as PlayMode, title: 'Infantry (1st-Person)', desc: 'MW3-style FPS with 16 unique guns & red-dot ADS', icon: User },
+              { id: 'air' as PlayMode, title: 'Air Wing', shortTitle: 'Air', desc: `${ownedPlanes.length}/16 owned · ${activePlane.name}`, icon: Plane },
+              { id: 'car' as PlayMode, title: 'Ground Armor', shortTitle: 'Armor', desc: '16 buggies, APCs & MBTs', icon: Car },
+              { id: 'foot' as PlayMode, title: 'Infantry (1st-Person)', shortTitle: 'Foot', desc: '16 FPS guns & ADS', icon: User },
             ].map((role) => {
               const Icon = role.icon;
               const active = playMode === role.id;
@@ -134,17 +134,18 @@ export function MenuOverlay({
                   key={role.id}
                   type="button"
                   onClick={() => onSelectMode(role.id)}
-                  className={`text-left px-3 py-2.5 rounded-lg border cursor-pointer transition-colors min-w-[175px] flex-1 ${
+                  className={`text-left px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-lg border cursor-pointer transition-colors sm:min-w-[165px] sm:flex-1 ${
                     active
                       ? 'border-sky-400 bg-sky-500/20 text-white'
                       : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-display font-semibold text-sm">
-                    <Icon className="w-4 h-4 text-sky-300" />
-                    {role.title}
+                  <div className="flex items-center gap-1.5 sm:gap-2 font-display font-semibold text-xs sm:text-sm">
+                    <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300 shrink-0" />
+                    <span className="sm:hidden">{role.shortTitle}</span>
+                    <span className="hidden sm:inline">{role.title}</span>
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">{role.desc}</div>
+                  <div className="hidden sm:block text-[11px] text-slate-400 mt-0.5 [@media(max-height:520px)]:hidden">{role.desc}</div>
                 </button>
               );
             })}
@@ -226,21 +227,21 @@ export function MenuOverlay({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2.5 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onStartExplore}
-            className="flex items-center justify-center gap-2 px-5 py-4 rounded-xl border border-emerald-400/60 bg-emerald-900/55 hover:bg-emerald-800/65 text-emerald-100 font-display font-bold text-base shadow-xl cursor-pointer whitespace-nowrap"
+            className="flex items-center justify-center gap-2 px-4 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border border-emerald-400/60 bg-emerald-900/55 hover:bg-emerald-800/65 text-emerald-100 font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap"
           >
-            <Compass className="w-5 h-5" />
-            Explore Mode
+            <Compass className="w-4 h-4 sm:w-5 sm:h-5" />
+            Explore
           </button>
           <button
             type="button"
             onClick={onStart}
-            className="flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
+            className="flex items-center justify-center gap-2 px-5 sm:px-8 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-base sm:text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
           >
-            {playMode === 'air' ? <Plane className="w-5 h-5" /> : playMode === 'car' ? <Car className="w-5 h-5" /> : <User className="w-5 h-5" />}
+            {playMode === 'air' ? <Plane className="w-4 h-4 sm:w-5 sm:h-5" /> : playMode === 'car' ? <Car className="w-4 h-4 sm:w-5 sm:h-5" /> : <User className="w-4 h-4 sm:w-5 sm:h-5" />}
             To Battle
           </button>
         </div>

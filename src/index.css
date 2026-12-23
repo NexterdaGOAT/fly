@@ -20,9 +20,24 @@
     color: #f1f5f9;
   }
 
+  body {
+    position: fixed;
+    inset: 0;
+  }
+
   canvas {
     touch-action: none;
     -webkit-touch-callout: none;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  .overflow-y-auto {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 
   .font-display {

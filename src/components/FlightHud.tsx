@@ -13,6 +13,7 @@ interface FlightHudProps {
   careerBanner?: string | null;
   topMission?: { title: string; progress: number; target: number } | null;
   bandages?: number;
+  isTouch?: boolean;
   onToggleAutopilot: () => void;
   onUseBandage?: () => void;
   onLandOrTakeoff?: () => void;
@@ -40,6 +41,7 @@ export function FlightHud({
   careerBanner,
   topMission,
   bandages = 0,
+  isTouch = false,
   onToggleAutopilot,
   onUseBandage,
   onLandOrTakeoff,
@@ -123,8 +125,9 @@ export function FlightHud({
 
       {/* Top-Center Nation Battle Score & Sector Status + Compass */}
       <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1"
-        style={{ top: 'max(10px, env(safe-area-inset-top))' }}
+        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 ${
+          isTouch ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:top-[max(10px,env(safe-area-inset-top))]' : 'top-[max(10px,env(safe-area-inset-top))]'
+        }`}
       >
         {/* Allies vs Enemy Nation Tickets & Sectors A/B/C (or Explore Mode header) */}
         {c.exploreMode ? (
@@ -178,7 +181,7 @@ export function FlightHud({
 
         {/* Compact Compass Ribbon */}
         <div
-          className="relative h-7 w-[min(360px,78vw)] overflow-hidden rounded border border-white/10"
+          className="relative h-6 sm:h-7 w-[min(360px,76vw)] [@media(max-height:520px)]:w-[min(250px,42vw)] overflow-hidden rounded border border-white/10"
           style={{ background: 'rgba(10, 18, 28, 0.68)' }}
         >
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-sky-400/90 -translate-x-1/2 z-10" />
@@ -286,10 +289,16 @@ export function FlightHud({
       </div>
 
       {/* Live Battle Event / Stall Toasts & Active Military Base Capture Bar */}
-      <div className="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+      <div
+        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[90vw] ${
+          isTouch
+            ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+64px)]'
+            : 'top-24'
+        }`}
+      >
         {!c.exploreMode && c.activeBase && (
           <div
-            className="w-72 rounded-lg border border-white/20 px-3.5 py-2 shadow-xl"
+            className="w-64 sm:w-72 max-w-[88vw] rounded-lg border border-white/20 px-3 sm:px-3.5 py-1.5 sm:py-2 shadow-xl"
             style={{ background: 'rgba(10, 18, 28, 0.88)' }}
           >
             <div className="flex items-center justify-between text-[11px] font-medium gap-2">
@@ -382,7 +391,11 @@ export function FlightHud({
       {/* Explore Mode Activities Card OR Compact Active Contract Tracker (top-left beneath nav bar) */}
       {c.exploreMode ? (
         <div
-          className="pointer-events-auto absolute top-14 sm:top-12 rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-48 sm:w-56 shadow-lg"
+          className={`pointer-events-auto absolute rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-44 sm:w-56 shadow-lg ${
+            isTouch
+              ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+106px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)]'
+              : 'top-14 sm:top-12'
+          }`}
           style={{
             background: 'rgba(6, 36, 30, 0.84)',
             left: 'max(10px, env(safe-area-inset-left))',
@@ -454,10 +467,10 @@ export function FlightHud({
       {/* Top-Right Tactical Battlefield Radar Map */}
       {mapVisible && (
         <div
-          className="absolute w-24 h-24 sm:w-36 sm:h-36 rounded-lg border border-white/15 overflow-hidden p-1 sm:p-1.5"
+          className="absolute w-20 h-20 [@media(max-height:520px)]:w-20 [@media(max-height:520px)]:h-20 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-lg border border-white/15 overflow-hidden p-1 sm:p-1.5"
           style={{
             background: 'rgba(10, 18, 28, 0.8)',
-            top: 'max(10px, env(safe-area-inset-top))',
+            top: isTouch ? 'max(52px, calc(env(safe-area-inset-top) + 42px))' : 'max(10px, env(safe-area-inset-top))',
             right: 'max(10px, env(safe-area-inset-right))',
           }}
         >
@@ -596,6 +609,46 @@ export function FlightHud({
         </div>
       )}
 
+      {/* Touch-only Compact Bottom-Center Telemetry Pill (keeps iPhone 17 landscape & portrait 100% clear of thumbsticks) */}
+      {isTouch ? (
+        <div
+          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(14px,env(safe-area-inset-bottom))] bottom-[calc(max(18px,env(safe-area-inset-bottom))+166px)] rounded-xl border border-white/15 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm"
+          style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+        >
+          <span className="font-semibold text-white">
+            {isAir ? `${t.airspeedKts}kt` : c.mode === 'car' ? `${c.vehicleSpeedKph}km/h` : c.exploreMode ? `${c.discoveredCount}✓` : `${c.kills} KO`}
+          </span>
+          {isAir && (
+            <>
+              <span className="text-white/20">|</span>
+              <span className="text-sky-200">{t.altitudeFt}ft</span>
+              <span className="text-white/20">|</span>
+              <span className="text-slate-300">{Math.round(t.throttle * 100)}%</span>
+            </>
+          )}
+          {!c.exploreMode && (
+            <>
+              <span className="text-white/20">|</span>
+              <div className="flex items-center gap-1.5">
+                <span className={hpPct > 45 ? 'text-emerald-300 font-semibold' : hpPct > 20 ? 'text-amber-300 font-semibold' : 'text-red-400 font-semibold'}>
+                  {c.playerHp}/{c.playerMaxHp}
+                </span>
+                <div className="w-10 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className={`h-full ${hpPct > 45 ? 'bg-emerald-400' : hpPct > 20 ? 'bg-amber-400' : 'bg-red-500'}`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+              </div>
+              <span className="text-white/20">|</span>
+              <span className="text-slate-200">
+                {c.reloading ? 'RLD…' : `${c.ammo}/${c.maxAmmo}`}
+              </span>
+            </>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Bottom-Left Mode Telemetry + Armor/Health Bar */}
       <div
         className="absolute bottom-44 sm:bottom-24 left-3 sm:left-4 rounded-lg border border-white/15 px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-end gap-3 sm:gap-4"
@@ -782,6 +835,8 @@ export function FlightHud({
           </>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }
