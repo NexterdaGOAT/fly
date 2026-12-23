@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Faction } from './combatTypes';
 import { WATER_LEVEL, getTerrainHeight } from './worldData';
+import { addBoxCollider, addCylCollider } from './collision';
 
 export interface MilitaryBaseRig {
   group: THREE.Group;
@@ -26,11 +27,31 @@ export interface MilitaryBaseRig {
 export function buildMilitaryBase(
   x: number,
   z: number,
-  initialOwner: Faction | 'neutral'
+  initialOwner: Faction | 'neutral',
+  tier = 0,
+  baseIdx = 0
 ): MilitaryBaseRig {
   const group = new THREE.Group();
   const groundY = Math.max(WATER_LEVEL + 0.2, getTerrainHeight(x, z));
   group.position.set(x, groundY, z);
+  const bScale = tier >= 4 ? 1.18 : tier >= 2 ? 1.08 : 1;
+  group.scale.setScalar(bScale);
+
+  // Register solid compound colliders (open N/S/E/W gates let tanks & soldiers drive straight in!)
+  addBoxCollider('base', x, z, groundY - 1, groundY + 11 * bScale, 25.5 * bScale, 19.5 * bScale, 0, 'Command Bunker', baseIdx);
+  addCylCollider('base', x - 22 * bScale, z - 16 * bScale, groundY - 1, groundY + 22 * bScale, 4.4 * bScale, 'Watchtower', baseIdx);
+  addBoxCollider('base', x + 22 * bScale, z - 10.5 * bScale, groundY - 1, groundY + 8.5 * bScale, 12.5 * bScale, 19.5 * bScale, 0, 'Fuel Tanks', baseIdx);
+  addBoxCollider('base', x + 22.4 * bScale, z + 18.2 * bScale, groundY - 1, groundY + 3.4 * bScale, 11.2 * bScale, 6.2 * bScale, 0, 'Supply Crates', baseIdx);
+  addCylCollider('base', x - 14 * bScale, z + 20 * bScale, groundY - 1, groundY + 5.8 * bScale, 4.2 * bScale, 'Defense Turret', baseIdx);
+  const wallCorners: Array<[number, number, number]> = [
+    [28, 28, Math.PI / 4],
+    [-28, 28, -Math.PI / 4],
+    [28, -28, -Math.PI / 4],
+    [-28, -28, Math.PI / 4],
+  ];
+  for (const [cx, cz, ry] of wallCorners) {
+    addBoxCollider('base', x + cx * bScale, z + cz * bScale, groundY - 1, groundY + 4.8 * bScale, 26 * bScale, 2.8 * bScale, ry, 'Base Wall', baseIdx);
+  }
 
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(d: T): T => {
@@ -151,7 +172,7 @@ export function buildMilitaryBase(
   }
   group.add(turretPivot);
 
-  const turretWorldPos = new THREE.Vector3(x - 14, groundY + 5.5, z + 20);
+  const turretWorldPos = new THREE.Vector3(x - 14 * bScale, groundY + 5.5 * bScale, z + 20 * bScale);
 
   const setOwnerVisual = (owner: Faction | 'neutral') => {
     const hex = owner === 'ally' ? 0x38bdf8 : owner === 'enemy' ? 0xef4444 : 0xfbbf24;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ContinentId } from './continents';
 import { WATER_LEVEL, getTerrainHeight } from './worldData';
+import { addBoxCollider, addCylCollider, clearColliderGroup } from './collision';
 
 export interface LandmarkInfo {
   name: string;
@@ -15,6 +16,7 @@ export interface LandmarkRig {
 }
 
 export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
+  clearColliderGroup('landmark');
   const group = new THREE.Group();
   const landmarks: LandmarkInfo[] = [];
   const disposables: Array<{ dispose: () => void }> = [];
@@ -53,6 +55,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     flame.position.set(10.5, 98, 0);
     sol.add(base, ped, robe, head, arm, flame);
     place(sol, 'Statue of Liberty', -780, -420);
+    addBoxCollider('landmark', -780, -420, groundY(-780, -420) - 2, groundY(-780, -420) + 96, 26, 26, 0, 'Statue of Liberty');
 
     // Golden Gate Bridge
     const ggb = new THREE.Group();
@@ -72,6 +75,12 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       ggb.add(tL, tR, cross1, cross2);
     }
     place(ggb, 'Golden Gate Bridge', -1380, 220, 0);
+    {
+      const gy = groundY(-1380, 220);
+      addBoxCollider('landmark', -1380, 220, gy + 39, gy + 45, 290, 18, 0, 'Golden Gate Deck');
+      addBoxCollider('landmark', -1380 - 86, 220, gy, gy + 118, 10, 22, 0, 'Golden Gate Tower');
+      addBoxCollider('landmark', -1380 + 86, 220, gy, gy + 118, 10, 22, 0, 'Golden Gate Tower');
+    }
 
     // Washington Monument
     const wm = new THREE.Group();
@@ -84,6 +93,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     tip.rotation.y = Math.PI / 4;
     wm.add(shaft, tip);
     place(wm, 'Washington Monument', 620, -460);
+    addBoxCollider('landmark', 620, -460, groundY(620, -460) - 2, groundY(620, -460) + 122, 16, 16, 0, 'Washington Monument');
 
     // CN Tower
     const cn = new THREE.Group();
@@ -96,6 +106,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     spire.position.y = 148;
     cn.add(cnShaft, pod, spire);
     place(cn, 'CN Tower', 940, 120);
+    addCylCollider('landmark', 940, 120, groundY(940, 120) - 2, groundY(940, 120) + 166, 12, 'CN Tower');
   } else if (continentId === 'south_america') {
     // Christ the Redeemer
     const ctr = new THREE.Group();
@@ -110,6 +121,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     head.position.y = 96;
     ctr.add(ped, body, arms, head);
     place(ctr, 'Christ the Redeemer', 680, -340);
+    addCylCollider('landmark', 680, -340, groundY(680, -340) - 2, groundY(680, -340) + 100, 18, 'Christ the Redeemer');
 
     // Inca Step Pyramid
     const pyr = new THREE.Group();
@@ -124,11 +136,13 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     temple.position.y = 60;
     pyr.add(temple);
     place(pyr, 'Sun Step Pyramid', -760, -290);
+    addBoxCollider('landmark', -760, -290, groundY(-760, -290) - 2, groundY(-760, -290) + 56, 82, 82, 0, 'Sun Step Pyramid');
 
     // Sugarloaf Monolith
     const sugar = new THREE.Mesh(track(new THREE.ConeGeometry(85, 165, 12)), mat(0x525c53, 0.92));
     sugar.scale.set(1.2, 1, 0.85);
     place(sugar, 'Sugarloaf Peak', -420, 480, -10);
+    addCylCollider('landmark', -420, 480, groundY(-420, 480) - 10, groundY(-420, 480) + 145, 68, 'Sugarloaf Peak');
   } else if (continentId === 'europe') {
     // Eiffel Tower
     const eif = new THREE.Group();
@@ -145,6 +159,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     spire.position.y = 146;
     eif.add(l1, d1, l2, spire);
     place(eif, 'Eiffel Tower', -640, -320);
+    addCylCollider('landmark', -640, -320, groundY(-640, -320) - 2, groundY(-640, -320) + 170, 26, 'Eiffel Tower');
 
     // Colosseum
     const col = new THREE.Group();
@@ -155,6 +170,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     rim.position.y = 32;
     col.add(outer, rim);
     place(col, 'Roman Colosseum', 740, -360);
+    addCylCollider('landmark', 740, -360, groundY(740, -360) - 2, groundY(740, -360) + 34, 60, 'Roman Colosseum');
 
     // Big Ben
     const ben = new THREE.Group();
@@ -168,11 +184,13 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     roof.rotation.y = Math.PI / 4;
     ben.add(shaft, clock, roof);
     place(ben, 'Big Ben Tower', 180, -680);
+    addBoxCollider('landmark', 180, -680, groundY(180, -680) - 2, groundY(180, -680) + 118, 20, 20, 0, 'Big Ben Tower');
 
     // Leaning Tower of Pisa
     const pisa = new THREE.Mesh(track(new THREE.CylinderGeometry(11, 13, 72, 16)), mat(0xf1f5f9, 0.65));
     pisa.rotation.z = 0.14;
     place(pisa, 'Tower of Pisa', 480, 360, 32);
+    addCylCollider('landmark', 480, 360, groundY(480, 360) - 2, groundY(480, 360) + 70, 13, 'Tower of Pisa');
   } else if (continentId === 'africa') {
     // Great Pyramids of Giza
     const sand = mat(0xd4b077, 0.92);
@@ -185,6 +203,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       const m = new THREE.Mesh(track(new THREE.ConeGeometry(p.s * 0.72, p.h, 4)), sand);
       m.rotation.y = Math.PI / 4;
       place(m, p.name, p.x, p.z, p.h * 0.48);
+      addCylCollider('landmark', p.x, p.z, groundY(p.x, p.z) - 2, groundY(p.x, p.z) + p.h * 0.9, p.s * 0.52, p.name);
     }
 
     // Great Sphinx
@@ -195,11 +214,13 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     sHead.position.set(0, 24, -16);
     sphinx.add(sBody, sHead);
     place(sphinx, 'Great Sphinx', -520, -490);
+    addBoxCollider('landmark', -520, -490, groundY(-520, -490) - 2, groundY(-520, -490) + 32, 24, 52, 0, 'Great Sphinx');
 
     // Table Mountain Plateau
     const table = new THREE.Mesh(track(new THREE.CylinderGeometry(180, 230, 120, 10)), mat(0x6b6052, 0.92));
     table.scale.set(1.5, 1, 0.75);
     place(table, 'Table Mountain', 840, -180, 48);
+    addBoxCollider('landmark', 840, -180, groundY(840, -180) - 10, groundY(840, -180) + 108, 420, 240, 0, 'Table Mountain');
   } else if (continentId === 'asia') {
     // Taj Mahal
     const taj = new THREE.Group();
@@ -219,6 +240,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       }
     }
     place(taj, 'Taj Mahal', -740, -280);
+    addBoxCollider('landmark', -740, -280, groundY(-740, -280) - 2, groundY(-740, -280) + 64, 92, 92, 0, 'Taj Mahal');
 
     // Tokyo Tower / Burj Spire
     const burj = new THREE.Group();
@@ -232,6 +254,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     tip.position.y = 190;
     burj.add(tip);
     place(burj, 'Sky Spire Tower', 760, -410);
+    addCylCollider('landmark', 760, -410, groundY(760, -410) - 2, groundY(760, -410) + 210, 24, 'Sky Spire Tower');
 
     // Great Wall Segment
     const wall = new THREE.Group();
@@ -245,6 +268,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       wall.add(tw);
     }
     place(wall, 'Great Wall Rampart', 420, 260);
+    addBoxCollider('landmark', 420, 260, groundY(420, 260) - 2, groundY(420, 260) + 24, 282, 16, 0, 'Great Wall Rampart');
   } else if (continentId === 'oceania') {
     // Sydney Opera House
     const op = new THREE.Group();
@@ -260,6 +284,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       op.add(sail);
     }
     place(op, 'Sydney Opera House', -680, -340);
+    addBoxCollider('landmark', -680, -340, groundY(-680, -340) - 2, groundY(-680, -340) + 46, 108, 62, 0, 'Sydney Opera House');
 
     // Sydney Harbour Arch Bridge
     const br = new THREE.Group();
@@ -270,10 +295,12 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     deck.position.y = 26;
     br.add(arch, deck);
     place(br, 'Harbour Arch Bridge', -980, -140);
+    addBoxCollider('landmark', -980, -140, groundY(-980, -140) + 23, groundY(-980, -140) + 30, 220, 18, 0, 'Harbour Arch Bridge');
 
     // Uluru Red Monolith
     const uluru = new THREE.Mesh(track(new THREE.BoxGeometry(240, 68, 120)), mat(0xb45309, 0.94));
     place(uluru, 'Uluru Monolith', 820, -320, 26);
+    addBoxCollider('landmark', 820, -320, groundY(820, -320) - 8, groundY(820, -320) + 60, 240, 120, 0, 'Uluru Monolith');
   } else {
     // Antarctica: Polar Research Dome, Icebreaker Ship, Glacier Spires, South Pole Obelisk
     const dome = new THREE.Group();
@@ -282,6 +309,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     band.position.y = 4;
     dome.add(dMesh, band);
     place(dome, 'Polar Research Dome', -580, -320);
+    addCylCollider('landmark', -580, -320, groundY(-580, -320) - 2, groundY(-580, -320) + 42, 42, 'Polar Research Dome');
 
     // South Pole Obelisk
     const ob = new THREE.Group();
@@ -291,12 +319,16 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     globe.position.y = 55;
     ob.add(pole, globe);
     place(ob, 'South Pole Marker', 520, -280);
+    addCylCollider('landmark', 520, -280, groundY(520, -280) - 2, groundY(520, -280) + 62, 6.5, 'South Pole Marker');
 
     // Glacial Iceberg Spires
     const iceMat = mat(0xbae6fd, 0.25, 0.1);
     for (let i = 0; i < 4; i++) {
+      const sx = 860 + i * 65;
+      const sz = 180 - i * 45;
       const spire = new THREE.Mesh(track(new THREE.ConeGeometry(42 + i * 8, 120 + i * 18, 6)), iceMat);
-      place(spire, i === 0 ? 'Glacier Spire Field' : '', 860 + i * 65, 180 - i * 45, 40);
+      place(spire, i === 0 ? 'Glacier Spire Field' : '', sx, sz, 40);
+      addCylCollider('landmark', sx, sz, groundY(sx, sz) - 2, groundY(sx, sz) + 100 + i * 14, 34 + i * 6, 'Glacier Spire');
     }
     landmarks.splice(landmarks.findIndex((l) => l.name === ''), 3);
   }

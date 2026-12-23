@@ -281,7 +281,11 @@ export function createAirlinerHullTexture(anisotropy: number): THREE.CanvasTextu
   ctx.fillStyle = '#102033';
   for (let x = 140; x < 880; x += 22) {
     ctx.beginPath();
-    ctx.roundRect(x, h * 0.42, 10, 15, 4);
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, h * 0.42, 10, 15, 4);
+    } else {
+      ctx.rect(x, h * 0.42, 10, 15);
+    }
     ctx.fill();
   }
 

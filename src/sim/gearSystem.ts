@@ -82,14 +82,14 @@ export const GEAR_TIERS: GearStats[] = [
 
 /**
  * Computes effective gear stats from:
- * - capturedBasesInBattle: 0..3 military bases held right now
+ * - capturedBasesInBattle: 1..16 military bases held right now
  * - totalCampaignBases: persistent total bases ever captured across continents
  */
 export function computeGearStats(
   capturedBasesInBattle: number,
   totalCampaignBases: number
 ): GearStats {
-  const rankPoints = capturedBasesInBattle + Math.floor(totalCampaignBases / 3);
+  const rankPoints = Math.floor(Math.max(0, capturedBasesInBattle - 1) / 3) + Math.floor(totalCampaignBases / 12);
   const idx = Math.max(0, Math.min(GEAR_TIERS.length - 1, rankPoints));
   return GEAR_TIERS[idx];
 }
@@ -97,5 +97,7 @@ export function computeGearStats(
 export const BASE_REWARD_LABELS = [
   'Field Repair & Resupply',
   'Mk II Armory (+Damage & Armor)',
-  'Mk III Radar (+Reload & Lock Range)',
+  'Mk III Heavy (+Reload & Fire Rate)',
+  'Mk IV Vanguard (+Nano Repair & Lock)',
+  'Mk V Apex (+Max Power & Armor)',
 ];

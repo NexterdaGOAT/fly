@@ -15,9 +15,9 @@ import {
   SPAWN_PRESETS,
   WATER_LEVEL,
   WAYPOINTS,
-  getTerrainHeight,
   isOnAnyRunway,
 } from './worldData';
+import { getSurfaceHeight, getSurfaceNormal, sweepSphereVsWorld } from './collision';
 
 export interface FlightInput {
   pitch: number; // -1 nose down .. +1 nose up
@@ -82,7 +82,7 @@ export class FlightPhysics {
     const spec = AIRCRAFT_SPECS[this.aircraftId];
     const preset = SPAWN_PRESETS.find((p) => p.id === spawnId) || SPAWN_PRESETS[0];
 
-    const terrainY = Math.max(WATER_LEVEL, getTerrainHeight(preset.x, preset.z));
+    const terrainY = Math.max(WATER_LEVEL, getSurfaceHeight(preset.x, preset.z));
     const startY = preset.airborne ? Math.max(preset.y, terrainY + 80) : terrainY + spec.gearHeight;
 
     this.position.set(preset.x, startY, preset.z);
@@ -149,7 +149,8 @@ export class FlightPhysics {
     dt: number,
     elapsed: number,
     input: FlightInput,
-    weatherId: WeatherPreset
+    weatherId: WeatherPreset,
+    exploreMode = false
   ): {
     justTouchedDown: boolean;
     touchdownSpeedFpm: number;
@@ -244,7 +245,7 @@ export class FlightPhysics {
 
     // Stall physics
     const stallThreshold = spec.stallKts * (1 - this.flaps * 0.09);
-    const isAirborneSlow = !this.onGround && airspeedKts < stallThreshold && this.position.y - getTerrainHeight(this.position.x, this.position.z) > 12;
+    const isAirborneSlow = !this.onGround && airspeedKts < stallThreshold && this.position.y - getSurfaceHeight(this.position.x, this.position.z) > 12;
     this.stalled = isAirborneSlow || (!this.onGround && this.aoaDeg > 19.5 && airspeedKts < spec.cruiseKts * 0.95);
 
     if (this.onGround) {
@@ -305,7 +306,7 @@ export class FlightPhysics {
     const thrustAccel = (this.actualThrust * spec.maxThrust) / spec.mass;
 
     // Lift curve: scales with v^2, AoA, flaps, and subtle ground effect
-    const groundY = Math.max(WATER_LEVEL, getTerrainHeight(this.position.x, this.position.z));
+    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(this.position.x, this.position.z));
     const agl = Math.max(0, this.position.y - groundY - spec.gearHeight);
     const groundEffect = 1 + 0.16 * Math.exp(-agl / 14);
     const flapLift = this.flaps * 0.24;
@@ -369,7 +370,10 @@ export class FlightPhysics {
       }
     }
 
-    // Integrate position
+    // Integrate position (save previous point for swept terrain & building collision)
+    const prevX = this.position.x;
+    const prevY = this.position.y;
+    const prevZ = this.position.z;
     this.position.x += this.velocity.x * clampedDt;
     this.position.y += this.velocity.y * clampedDt;
     this.position.z += this.velocity.z * clampedDt;
@@ -389,27 +393,109 @@ export class FlightPhysics {
     this.prevVy = this.velocity.y;
     this.verticalSpeedMps = THREE.MathUtils.lerp(this.verticalSpeedMps, this.velocity.y, 1 - Math.exp(-8 * clampedDt));
 
-    // Ground & Water Contact / Touchdown Rating / Crash Detection
-    const rawTerrain = getTerrainHeight(this.position.x, this.position.z);
+    // 1. Swept Solid Building / Airport / Landmark / Base Collision (ignore hidden combat bases in Explore Mode)
+    const airHitRadius = this.onGround ? 5.2 : 6.2;
+    const bHit = sweepSphereVsWorld(
+      prevX,
+      prevY,
+      prevZ,
+      this.position.x,
+      this.position.y,
+      this.position.z,
+      airHitRadius,
+      exploreMode
+    );
+    if (bHit.hit) {
+      const impactSpeed = this.velocity.length();
+      // Push aircraft cleanly out of the obstacle surface
+      const pushMag = Math.max(bHit.pushDist + 0.8, 1.2);
+      this.position.x = bHit.hx + bHit.nx * pushMag;
+      this.position.y = bHit.hy + bHit.ny * pushMag;
+      this.position.z = bHit.hz + bHit.nz * pushMag;
+
+      if (exploreMode || (this.onGround && impactSpeed < 22)) {
+        // Forgiving deflection in Explore Mode or low-speed ground taxi bump
+        const vn = this.velocity.x * bHit.nx + this.velocity.y * bHit.ny + this.velocity.z * bHit.nz;
+        if (vn < 0) {
+          const bounce = exploreMode ? 1.55 : 1.15;
+          this.velocity.x -= bHit.nx * vn * bounce;
+          this.velocity.y -= bHit.ny * vn * bounce;
+          this.velocity.z -= bHit.nz * vn * bounce;
+        }
+        if (exploreMode && !this.onGround && this.velocity.y < 8) {
+          this.velocity.y = Math.max(this.velocity.y, 12);
+        }
+        this.lastLandingMessage = bHit.label ? `Solid wall · ${bHit.label}` : 'Solid obstacle';
+        this.lastLandingSeverity = 'warn';
+        this.lastLandingTimer = 2.0;
+      } else {
+        this.crashed = true;
+        this.crashReason = bHit.label
+          ? `Collision with ${bHit.label}.`
+          : 'Building impact — pulled off course.';
+        justCrashed = true;
+      }
+    }
+
+    // 2. Swept Terrain / Cliff & Water Contact / Touchdown Rating / Crash Detection
+    let rawTerrain = getSurfaceHeight(this.position.x, this.position.z);
+    if (!this.crashed && !this.onGround) {
+      const stepDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+      const tSamples = Math.max(1, Math.min(8, Math.ceil(stepDist / 14)));
+      for (let s = 1; s < tSamples; s++) {
+        const t = s / tSamples;
+        const sx = prevX + (this.position.x - prevX) * t;
+        const sy = prevY + (this.position.y - prevY) * t;
+        const sz = prevZ + (this.position.z - prevZ) * t;
+        const sH = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
+        if (sy <= sH + spec.gearHeight) {
+          this.position.x = sx;
+          this.position.z = sz;
+          this.position.y = sH + spec.gearHeight;
+          rawTerrain = getSurfaceHeight(sx, sz);
+          break;
+        }
+      }
+    }
     const overWater = rawTerrain < WATER_LEVEL;
     const surfaceY = Math.max(WATER_LEVEL, rawTerrain);
     const minY = surfaceY + spec.gearHeight;
 
     this.prevOnGround = this.onGround;
 
-    if (this.position.y <= minY) {
+    if (!this.crashed && this.position.y <= minY) {
       const descentFpm = Math.abs(Math.min(0, this.velocity.y)) * METERS_TO_FEET * 60;
       this._euler.setFromQuaternion(this.quaternion, 'YXZ');
       const bankDeg = Math.abs(THREE.MathUtils.radToDeg(this._euler.z));
       const pitchDeg = Math.abs(THREE.MathUtils.radToDeg(this._euler.x));
       const onRunway = isOnAnyRunway(this.position.x, this.position.z);
+      const surfNorm = { x: 0, y: 1, z: 0 };
+      if (!overWater) getSurfaceNormal(this.position.x, this.position.z, surfNorm);
+      const steepCliff = !overWater && surfNorm.y < 0.72 && !this.prevOnGround;
 
       this.position.y = minY;
 
-      if (!this.prevOnGround && descentFpm > 35) {
+      if (exploreMode && !this.prevOnGround && (overWater || steepCliff || descentFpm > 950 || (!this.gearDown && spec.hasRetractableGear))) {
+        // Gentle Explore Mode bounce off mountains/water so sightseeing stays frustration-free
+        this.position.y = minY + 6;
+        this.velocity.x += surfNorm.x * 16;
+        this.velocity.z += surfNorm.z * 16;
+        this.velocity.y = Math.max(22, Math.abs(this.velocity.y) * 0.45);
+        this.onGround = false;
+        this._euler.x = Math.max(0.08, this._euler.x);
+        this._euler.z *= 0.4;
+        this.quaternion.setFromEuler(this._euler);
+        this.lastLandingMessage = overWater ? 'Skimmed water — pulled up' : 'Deflected off terrain — press L to land';
+        this.lastLandingSeverity = 'warn';
+        this.lastLandingTimer = 2.2;
+      } else if (!this.prevOnGround && descentFpm > 35) {
         if (overWater) {
           this.crashed = true;
           this.crashReason = 'Water impact — ditching outside runway.';
+          justCrashed = true;
+        } else if (steepCliff) {
+          this.crashed = true;
+          this.crashReason = 'Mountain terrain impact.';
           justCrashed = true;
         } else if (!this.gearDown && spec.hasRetractableGear) {
           this.crashed = true;
@@ -445,10 +531,15 @@ export class FlightPhysics {
         }
       }
 
-      if (!this.crashed) {
+      if (!this.crashed && !exploreMode) {
         if (this.velocity.y < 0) this.velocity.y = 0;
         this.onGround = true;
-        // Level wings smoothly when on wheels
+        this._euler.z = THREE.MathUtils.lerp(this._euler.z, 0, 1 - Math.exp(-10 * clampedDt));
+        if (this._euler.x < -0.02) this._euler.x = -0.02;
+        this.quaternion.setFromEuler(this._euler);
+      } else if (!this.crashed && exploreMode && this.position.y <= minY + 0.5) {
+        if (this.velocity.y < 0) this.velocity.y = 0;
+        this.onGround = true;
         this._euler.z = THREE.MathUtils.lerp(this._euler.z, 0, 1 - Math.exp(-10 * clampedDt));
         if (this._euler.x < -0.02) this._euler.x = -0.02;
         this.quaternion.setFromEuler(this._euler);
@@ -475,7 +566,7 @@ export class FlightPhysics {
 
   public getTelemetry(weatherId: WeatherPreset): FlightTelemetry {
     const weather = WEATHER_PRESETS[weatherId];
-    const groundY = Math.max(WATER_LEVEL, getTerrainHeight(this.position.x, this.position.z));
+    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(this.position.x, this.position.z));
     const spec = AIRCRAFT_SPECS[this.aircraftId];
     this._euler.setFromQuaternion(this.quaternion, 'YXZ');
 

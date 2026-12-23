@@ -11,19 +11,20 @@ import {
   type SimControlState,
   type SpawnId,
 } from '../sim/types';
-import type { CombatTelemetry, PlayMode } from '../sim/combatTypes';
+import type { BaseCaptureEvent, CombatTelemetry, KillEvent, PlayMode } from '../sim/combatTypes';
 import { createAtmosphereSystem } from '../sim/atmosphere';
 import { buildWorld } from '../sim/worldBuilder';
-import { buildAircraftModel, type AircraftRig } from '../sim/aircraftModels';
+import { buildAircraftModel, type AircraftRig, type PlaneVisualStyle } from '../sim/aircraftModels';
 import { FlightPhysics } from '../sim/flightPhysics';
 import { FlightAudioEngine } from '../sim/audioEngine';
 import { CombatEngine } from '../sim/combatEngine';
 import { CONTINENT_MAP, type ContinentId } from '../sim/continents';
-import type { KillEvent } from '../sim/combatTypes';
 import type { ArmoryMultipliers } from '../sim/progression';
 import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
 import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
 import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
+import { WATER_LEVEL } from '../sim/worldData';
+import { getSurfaceHeight } from '../sim/collision';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -48,6 +49,8 @@ export interface FlightViewportActions {
   setExploreMode: (enabled: boolean) => void;
   teleportTo: (x: number, z: number) => void;
   triggerReload: () => void;
+  landOrTakeoff: () => void;
+  flyToNextLandmark: () => void;
 }
 
 interface FlightViewportProps {
@@ -56,8 +59,9 @@ interface FlightViewportProps {
   initialSpawn: SpawnId;
   onTelemetry: (t: FlightTelemetry) => void;
   onCombatTelemetry: (ct: CombatTelemetry) => void;
-  onAllyBaseCaptured: () => void;
+  onAllyBaseCaptured: (ev?: BaseCaptureEvent) => void;
   onKillEvents: (events: KillEvent[]) => void;
+  onLandmarkDiscovered?: (name: string) => void;
   onCrash: (reason: string) => void;
   onCameraCycle: () => void;
   onModeSwitch: (mode: PlayMode) => void;
@@ -69,13 +73,17 @@ interface FlightViewportProps {
 
 const isSoftwareGl = (() => {
   if (typeof document === 'undefined') return false;
-  const gl = document.createElement('canvas').getContext('webgl2');
-  if (!gl) return true;
-  const ext = gl.getExtension('WEBGL_debug_renderer_info');
-  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-  const gpu = String(gl.getParameter(param));
-  gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
 })();
 
 export function FlightViewport({
@@ -86,6 +94,7 @@ export function FlightViewport({
   onCombatTelemetry,
   onAllyBaseCaptured,
   onKillEvents,
+  onLandmarkDiscovered,
   onCrash,
   onCameraCycle,
   onModeSwitch,
@@ -96,6 +105,7 @@ export function FlightViewport({
 }: FlightViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   const simRef = useRef(simState);
   const phaseRef = useRef(phase);
@@ -103,6 +113,7 @@ export function FlightViewport({
   const combatCbRef = useRef(onCombatTelemetry);
   const baseCapCbRef = useRef(onAllyBaseCaptured);
   const killCbRef = useRef(onKillEvents);
+  const landmarkCbRef = useRef(onLandmarkDiscovered);
   const crashCbRef = useRef(onCrash);
   const camCycleRef = useRef(onCameraCycle);
   const modeSwitchRef = useRef(onModeSwitch);
@@ -118,6 +129,7 @@ export function FlightViewport({
   combatCbRef.current = onCombatTelemetry;
   baseCapCbRef.current = onAllyBaseCaptured;
   killCbRef.current = onKillEvents;
+  landmarkCbRef.current = onLandmarkDiscovered;
   crashCbRef.current = onCrash;
   camCycleRef.current = onCameraCycle;
   modeSwitchRef.current = onModeSwitch;
@@ -129,14 +141,24 @@ export function FlightViewport({
     const container = mountRef.current;
     if (!container) return;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false });
+      } catch {
+        setWebglError(err instanceof Error ? err.message : 'Unable to initialize 3D WebGL graphics.');
+        return;
+      }
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -156,10 +178,15 @@ export function FlightViewport({
     const fog = new THREE.FogExp2('#bdd8f2', 0.000105);
     scene.fog = fog;
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmremGenerator.dispose();
+    let envTex: THREE.Texture | null = null;
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      pmremGenerator.dispose();
+    } catch {
+      envTex = null;
+    }
 
     const camera = new THREE.PerspectiveCamera(
       62,
@@ -203,18 +230,62 @@ export function FlightViewport({
     let aircraftRig: AircraftRig = buildAircraftModel(activeAircraftId, maxAniso);
     scene.add(aircraftRig.root);
 
+    // Explore Mode Landmark Discovery Beacons (glowing emerald columns above undiscovered monuments)
+    const discoveredLandmarks = new Set<string>();
+    const exploreBeaconGroup = new THREE.Group();
+    const beaconGeo = new THREE.CylinderGeometry(8, 12, 340, 12, 1, true);
+    const beaconRingGeo = new THREE.TorusGeometry(42, 2.6, 8, 28).rotateX(Math.PI / 2);
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const beaconRingMat = new THREE.MeshBasicMaterial({
+      color: 0x6ee7b7,
+      transparent: true,
+      opacity: 0.72,
+    });
+    let beaconEntries: Array<{ name: string; x: number; z: number; pillar: THREE.Mesh; ring: THREE.Mesh }> = [];
+    let exploreModeActive = false;
+    const rebuildExploreBeacons = () => {
+      while (exploreBeaconGroup.children.length > 0) {
+        exploreBeaconGroup.remove(exploreBeaconGroup.children[0]);
+      }
+      beaconEntries = world.getLandmarks().map((lm) => {
+        const gy = Math.max(WATER_LEVEL, getSurfaceHeight(lm.x, lm.z));
+        const pillar = new THREE.Mesh(beaconGeo, beaconMat);
+        pillar.position.set(lm.x, gy + 170, lm.z);
+        const ring = new THREE.Mesh(beaconRingGeo, beaconRingMat);
+        ring.position.set(lm.x, gy + 28, lm.z);
+        exploreBeaconGroup.add(pillar, ring);
+        return { name: lm.name, x: lm.x, z: lm.z, pillar, ring };
+      });
+    };
+    rebuildExploreBeacons();
+    exploreBeaconGroup.visible = false;
+    scene.add(exploreBeaconGroup);
+
     const physics = new FlightPhysics();
     physics.resetToSpawn(initialSpawnRef.current, activeAircraftId);
 
     const audio = new FlightAudioEngine();
 
-    let activeLiveryHex = 0x0284c7;
-    const swapAircraft = (nextId: AircraftId) => {
-      if (nextId === activeAircraftId) return;
+    let activeLiveryHex = 0xdca12a;
+    let activePlaneStyle: PlaneVisualStyle | undefined;
+    let activePlaneKey = '';
+    const swapAircraft = (nextId: AircraftId, styleOverride?: PlaneVisualStyle, planeKey?: string) => {
+      const nextKey = planeKey ?? activePlaneKey;
+      if (nextId === activeAircraftId && nextKey === activePlaneKey) return;
       scene.remove(aircraftRig.root);
       aircraftRig.dispose();
       activeAircraftId = nextId;
-      aircraftRig = buildAircraftModel(nextId, maxAniso);
+      if (styleOverride !== undefined) activePlaneStyle = styleOverride;
+      if (planeKey !== undefined) activePlaneKey = planeKey;
+      const useStyle = activePlaneStyle && (planeKey !== undefined || !planeKey) ? activePlaneStyle : undefined;
+      aircraftRig = buildAircraftModel(nextId, maxAniso, useStyle);
       aircraftRig.setAccentColor(activeLiveryHex);
       scene.add(aircraftRig.root);
       physics.aircraftId = nextId;
@@ -281,6 +352,7 @@ export function FlightViewport({
         audio.unlock();
         const c = CONTINENT_MAP[id];
         world.applyContinentTheme(c);
+        rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
         combat.startContinentBattle(c);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
@@ -308,19 +380,33 @@ export function FlightViewport({
       },
       setLoadout: (weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef) => {
         combat.setLoadout(weapon, vehicle, plane, duty);
-        fpsRig.setColors(weapon.bodyHex, weapon.accentHex);
-        swapAircraft(plane.airframe);
+        fpsRig.setWeaponStyle(weapon.modelStyle, weapon.bodyHex, weapon.accentHex);
         activeLiveryHex = plane.liveryHex;
+        swapAircraft(
+          plane.airframe,
+          {
+            visualId: plane.visualId,
+            hullHex: plane.hullHex,
+            secondaryHex: plane.secondaryHex,
+            liveryHex: plane.liveryHex,
+            canopyHex: plane.canopyHex,
+          },
+          plane.id
+        );
         aircraftRig.setAccentColor(plane.liveryHex);
       },
       setExploreMode: (enabled: boolean) => {
+        exploreModeActive = enabled;
         combat.setExploreMode(enabled);
+        exploreBeaconGroup.visible = enabled;
       },
       teleportTo: (x: number, z: number) => {
         if (simRef.current.playMode === 'air') {
-          physics.position.set(x, 260, z + 380);
-          physics.airspeedMps = 85;
+          physics.position.set(x, Math.max(WATER_LEVEL, getSurfaceHeight(x, z)) + 190, z + 340);
+          physics.airspeedMps = 82;
           physics.throttle = 0.72;
+          physics.onGround = false;
+          physics.crashed = false;
         } else {
           combat.resetGroundPositionsNear(x, z, 0);
         }
@@ -328,11 +414,91 @@ export function FlightViewport({
       triggerReload: () => {
         combat.triggerReload();
       },
+      landOrTakeoff: () => {
+        audio.unlock();
+        const curMode = simRef.current.playMode;
+        if (curMode !== 'air') {
+          // Switch back to aircraft and take off cleanly
+          modeSwitchRef.current('air');
+          const p = combat.getPlayerPosition(physics.position);
+          const gy = Math.max(WATER_LEVEL, getSurfaceHeight(p.x, p.z));
+          physics.position.set(p.x, gy + 140, p.z + 180);
+          physics.quaternion.identity();
+          physics.airspeedMps = 85;
+          physics.throttle = 0.78;
+          physics.gearDown = false;
+          physics.onGround = false;
+          physics.crashed = false;
+          physics.crashReason = null;
+          return;
+        }
+        if (physics.onGround || physics.position.y - Math.max(WATER_LEVEL, getSurfaceHeight(physics.position.x, physics.position.z)) < 18) {
+          // Launch cleanly into sky from ground
+          const gy = Math.max(WATER_LEVEL, getSurfaceHeight(physics.position.x, physics.position.z));
+          physics.position.y = gy + 130;
+          physics.quaternion.identity();
+          physics.airspeedMps = 86;
+          physics.throttle = 0.8;
+          physics.gearDown = false;
+          physics.onGround = false;
+          physics.crashed = false;
+          physics.crashReason = null;
+          audio.playGearClick();
+          return;
+        }
+        // Smart Explore Land: snap smoothly beside nearest landmark if within 900m, otherwise land right below
+        let lx = physics.position.x;
+        let lz = physics.position.z;
+        let bestLmDist = 900;
+        for (const lm of world.getLandmarks()) {
+          const d = Math.hypot(physics.position.x - lm.x, physics.position.z - lm.z);
+          if (d < bestLmDist) {
+            bestLmDist = d;
+            lx = lm.x + 85;
+            lz = lm.z + 95;
+          }
+        }
+        if (getSurfaceHeight(lx, lz) < WATER_LEVEL + 3) {
+          lx = 0;
+          lz = 820;
+        }
+        const gy = Math.max(WATER_LEVEL, getSurfaceHeight(lx, lz));
+        physics.position.set(lx, gy + 2.2, lz);
+        physics.quaternion.identity();
+        physics.airspeedMps = 0;
+        physics.throttle = 0;
+        physics.gearDown = true;
+        physics.onGround = true;
+        physics.crashed = false;
+        physics.crashReason = null;
+        combat.resetGroundPositionsNear(lx + 12, lz, 0);
+        audio.playTouchdown(false);
+      },
+      flyToNextLandmark: () => {
+        const list = world.getLandmarks();
+        if (list.length === 0) return;
+        const target = list.find((lm) => !discoveredLandmarks.has(lm.name)) || list[0];
+        const gy = Math.max(WATER_LEVEL, getSurfaceHeight(target.x, target.z));
+        if (simRef.current.playMode === 'air') {
+          physics.position.set(target.x + 40, gy + 155, target.z + 340);
+          physics.quaternion.identity();
+          physics.airspeedMps = 78;
+          physics.throttle = 0.68;
+          physics.onGround = false;
+          physics.crashed = false;
+        } else {
+          combat.resetGroundPositionsNear(target.x + 65, target.z + 75, 0);
+        }
+      },
     };
     onActionsReady(actions);
 
     if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // ignore shader precompile issues
+      }
     }
 
     // Input state
@@ -367,10 +533,15 @@ export function FlightViewport({
         audio.playGearClick();
       }
       if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
+      if (code === 'KeyL') actions.landOrTakeoff();
+      if (code === 'KeyN') actions.flyToNextLandmark();
       if (code === 'KeyR' && simRef.current.playMode === 'foot') combat.triggerReload();
       if (code === 'KeyH') hudRef.current();
       if (code === 'KeyM') muteRef.current();
-      if (code === 'Escape') pauseRef.current();
+      if (code === 'Escape') {
+        if (document.pointerLockElement) document.exitPointerLock?.();
+        pauseRef.current();
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keys.delete(e.code);
@@ -378,8 +549,9 @@ export function FlightViewport({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Pointer aim / orbit / weapon fire
+    // Pointer aim / orbit / weapon fire (NO-DRAG 1st-person mouselook via Pointer Lock + free mousemove fallback!)
     let isDragging = false;
+    let hasLastPtr = false;
     let lastPtrX = 0;
     let lastPtrY = 0;
     let orbitYaw = 0;
@@ -398,11 +570,20 @@ export function FlightViewport({
         return;
       }
       if (e.button === 0) {
-        // On touch devices, canvas drag aims/looks smoothly while the dedicated FIRE button fires
         if (phaseRef.current === 'flying' && e.pointerType !== 'touch') {
           pointerPrimaryDown = true;
+          // Request Pointer Lock in 1st-person Foot mode for crisp infinite 360° mouselook
+          if (simRef.current.playMode === 'foot' && document.pointerLockElement !== renderer.domElement) {
+            try {
+              const maybePromise = renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+              maybePromise?.catch?.(() => {});
+            } catch {
+              // fallback to free mousemove look below
+            }
+          }
         }
         isDragging = true;
+        hasLastPtr = true;
         lastPtrX = e.clientX;
         lastPtrY = e.clientY;
       }
@@ -412,12 +593,34 @@ export function FlightViewport({
       mouseYokeX = THREE.MathUtils.clamp(((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
       mouseYokeY = THREE.MathUtils.clamp(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1, -1, 1);
 
-      if (!isDragging) return;
-      const dx = e.clientX - lastPtrX;
-      const dy = e.clientY - lastPtrY;
+      const isLocked = document.pointerLockElement === renderer.domElement;
+      let dx = 0;
+      let dy = 0;
+      if (isLocked) {
+        dx = e.movementX || 0;
+        dy = e.movementY || 0;
+      } else if (hasLastPtr) {
+        dx = e.clientX - lastPtrX;
+        dy = e.clientY - lastPtrY;
+      }
+      hasLastPtr = true;
       lastPtrX = e.clientX;
       lastPtrY = e.clientY;
 
+      const isDesktopFootFreeLook =
+        phaseRef.current === 'flying' &&
+        !simRef.current.paused &&
+        simRef.current.playMode === 'foot' &&
+        e.pointerType !== 'touch';
+
+      if (isLocked || isDesktopFootFreeLook) {
+        // No drag needed in 1st-person! Just move the mouse to look around smoothly.
+        groundAimYaw -= dx * 0.0034;
+        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.003, -0.85, 0.85);
+        return;
+      }
+
+      if (!isDragging) return;
       if (simRef.current.playMode === 'air') {
         orbitYaw -= dx * 0.006;
         orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, -0.35, 1.25);
@@ -472,7 +675,11 @@ export function FlightViewport({
     let shakeAmount = 0;
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as WebGL2RenderingContext | null;
+      if (!gl || typeof gl.fenceSync !== 'function' || typeof gl.getSyncParameter !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
@@ -546,7 +753,7 @@ export function FlightViewport({
           pitch = Math.abs(mouseYokeY) > 0.08 ? mouseYokeY * 0.9 : 0;
         }
 
-        const result = physics.step(dt, elapsed, { pitch, roll, yaw, throttleDelta, brake }, sim.weather);
+        const result = physics.step(dt, elapsed, { pitch, roll, yaw, throttleDelta, brake }, sim.weather, exploreModeActive);
         if (result.justTouchedDown) audio.playTouchdown(result.touchdownSpeedFpm > 500);
         if (result.passedWaypoint) audio.playWaypointChime();
         if (result.justCrashed && physics.crashReason) {
@@ -656,6 +863,8 @@ export function FlightViewport({
           combat.carPos.y + 2.4 + groundAimPitch * 18,
           combat.carPos.z - Math.cos(groundAimYaw) * 28
         );
+        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        _camDesired.y = Math.max(_camDesired.y, camGround + 2.2);
         _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-10 * dt));
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-12 * dt));
         camera.position.copy(_camCurrentPos);
@@ -707,6 +916,8 @@ export function FlightViewport({
           physics.position.y + _fwd.y * 6 + 0.8,
           physics.position.z + _fwd.z * 16
         );
+        const chaseGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        _camDesired.y = Math.max(_camDesired.y, chaseGround + 2.5);
         _camCurrentPos.lerp(_camDesired, damp);
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-10 * dt));
         camera.position.copy(_camCurrentPos);
@@ -785,7 +996,13 @@ export function FlightViewport({
       if (combatStep.events.explosion) audio.playExplosion(combatStep.events.explosionNear);
       if (combatStep.events.hitConfirmed) audio.playHitTick();
       if (combatStep.events.sectorCaptured) audio.playSectorCapture();
-      if (combatStep.events.allyBaseCaptured) baseCapCbRef.current();
+      if (combatStep.events.baseCaptures.length > 0) {
+        for (const bc of combatStep.events.baseCaptures) {
+          baseCapCbRef.current(bc);
+        }
+      } else if (combatStep.events.allyBaseCaptured) {
+        baseCapCbRef.current();
+      }
       if (combatStep.events.killEvents.length > 0) {
         for (const ke of combatStep.events.killEvents) {
           if (ke.isBoss) audio.playBossKill();
@@ -836,18 +1053,42 @@ export function FlightViewport({
         recoilImpulse: combatStep.events.fpsRecoilImpulse,
       });
 
-      // Find nearest real-world landmark for Explore Mode HUD callout
-      const lmList = world.getLandmarks();
+      // Release pointer lock cleanly when leaving Foot mode or pausing
+      if ((sim.playMode !== 'foot' || curPhase !== 'flying' || sim.paused) && document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+
+      // Explore Mode Landmark Discovery Beacons, auto-discovery & HUD list
+      const isExplore = combatStep.telemetry.exploreMode;
+      exploreBeaconGroup.visible = isExplore;
       let nearestLm: string | null = null;
       let nearestLmDist = Infinity;
-      for (const lm of lmList) {
-        const d = Math.hypot(activePlayerPos.x - lm.x, activePlayerPos.z - lm.z);
+      let discoveredCount = 0;
+      const exploreLandmarks: Array<{ name: string; x: number; z: number; discovered: boolean }> = [];
+      for (const be of beaconEntries) {
+        const d = Math.hypot(activePlayerPos.x - be.x, activePlayerPos.z - be.z);
+        if (isExplore && isActive && d < 165 && !discoveredLandmarks.has(be.name)) {
+          discoveredLandmarks.add(be.name);
+          audio.playMedalChime();
+          landmarkCbRef.current?.(be.name);
+        }
+        const disc = discoveredLandmarks.has(be.name);
+        if (disc) discoveredCount++;
+        be.pillar.visible = isExplore && !disc;
+        be.ring.visible = isExplore && !disc;
+        if (be.ring.visible) {
+          const pulse = 1 + Math.sin(elapsed * 3.2) * 0.1;
+          be.ring.scale.set(pulse, pulse, 1);
+        }
+        exploreLandmarks.push({ name: be.name, x: be.x, z: be.z, discovered: disc });
         if (d < nearestLmDist) {
           nearestLmDist = d;
-          nearestLm = `${lm.name} (${Math.round(d)}m)`;
+          nearestLm = `${be.name} (${Math.round(d)}m)${disc ? ' ✓' : ''}`;
         }
       }
       combatStep.telemetry.nearestLandmark = nearestLm;
+      combatStep.telemetry.exploreLandmarks = exploreLandmarks;
+      combatStep.telemetry.discoveredCount = discoveredCount;
 
       if (elapsed - lastTelemetryTime > 0.065) {
         lastTelemetryTime = elapsed;
@@ -886,7 +1127,11 @@ export function FlightViewport({
       aircraftRig.dispose();
       trailGeo.dispose();
       trailMat.dispose();
-      envTex.dispose();
+      beaconGeo.dispose();
+      beaconRingGeo.dispose();
+      beaconMat.dispose();
+      beaconRingMat.dispose();
+      envTex?.dispose();
       audio.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -898,7 +1143,16 @@ export function FlightViewport({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full cursor-crosshair" />
-      {contextLost && (
+      {webglError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111c] z-50 text-center p-6">
+          <div className="max-w-md rounded-xl border border-amber-400/40 bg-[#0d1726] p-6">
+            <h2 className="font-display text-xl font-semibold text-white">3D Graphics Unavailable</h2>
+            <p className="text-slate-300 text-sm mt-2">{webglError}</p>
+            <p className="text-slate-400 text-xs mt-2">Try enabling hardware acceleration or opening in Safari/Chrome.</p>
+          </div>
+        </div>
+      )}
+      {contextLost && !webglError && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#09111c]/95 z-50 text-center p-6">
           <div>
             <h2 className="font-display text-xl font-semibold text-white">Graphics context interrupted</h2>

@@ -1,15 +1,15 @@
-import { Award, Car, Compass, Globe, Plane, Sun, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Lock, Plane, Sun, User } from 'lucide-react';
 import {
-  AIRCRAFT_SPECS,
   WEATHER_PRESETS,
-  type AircraftId,
   type SpawnId,
   type WeatherPreset,
 } from '../sim/types';
+import { PLANE_CATALOG } from '../sim/arsenal';
 import type { PlayMode } from '../sim/combatTypes';
 
 interface MenuOverlayProps {
-  aircraft: AircraftId;
+  ownedPlanes: string[];
+  activePlaneId: string;
   playMode: PlayMode;
   spawn: SpawnId;
   weather: WeatherPreset;
@@ -20,8 +20,8 @@ interface MenuOverlayProps {
   credits: number;
   warTier: number;
   onOpenWorldMap: () => void;
-  onOpenArmory: () => void;
-  onSelectAircraft: (id: AircraftId) => void;
+  onOpenArmory: (tab?: 'planes' | 'vehicles' | 'weapons' | 'duties') => void;
+  onSelectOwnedPlane: (planeId: string) => void;
   onSelectMode: (mode: PlayMode) => void;
   onSelectSpawn: (id: SpawnId) => void;
   onSelectWeather: (id: WeatherPreset) => void;
@@ -39,7 +39,8 @@ const TIME_PRESETS = [
 ];
 
 export function MenuOverlay({
-  aircraft,
+  ownedPlanes,
+  activePlaneId,
   playMode,
   weather,
   timeOfDay,
@@ -50,13 +51,20 @@ export function MenuOverlay({
   warTier,
   onOpenWorldMap,
   onOpenArmory,
-  onSelectAircraft,
+  onSelectOwnedPlane,
   onSelectMode,
   onSelectWeather,
   onChangeTime,
   onStart,
   onStartExplore,
 }: MenuOverlayProps) {
+  const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
+  const featuredPlanes = [
+    PLANE_CATALOG.find((p) => p.id === 'p_skyhawk')!,
+    PLANE_CATALOG.find((p) => p.id === 'p_falcon')!,
+    PLANE_CATALOG.find((p) => p.id === 'p_horizon')!,
+  ];
+
   return (
     <div
       className="fixed inset-0 z-30 flex flex-col justify-between gap-4 overflow-y-auto pointer-events-none"
@@ -77,23 +85,23 @@ export function MenuOverlay({
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="font-display text-4xl md:text-5xl font-bold tracking-tight text-white">
-            Skyline Flight
+          <h1 className="font-display text-4xl md:text-5xl font-bold tracking-tight text-stone-100">
+            Skyline Thunder
           </h1>
-          <p className="text-sm text-slate-200 mt-1.5 max-w-lg">
-            {rankLabel} · War Tier {warTier} · {activeContinentName} ({conqueredCount}/7)
+          <p className="text-sm text-stone-300 mt-1.5 max-w-lg">
+            {rankLabel} · BR {(warTier * 2.3 + conqueredCount * 0.4).toFixed(1)} · {activeContinentName} ({conqueredCount}/7) · Active: {activePlane.name}
           </p>
         </div>
 
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             type="button"
-            onClick={onOpenArmory}
+            onClick={() => onOpenArmory('planes')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-400/50 text-amber-100 hover:bg-amber-500/20 text-sm font-semibold cursor-pointer"
             style={{ background: 'rgba(10, 18, 28, 0.84)' }}
           >
             <Award className="w-4 h-4 text-amber-300" />
-            Command HQ ({credits} CR)
+            Hangar ({credits} CR)
           </button>
           <button
             type="button"
@@ -112,12 +120,12 @@ export function MenuOverlay({
           className="rounded-xl border border-white/15 p-4 flex flex-col gap-3 max-w-4xl"
           style={{ background: 'rgba(9, 16, 26, 0.86)' }}
         >
-          {/* Deployment Role Selector: Air, Car, On Foot */}
+          {/* Deployment Role Selector */}
           <div className="flex flex-wrap gap-2">
             {[
-              { id: 'air' as PlayMode, title: 'Air Wing', desc: 'Dogfight jets, fire cannons & homing missiles', icon: Plane },
-              { id: 'car' as PlayMode, title: 'Armored Car', desc: 'Drive 4x4 turret vehicle & capture sectors', icon: Car },
-              { id: 'foot' as PlayMode, title: 'On Foot (1st-Person)', desc: 'MW3-style FPS with red-dot ADS, 16 guns & RPG', icon: User },
+              { id: 'air' as PlayMode, title: 'Air Wing', desc: `${ownedPlanes.length}/16 planes owned · Start in ${activePlane.name}`, icon: Plane },
+              { id: 'car' as PlayMode, title: 'Ground Armor', desc: '16 distinct buggies, APCs, AA, artillery & MBTs', icon: Car },
+              { id: 'foot' as PlayMode, title: 'Infantry (1st-Person)', desc: 'MW3-style FPS with 16 unique guns & red-dot ADS', icon: User },
             ].map((role) => {
               const Icon = role.icon;
               const active = playMode === role.id;
@@ -142,24 +150,42 @@ export function MenuOverlay({
             })}
           </div>
 
-          {/* Aircraft & Environment Row */}
+          {/* Hangar Aircraft & Environment Row */}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-2 border-t border-white/10 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-slate-400 mr-1">Aircraft</span>
-              {(Object.keys(AIRCRAFT_SPECS) as AircraftId[]).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSelectAircraft(id)}
-                  className={`px-2.5 py-1 rounded border cursor-pointer whitespace-nowrap ${
-                    aircraft === id
-                      ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-medium'
-                      : 'border-white/10 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {AIRCRAFT_SPECS[id].name}
-                </button>
-              ))}
+              {featuredPlanes.map((p) => {
+                const isOwned = ownedPlanes.includes(p.id);
+                const isActive = activePlaneId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      if (isOwned) onSelectOwnedPlane(p.id);
+                      else onOpenArmory('planes');
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded border cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-medium'
+                        : isOwned
+                          ? 'border-white/15 text-slate-200 hover:text-white'
+                          : 'border-amber-400/35 text-amber-200/90 hover:bg-amber-500/15'
+                    }`}
+                  >
+                    {!isOwned && <Lock className="w-3 h-3 text-amber-300" />}
+                    <span>{p.name}</span>
+                    {!isOwned && <span className="font-mono-num text-[10px] text-amber-300">{p.cost} CR</span>}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onOpenArmory('planes')}
+                className="px-2.5 py-1 rounded border border-amber-400/50 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 cursor-pointer whitespace-nowrap font-medium"
+              >
+                Shop Planes ({ownedPlanes.length}/16)
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -204,18 +230,18 @@ export function MenuOverlay({
           <button
             type="button"
             onClick={onStartExplore}
-            className="flex items-center justify-center gap-2 px-5 py-4 rounded-xl border border-emerald-400/60 bg-emerald-600/35 hover:bg-emerald-500/45 text-emerald-100 font-display font-bold text-base shadow-xl cursor-pointer whitespace-nowrap"
+            className="flex items-center justify-center gap-2 px-5 py-4 rounded-xl border border-emerald-400/60 bg-emerald-900/55 hover:bg-emerald-800/65 text-emerald-100 font-display font-bold text-base shadow-xl cursor-pointer whitespace-nowrap"
           >
             <Compass className="w-5 h-5" />
-            Explore
+            Explore Mode
           </button>
           <button
             type="button"
             onClick={onStart}
-            className="flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-lg shadow-xl cursor-pointer transition-colors whitespace-nowrap"
+            className="flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
           >
             {playMode === 'air' ? <Plane className="w-5 h-5" /> : playMode === 'car' ? <Car className="w-5 h-5" /> : <User className="w-5 h-5" />}
-            Deploy Now
+            To Battle
           </button>
         </div>
       </div>

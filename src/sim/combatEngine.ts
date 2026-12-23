@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import {
   BATTLE_SECTORS,
+  ENEMY_BASE_COUNT,
+  TOTAL_BASES,
+  type BaseCaptureEvent,
   type CombatTelemetry,
   type CombatUnitBlip,
   type Faction,
   type KillEvent,
+  type KillFeedEntry,
   type PlayMode,
   type SectorState,
   type TargetProjection,
@@ -18,7 +22,7 @@ import {
   type CombatJetRig,
   type SoldierRig,
 } from './combatModels';
-import { WATER_LEVEL, getTerrainHeight } from './worldData';
+import { WATER_LEVEL } from './worldData';
 import type { ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
@@ -33,6 +37,12 @@ import {
   type VehicleDef,
   type WeaponDef,
 } from './arsenal';
+import {
+  clearColliderGroup,
+  getSurfaceHeight,
+  resolveGroundCollision,
+  sweepSphereVsWorld,
+} from './collision';
 
 interface AIUnit {
   id: number;
@@ -86,6 +96,7 @@ export interface CombatEvents {
   hitConfirmed: boolean;
   sectorCaptured: boolean;
   allyBaseCaptured: boolean;
+  baseCaptures: BaseCaptureEvent[];
   playerHit: boolean;
   playerDied: boolean;
   killEvents: KillEvent[];
@@ -113,25 +124,25 @@ export class CombatEngine {
   public ammo = 60;
   public maxAmmo = 60;
   public kills = 0;
-  public allyScore = 500;
-  public enemyScore = 500;
-  public allyMaxScore = 500;
-  public enemyMaxScore = 500;
+  public allyScore = 1;
+  public enemyScore = ENEMY_BASE_COUNT;
+  public allyMaxScore = TOTAL_BASES;
+  public enemyMaxScore = ENEMY_BASE_COUNT;
   public enemyDamageMult = 1.0;
   public battleResult: 'victory' | 'defeat' | null = null;
   public lastEvent: string | null = null;
   public lastEventTimer = 0;
   public hitMarkerTimer = 0;
 
-  // Player Vehicle (Armored Car) state
-  public carPos = new THREE.Vector3(0, 30, 120);
+  // Player Vehicle (Main Battle Tank) state
+  public carPos = new THREE.Vector3(BATTLE_SECTORS[0].x, 30, BATTLE_SECTORS[0].z + 58);
   public carVel = new THREE.Vector3();
   public carYaw = 0;
   public carSpeed = 0;
   public carRig: ArmoredCarRig;
 
-  // Player Soldier (On Foot) state
-  public footPos = new THREE.Vector3(18, 30, 110);
+  // Player Soldier (On Foot FPS) state
+  public footPos = new THREE.Vector3(BATTLE_SECTORS[0].x + 18, 30, BATTLE_SECTORS[0].z + 58);
   public footVelY = 0;
   public footYaw = 0;
   public footGrounded = true;
@@ -165,12 +176,15 @@ export class CombatEngine {
   private streakTimer = 0;
   private comboLabel: string | null = null;
   private comboLabelTimer = 0;
+  private hitCallout: string | null = null;
+  private hitCalloutTimer = 0;
+  private killFeed: KillFeedEntry[] = [];
+  private killFeedSeq = 1;
 
   private primaryCooldown = 0;
   private missileCooldown = 0;
   private readonly missileCooldownMax = 2.8;
   private reloadTimer = 0;
-  private ticketTimer = 0;
   private currentLockId: number | null = null;
 
   // Shared geometries & materials for projectiles/explosions
@@ -188,8 +202,6 @@ export class CombatEngine {
   private readonly _tmpVec2 = new THREE.Vector3();
   private readonly _tmpVec3 = new THREE.Vector3();
   private readonly _tmpDir = new THREE.Vector3();
-  private readonly _up = new THREE.Vector3(0, 1, 0);
-  private readonly _quat = new THREE.Quaternion();
   private readonly _mat4 = new THREE.Matrix4();
 
   constructor(isSoftwareGl: boolean) {
@@ -206,41 +218,43 @@ export class CombatEngine {
     this.footRig.root.visible = false;
     this.group.add(this.footRig.root);
 
-    // Sector Capture Beacon Pillars & Rings
+    // Build all 16 Military Bases (1 Allied HQ + 15 Progressive Enemy Bases) + Solid Compound Colliders
+    clearColliderGroup('base');
     for (let i = 0; i < BATTLE_SECTORS.length; i++) {
       const def = BATTLE_SECTORS[i];
-      const groundY = Math.max(WATER_LEVEL, getTerrainHeight(def.x, def.z));
-      const initialOwner: Faction | 'neutral' = i === 0 ? 'ally' : i === 2 ? 'enemy' : 'neutral';
-      const color = initialOwner === 'ally' ? 0x38bdf8 : initialOwner === 'enemy' ? 0xef4444 : 0xfbbf24;
+      const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(def.x, def.z));
+      const initialOwner: Faction = i === 0 ? 'ally' : 'enemy';
+      const color = initialOwner === 'ally' ? 0x38bdf8 : def.tier >= 4 ? 0xdc2626 : 0xef4444;
+      const pillarHeight = i === 0 ? 220 : 185 + def.tier * 46;
 
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(7, 7, 260, 14, 1, true),
+        new THREE.CylinderGeometry(i === 0 ? 6 : 5 + def.tier * 0.8, i === 0 ? 6 : 5 + def.tier * 0.8, pillarHeight, 12, 1, true),
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.24,
+          opacity: i === 0 ? 0.2 : 0.16 + def.tier * 0.025,
           side: THREE.DoubleSide,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         })
       );
-      pillar.position.set(def.x, groundY + 130, def.z);
+      pillar.position.set(def.x, groundY + pillarHeight * 0.5, def.z);
       this.group.add(pillar);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(def.radius - 10, def.radius, 36).rotateX(-Math.PI / 2),
+        new THREE.RingGeometry(def.radius - 7, def.radius, 32).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.32,
+          opacity: 0.34,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
       );
-      ring.position.set(def.x, groundY + 2.2, def.z);
+      ring.position.set(def.x, groundY + 2.4, def.z);
       this.group.add(ring);
 
-      const baseRig = buildMilitaryBase(def.x, def.z, initialOwner);
+      const baseRig = buildMilitaryBase(def.x, def.z, initialOwner, def.tier, i);
       this.group.add(baseRig.group);
 
       this.sectorMeshes.push({
@@ -254,22 +268,27 @@ export class CombatEngine {
           id: def.id,
           code: def.code,
           name: def.name,
-          reward: BASE_REWARD_LABELS[i] || 'Supply Upgrade',
+          reward: i === 0 ? BASE_REWARD_LABELS[0] : `${def.tierLabel} · +${def.rewardCredits} CR`,
           x: def.x,
           z: def.z,
           owner: initialOwner,
-          progress: initialOwner === 'ally' ? 1 : initialOwner === 'enemy' ? -1 : 0,
+          progress: initialOwner === 'ally' ? 1 : -1,
+          tier: def.tier,
+          tierLabel: def.tierLabel,
+          garrisonAlive: def.garrisonMax,
+          garrisonMax: def.garrisonMax,
+          distanceM: 0,
         },
       });
     }
 
-    // Spawn Allied & Enemy combined-arms forces across air, vehicles, and infantry
-    const allyJets = isSoftwareGl ? 3 : 4;
+    // Streamed combined-arms AI pool (defends active frontier bases without 150-unit perf cost)
+    const allyJets = isSoftwareGl ? 2 : 3;
     const enemyJets = isSoftwareGl ? 4 : 5;
-    const allyCars = isSoftwareGl ? 3 : 4;
+    const allyCars = isSoftwareGl ? 2 : 3;
     const enemyCars = isSoftwareGl ? 4 : 5;
-    const allyInf = isSoftwareGl ? 4 : 6;
-    const enemyInf = isSoftwareGl ? 5 : 8;
+    const allyInf = isSoftwareGl ? 3 : 4;
+    const enemyInf = isSoftwareGl ? 5 : 7;
 
     for (let i = 0; i < allyJets; i++) this.spawnAIUnit('ally', 'jet', i);
     for (let i = 0; i < enemyJets; i++) this.spawnAIUnit('enemy', 'jet', i);
@@ -278,43 +297,72 @@ export class CombatEngine {
     for (let i = 0; i < allyInf; i++) this.spawnAIUnit('ally', 'soldier', i);
     for (let i = 0; i < enemyInf; i++) this.spawnAIUnit('enemy', 'soldier', i);
 
-    // Spawn 1 high-value Enemy Boss Ace fighter per theater
+    // Spawn 1 high-value Enemy Boss Ace fighter guarding outer fortresses
     this.spawnAIUnit('enemy', 'jet', 0, true);
 
-    this.resetGroundPositionsNear(0, -140, 0);
+    this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
 
-  private getHomeSector(faction: Faction) {
-    return faction === 'ally' ? BATTLE_SECTORS[0] : BATTLE_SECTORS[2];
+  private getNearestEnemyBaseIdx(px: number, pz: number): number {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 1; i < this.sectorMeshes.length; i++) {
+      if (this.sectorMeshes[i].state.owner === 'ally') continue;
+      const d = Math.hypot(px - BATTLE_SECTORS[i].x, pz - BATTLE_SECTORS[i].z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  private getActiveEnemySectorIdx(u: AIUnit): number {
+    const cur = this.sectorMeshes[u.targetSectorIdx];
+    if (cur && cur.state.owner !== 'ally' && u.targetSectorIdx > 0) return u.targetSectorIdx;
+    const next = this.getNearestEnemyBaseIdx(u.position.x, u.position.z);
+    return next >= 0 ? next : 0;
   }
 
   private spawnAIUnit(faction: Faction, kind: UnitKind, indexHint = 0, isBoss = false): void {
     const id = this.nextId++;
-    const base = this.getHomeSector(faction);
-    const spread = kind === 'jet' ? 950 : kind === 'car' ? 280 : 180;
+    // Allies start at HQ; enemies spread across near/mid/outer enemy bases
+    const targetSectorIdx =
+      faction === 'ally'
+        ? 0
+        : isBoss
+          ? BATTLE_SECTORS.length - 1
+          : 1 + ((indexHint * 3 + (id % 5)) % ENEMY_BASE_COUNT);
+    const base = BATTLE_SECTORS[targetSectorIdx];
+    const spread = kind === 'jet' ? 680 : kind === 'car' ? 140 : 95;
     const angle = (id * 2.399) % (Math.PI * 2);
-    const rad = isBoss ? 480 : 60 + ((id * 57) % spread);
+    const rad = isBoss ? 320 : 52 + ((id * 41) % spread);
     const x = base.x + Math.cos(angle) * rad;
     const z = base.z + Math.sin(angle) * rad;
-    const groundY = Math.max(WATER_LEVEL, getTerrainHeight(x, z));
-    const baseHp = kind === 'jet' ? (isBoss ? 255 : 85) : kind === 'car' ? 110 : 42;
+    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+    const tierScale = faction === 'enemy' ? 1 + base.tier * 0.14 : 1;
+    const baseHp = (kind === 'jet' ? (isBoss ? 255 : 85) : kind === 'car' ? 108 : 42) * tierScale;
 
     const unit: AIUnit = {
       id,
       faction,
       kind,
       isBoss,
-      position: new THREE.Vector3(x, kind === 'jet' ? groundY + (isBoss ? 360 : 260 + (indexHint % 3) * 95) : groundY, z),
+      position: new THREE.Vector3(
+        x,
+        kind === 'jet' ? groundY + (isBoss ? 340 : 250 + (indexHint % 3) * 85) : groundY,
+        z
+      ),
       velocity: new THREE.Vector3(),
       yaw: faction === 'ally' ? 0 : Math.PI,
       pitch: 0,
       roll: 0,
-      hp: baseHp,
-      maxHp: baseHp,
+      hp: Math.round(baseHp),
+      maxHp: Math.round(baseHp),
       alive: true,
       respawnTimer: 0,
       fireCooldown: 0.6 + Math.random() * 1.4,
-      targetSectorIdx: indexHint % BATTLE_SECTORS.length,
+      targetSectorIdx,
       orbitPhase: Math.random() * Math.PI * 2,
       firingFlashTimer: 0,
     };
@@ -356,19 +404,55 @@ export class CombatEngine {
 
   public setExploreMode(enabled: boolean): void {
     this.exploreMode = enabled;
+    for (const u of this.units) {
+      const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+      if (obj) obj.visible = !enabled && u.alive;
+    }
+    for (const sm of this.sectorMeshes) {
+      sm.pillar.visible = !enabled;
+      sm.ring.visible = !enabled;
+      sm.baseRig.group.visible = !enabled;
+    }
     if (enabled) {
+      for (const p of this.projectiles) this.group.remove(p.mesh);
+      this.projectiles.length = 0;
       this.battleResult = null;
       this.playerHp = this.playerMaxHp;
-      this.lastEvent = 'Explore Mode — Free-roam landmarks & cities peacefully';
-      this.lastEventTimer = 3.6;
+      this.killFeed = [];
+      this.hitCallout = null;
+      this.lastEvent = 'Explore Mode — Peaceful free-roam! Press L to Land or N for next landmark';
+      this.lastEventTimer = 4.2;
+    } else {
+      this.lastEvent = 'Combat Mode — Capture all 15 enemy bases!';
+      this.lastEventTimer = 3.2;
     }
   }
 
   public setLoadout(weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef): void {
+    const prevVehicleId = this.eqVehicle.id;
     this.eqWeapon = weapon;
     this.eqVehicle = vehicle;
     this.eqPlane = plane;
     this.eqDuty = duty;
+    if (vehicle.id !== prevVehicleId) {
+      const prevVis = this.carRig.root.visible;
+      const prevPos = this.carRig.root.position.clone();
+      const prevRot = this.carRig.root.rotation.clone();
+      const prevTurretRotY = this.carRig.turretPivot.rotation.y;
+      this.group.remove(this.carRig.root);
+      this.carRig.dispose();
+      this.carRig = buildArmoredCarModel('ally', true, {
+        chassisStyle: vehicle.chassisStyle,
+        paintHex: vehicle.paintHex,
+        secondaryHex: vehicle.secondaryHex,
+        accentHex: vehicle.accentHex,
+      });
+      this.carRig.root.position.copy(prevPos);
+      this.carRig.root.rotation.copy(prevRot);
+      this.carRig.turretPivot.rotation.y = prevTurretRotY;
+      this.carRig.root.visible = prevVis;
+      this.group.add(this.carRig.root);
+    }
     this.refreshGearStats(false);
     this.ammo = this.maxAmmo;
   }
@@ -421,12 +505,11 @@ export class CombatEngine {
   }
 
   public startContinentBattle(continent: ContinentDef): void {
-    const tierTicketScale = 1 + (this.warTier - 1) * 0.22;
     const tierDmgScale = 1 + (this.warTier - 1) * 0.14;
-    this.allyMaxScore = continent.allyTickets;
-    this.enemyMaxScore = Math.round(continent.enemyTickets * tierTicketScale);
-    this.allyScore = continent.allyTickets;
-    this.enemyScore = this.enemyMaxScore;
+    this.allyMaxScore = TOTAL_BASES;
+    this.enemyMaxScore = ENEMY_BASE_COUNT;
+    this.allyScore = 1;
+    this.enemyScore = ENEMY_BASE_COUNT;
     this.enemyDamageMult = continent.enemyDamageMult * tierDmgScale;
     this.kills = 0;
     this.streakCount = 0;
@@ -435,18 +518,30 @@ export class CombatEngine {
     this.comboLabelTimer = 0;
     this.battleResult = null;
     this.missileCooldown = 0;
-    this.lastEvent = `Invading ${continent.name} · War Tier ${this.warTier}`;
-    this.lastEventTimer = 3.8;
+    this.reloading = false;
+    this.killFeed = [];
+    this.hitCallout = null;
+    this.hitCalloutTimer = 0;
+    this.lastEvent = this.exploreMode
+      ? `Exploring ${continent.name} — Press L to Land or N for next landmark`
+      : `${continent.name}: 1 HQ vs 15 Enemy Bases — War Tier ${this.warTier}`;
+    this.lastEventTimer = 4.2;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
-      sm.state.name = continent.sectorNames[i] || sm.state.name;
-      sm.state.owner = i === 0 ? 'ally' : i === 2 ? 'enemy' : 'neutral';
-      sm.state.progress = i === 0 ? 1 : i === 2 ? -1 : 0;
+      const def = BATTLE_SECTORS[i];
+      sm.state.name = i === 0 ? `${continent.name.split(' ')[0]} HQ` : def.name;
+      sm.state.owner = i === 0 ? 'ally' : 'enemy';
+      sm.state.progress = i === 0 ? 1 : -1;
+      sm.state.garrisonAlive = i === 0 ? 0 : Math.min(def.garrisonMax + Math.floor((this.warTier - 1) * 1.5), 14);
+      sm.state.garrisonMax = sm.state.garrisonAlive;
       sm.raidAirDone = false;
       sm.raidCarDone = false;
       sm.raidFootDone = false;
       sm.baseRig.setOwnerVisual(sm.state.owner);
+      sm.pillar.visible = !this.exploreMode;
+      sm.ring.visible = !this.exploreMode;
+      sm.baseRig.group.visible = !this.exploreMode;
     }
     this.refreshGearStats(false);
     this.playerHp = this.playerMaxHp;
@@ -455,12 +550,12 @@ export class CombatEngine {
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
     for (const u of this.units) this.respawnUnit(u);
-    this.resetGroundPositionsNear(0, -140, 0);
+    this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
 
   public resetBattle(): void {
-    this.allyScore = this.allyMaxScore;
-    this.enemyScore = this.enemyMaxScore;
+    this.allyScore = 1;
+    this.enemyScore = ENEMY_BASE_COUNT;
     this.kills = 0;
     this.streakCount = 0;
     this.streakTimer = 0;
@@ -470,62 +565,97 @@ export class CombatEngine {
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;
     this.missileCooldown = 0;
-    this.lastEvent = null;
-    this.lastEventTimer = 0;
+    this.reloading = false;
+    this.killFeed = [];
+    this.hitCallout = null;
+    this.hitCalloutTimer = 0;
+    this.lastEvent = 'Battle reset — Capture all 15 enemy bases!';
+    this.lastEventTimer = 3.2;
 
-    // Reset sectors
     for (let i = 0; i < this.sectorMeshes.length; i++) {
-      const s = this.sectorMeshes[i].state;
-      s.owner = i === 0 ? 'ally' : i === 2 ? 'enemy' : 'neutral';
-      s.progress = i === 0 ? 1 : i === 2 ? -1 : 0;
+      const sm = this.sectorMeshes[i];
+      const def = BATTLE_SECTORS[i];
+      sm.state.owner = i === 0 ? 'ally' : 'enemy';
+      sm.state.progress = i === 0 ? 1 : -1;
+      sm.state.garrisonAlive = i === 0 ? 0 : def.garrisonMax;
+      sm.state.garrisonMax = sm.state.garrisonAlive;
+      sm.raidAirDone = false;
+      sm.raidCarDone = false;
+      sm.raidFootDone = false;
+      sm.baseRig.setOwnerVisual(sm.state.owner);
     }
 
-    // Clear active projectiles
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
-
-    // Respawn all AI units cleanly
-    for (const u of this.units) {
-      this.respawnUnit(u);
-    }
-    this.resetGroundPositionsNear(0, -140, 0);
+    for (const u of this.units) this.respawnUnit(u);
+    this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
 
   private respawnUnit(u: AIUnit): void {
-    const base = this.getHomeSector(u.faction);
+    let targetIdx = 0;
+    if (u.faction === 'enemy') {
+      const nearest = this.getNearestEnemyBaseIdx(this.carPos.x, this.carPos.z);
+      if (u.isBoss) {
+        // Boss Ace patrols the furthest remaining enemy fortress
+        let farIdx = -1;
+        for (let i = this.sectorMeshes.length - 1; i >= 1; i--) {
+          if (this.sectorMeshes[i].state.owner !== 'ally') {
+            farIdx = i;
+            break;
+          }
+        }
+        targetIdx = farIdx >= 0 ? farIdx : BATTLE_SECTORS.length - 1;
+      } else {
+        targetIdx = nearest >= 0 ? nearest : 1 + Math.floor(Math.random() * ENEMY_BASE_COUNT);
+      }
+    }
+    u.targetSectorIdx = targetIdx;
+    const base = BATTLE_SECTORS[targetIdx];
     const angle = Math.random() * Math.PI * 2;
-    const rad = u.kind === 'jet' ? 280 + Math.random() * 600 : 80 + Math.random() * 200;
-    const x = base.x + Math.cos(angle) * rad;
-    const z = base.z + Math.sin(angle) * rad;
-    const groundY = Math.max(WATER_LEVEL, getTerrainHeight(x, z));
+    const rad = u.kind === 'jet' ? 220 + Math.random() * 480 : 62 + Math.random() * 92;
+    let x = base.x + Math.cos(angle) * rad;
+    let z = base.z + Math.sin(angle) * rad;
+    let groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
 
-    u.position.set(x, u.kind === 'jet' ? groundY + (u.isBoss ? 360 : 260 + Math.random() * 190) : groundY, z);
-    const tierHpMult = u.faction === 'enemy' ? 1 + (this.warTier - 1) * 0.16 : 1;
-    const baseHp = u.kind === 'jet' ? (u.isBoss ? 255 : 85) : u.kind === 'car' ? 110 : 42;
+    if (u.kind !== 'jet') {
+      const col = resolveGroundCollision(x, groundY, z, 3.0, 3.0, false);
+      x = col.x;
+      z = col.z;
+      groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+    }
+
+    u.position.set(
+      x,
+      u.kind === 'jet' ? groundY + (u.isBoss ? 340 : 250 + Math.random() * 160) : groundY,
+      z
+    );
+    const baseTier = u.faction === 'enemy' ? base.tier : 0;
+    const tierHpMult = u.faction === 'enemy' ? (1 + (this.warTier - 1) * 0.16) * (1 + baseTier * 0.18) : 1;
+    const baseHp = u.kind === 'jet' ? (u.isBoss ? 255 : 85) : u.kind === 'car' ? 108 : 42;
     u.maxHp = Math.round(baseHp * tierHpMult);
     u.hp = u.maxHp;
     u.alive = true;
     u.respawnTimer = 0;
-    u.targetSectorIdx = Math.floor(Math.random() * BATTLE_SECTORS.length);
     const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
-    if (obj) obj.visible = true;
+    if (obj) obj.visible = !this.exploreMode;
   }
 
   public resetGroundPositionsNear(x: number, z: number, headingRad: number): void {
-    // Snap safely onto dry land near Skyline Airbase if over water
     let sx = x;
     let sz = z;
-    if (getTerrainHeight(sx, sz) < WATER_LEVEL + 4) {
-      sx = BATTLE_SECTORS[0].x + (Math.random() - 0.5) * 140;
-      sz = BATTLE_SECTORS[0].z + (Math.random() - 0.5) * 140;
+    if (getSurfaceHeight(sx, sz) < WATER_LEVEL + 3) {
+      sx = BATTLE_SECTORS[0].x;
+      sz = BATTLE_SECTORS[0].z + 58;
     }
-    const gy = Math.max(WATER_LEVEL, getTerrainHeight(sx, sz));
-    this.carPos.set(sx, gy, sz);
+    const gy = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
+    const carCol = resolveGroundCollision(sx, gy, sz, 3.2, 3.2, this.exploreMode);
+    this.carPos.set(carCol.x, Math.max(WATER_LEVEL, getSurfaceHeight(carCol.x, carCol.z)), carCol.z);
     this.carVel.set(0, 0, 0);
     this.carYaw = headingRad;
     this.carSpeed = 0;
 
-    this.footPos.set(sx + 6, gy, sz + 4);
+    const footCol = resolveGroundCollision(carCol.x + 8, gy, carCol.z + 5, 0.9, 1.9, this.exploreMode);
+    this.footPos.set(footCol.x, Math.max(WATER_LEVEL, getSurfaceHeight(footCol.x, footCol.z)), footCol.z);
     this.footVelY = 0;
     this.footYaw = headingRad;
     this.footGrounded = true;
@@ -646,6 +776,7 @@ export class CombatEngine {
       hitConfirmed: false,
       sectorCaptured: false,
       allyBaseCaptured: false,
+      baseCaptures: [],
       playerHit: false,
       playerDied: false,
       killEvents: [],
@@ -670,6 +801,10 @@ export class CombatEngine {
       this.lastEventTimer -= clampedDt;
       if (this.lastEventTimer <= 0) this.lastEvent = null;
     }
+    if (this.hitCalloutTimer > 0) {
+      this.hitCalloutTimer -= clampedDt;
+      if (this.hitCalloutTimer <= 0) this.hitCallout = null;
+    }
 
     // Active reload (R key or auto-reload when empty)
     if (this.ammo <= 0 && !this.reloading) {
@@ -688,7 +823,7 @@ export class CombatEngine {
 
     const playerPos = this.getPlayerPosition(aircraftPos);
 
-    // Apply passive nano-armor repair from captured bases + Duty perk
+    // Passive nano-armor repair from captured bases + Duty perk
     if (active && this.playerHp > 0 && this.playerHp < this.playerMaxHp && (this.currentGear.regenPerSec > 0 || this.eqDuty.repairBonus > 0)) {
       const regen = (this.currentGear.regenPerSec + (this.eqDuty.repairBonus > 0 ? 1.2 : 0)) * (this.armory.repairMult + this.eqDuty.repairBonus);
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + regen * clampedDt);
@@ -704,7 +839,7 @@ export class CombatEngine {
       (1 + this.eqDuty.speedBonus) *
       (this.mode === 'car' ? this.eqVehicle.speedMult : this.mode === 'air' ? this.eqPlane.speedMult : 1);
 
-    // 1. Update Player Ground Vehicle or On-Foot Soldier Physics
+    // 1. Update Player Tank / On-Foot FPS Physics with SOLID TERRAIN & BUILDING COLLISION
     if (active && this.mode === 'car') {
       const accel = (groundInput.sprint ? 48 : 30) * spdMult;
       if (groundInput.forward !== 0) {
@@ -722,15 +857,32 @@ export class CombatEngine {
       const steerDir = this.carSpeed >= -0.1 ? 1 : -1;
       this.carYaw -= groundInput.strafe * steerStrength * steerDir * clampedDt;
 
-      this.carPos.x += -Math.sin(this.carYaw) * this.carSpeed * clampedDt;
-      this.carPos.z += -Math.cos(this.carYaw) * this.carSpeed * clampedDt;
-      this.carPos.x = THREE.MathUtils.clamp(this.carPos.x, -6500, 6500);
-      this.carPos.z = THREE.MathUtils.clamp(this.carPos.z, -6500, 6500);
+      const nextX = THREE.MathUtils.clamp(this.carPos.x - Math.sin(this.carYaw) * this.carSpeed * clampedDt, -6500, 6500);
+      const nextZ = THREE.MathUtils.clamp(this.carPos.z - Math.cos(this.carYaw) * this.carSpeed * clampedDt, -6500, 6500);
 
-      const hC = Math.max(WATER_LEVEL + 0.3, getTerrainHeight(this.carPos.x, this.carPos.z));
-      const hF = Math.max(WATER_LEVEL + 0.3, getTerrainHeight(this.carPos.x - Math.sin(this.carYaw) * 2.6, this.carPos.z - Math.cos(this.carYaw) * 2.6));
-      const hR = Math.max(WATER_LEVEL + 0.3, getTerrainHeight(this.carPos.x + Math.cos(this.carYaw) * 1.8, this.carPos.z - Math.sin(this.carYaw) * 1.8));
-      this.carPos.y = THREE.MathUtils.lerp(this.carPos.y, hC, 1 - Math.exp(-16 * clampedDt));
+      // Block driving into deep water
+      if (getSurfaceHeight(nextX, nextZ) > WATER_LEVEL - 0.8) {
+        this.carPos.x = nextX;
+        this.carPos.z = nextZ;
+      } else {
+        this.carSpeed *= -0.25;
+      }
+
+      // Resolve solid collisions against skyscrapers, hangars, landmarks & base walls (with smooth sliding!)
+      const col = resolveGroundCollision(this.carPos.x, this.carPos.y, this.carPos.z, 2.9, 3.2, this.exploreMode);
+      if (col.hit) {
+        this.carPos.x = col.x;
+        this.carPos.z = col.z;
+        if (Math.abs(this.carSpeed) > 6) {
+          events.shakeImpulse = Math.max(events.shakeImpulse, 0.14);
+        }
+        this.carSpeed *= 0.62;
+      }
+
+      const hC = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x, this.carPos.z));
+      const hF = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x - Math.sin(this.carYaw) * 2.8, this.carPos.z - Math.cos(this.carYaw) * 2.8));
+      const hR = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x + Math.cos(this.carYaw) * 2.0, this.carPos.z - Math.sin(this.carYaw) * 2.0));
+      this.carPos.y = THREE.MathUtils.lerp(this.carPos.y, hC, 1 - Math.exp(-22 * clampedDt));
 
       this.carRig.root.position.copy(this.carPos);
       this.carRig.root.rotation.order = 'YXZ';
@@ -743,7 +895,7 @@ export class CombatEngine {
       }
       this.carRig.turretPivot.rotation.y = groundInput.aimYaw - this.carYaw;
 
-      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
+      if (!this.exploreMode && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = 0.1 / rateMult;
         this.ammo--;
         this._tmpDir.set(
@@ -755,7 +907,7 @@ export class CombatEngine {
         this.fireProjectile(this._tmpVec, this._tmpDir, 210, 'ally', true, false, 18 * dmgMult * this.eqVehicle.gunDmgMult);
         events.firedGun = true;
       }
-      if (groundInput.fireSecondary && this.missileCooldown <= 0) {
+      if (!this.exploreMode && groundInput.fireSecondary && this.missileCooldown <= 0) {
         this.missileCooldown = effectiveMissileCd * 0.85;
         this._tmpDir.set(
           -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch),
@@ -778,35 +930,42 @@ export class CombatEngine {
       const mz = fwdZ * groundInput.forward + rightZ * groundInput.strafe;
       const mLen = Math.hypot(mx, mz);
       if (mLen > 0.05) {
-        this.footPos.x += (mx / mLen) * moveSpd * clampedDt;
-        this.footPos.z += (mz / mLen) * moveSpd * clampedDt;
+        const nextX = THREE.MathUtils.clamp(this.footPos.x + (mx / mLen) * moveSpd * clampedDt, -6500, 6500);
+        const nextZ = THREE.MathUtils.clamp(this.footPos.z + (mz / mLen) * moveSpd * clampedDt, -6500, 6500);
+        if (getSurfaceHeight(nextX, nextZ) > WATER_LEVEL - 0.5) {
+          this.footPos.x = nextX;
+          this.footPos.z = nextZ;
+        }
         this.footSpeed = moveSpd;
       } else {
         this.footSpeed = 0;
       }
       this.footYaw = groundInput.aimYaw;
-      this.footPos.x = THREE.MathUtils.clamp(this.footPos.x, -6500, 6500);
-      this.footPos.z = THREE.MathUtils.clamp(this.footPos.z, -6500, 6500);
 
-      const groundY = Math.max(WATER_LEVEL + 0.1, getTerrainHeight(this.footPos.x, this.footPos.z));
+      // Solid wall-sliding collision against buildings, monuments, bunkers & walls (+ roof stepping!)
+      const fCol = resolveGroundCollision(this.footPos.x, this.footPos.y, this.footPos.z, 0.85, 1.9, this.exploreMode);
+      this.footPos.x = fCol.x;
+      this.footPos.z = fCol.z;
+
+      const terrainY = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(this.footPos.x, this.footPos.z));
+      const floorY = fCol.topY > terrainY ? fCol.topY : terrainY;
       if (groundInput.jump && this.footGrounded) {
         this.footVelY = 10.5;
         this.footGrounded = false;
       }
       this.footVelY -= 24 * clampedDt;
       this.footPos.y += this.footVelY * clampedDt;
-      if (this.footPos.y <= groundY) {
-        this.footPos.y = groundY;
+      if (this.footPos.y <= floorY) {
+        this.footPos.y = floorY;
         this.footVelY = 0;
         this.footGrounded = true;
       }
 
       this.footRig.root.position.copy(this.footPos);
       this.footRig.root.rotation.y = this.footYaw;
-      // Hide 3rd-person body while in MW3 1st-person mode so camera never clips inside helmet
       this.footRig.root.visible = false;
 
-      if (groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
+      if (!this.exploreMode && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = this.eqWeapon.fireInterval / rateMult;
         this.ammo--;
         const spreadX = (Math.random() - 0.5) * this.eqWeapon.spread;
@@ -822,7 +981,7 @@ export class CombatEngine {
         events.fpsRecoilImpulse = Math.max(events.fpsRecoilImpulse, this.eqWeapon.recoil * 3.0);
         events.shakeImpulse = Math.max(events.shakeImpulse, this.eqWeapon.recoil * 2.5);
       }
-      if (groundInput.fireSecondary && this.missileCooldown <= 0) {
+      if (!this.exploreMode && groundInput.fireSecondary && this.missileCooldown <= 0) {
         this.missileCooldown = effectiveMissileCd;
         this._tmpDir.set(
           -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch),
@@ -834,7 +993,7 @@ export class CombatEngine {
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.34);
       }
-    } else if (active && this.mode === 'air') {
+    } else if (active && this.mode === 'air' && !this.exploreMode) {
       if (airFirePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = 0.075 / rateMult;
         this.ammo--;
@@ -863,11 +1022,11 @@ export class CombatEngine {
       }
     }
 
-    // 2. Step AI Units (Jets, Armored Cars, Soldiers)
-    let allyCount = 1; // count player
+    // 2. Step AI Units (Streamed defenders around active frontier bases)
+    let allyCount = 1;
     let enemyCount = 0;
 
-    for (let i = 0; i < this.units.length; i++) {
+    for (let i = 0; !this.exploreMode && i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive) {
         u.respawnTimer -= clampedDt;
@@ -880,10 +1039,29 @@ export class CombatEngine {
       if (u.faction === 'ally') allyCount++;
       else enemyCount++;
 
+      // Pull distant enemy units toward the nearest uncaptured base to the player so every base feels defended
+      if (u.faction === 'enemy' && !u.isBoss) {
+        const curSec = this.sectorMeshes[u.targetSectorIdx];
+        if (!curSec || curSec.state.owner === 'ally' || u.position.distanceTo(playerPos) > 1900) {
+          const nearIdx = this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z);
+          if (nearIdx >= 0 && u.targetSectorIdx !== nearIdx) {
+            u.targetSectorIdx = nearIdx;
+            const nb = BATTLE_SECTORS[nearIdx];
+            if (u.kind !== 'jet' && u.position.distanceTo(playerPos) > 1900) {
+              const ang = (u.id * 2.399) % (Math.PI * 2);
+              const r = 56 + ((u.id * 37) % 85);
+              u.position.set(nb.x + Math.cos(ang) * r, Math.max(WATER_LEVEL, getSurfaceHeight(nb.x, nb.z)), nb.z + Math.sin(ang) * r);
+              const baseTierMult = (1 + (this.warTier - 1) * 0.16) * (1 + nb.tier * 0.18);
+              u.maxHp = Math.round((u.kind === 'car' ? 108 : 42) * baseTierMult);
+              u.hp = u.maxHp;
+            }
+          }
+        }
+      }
+
       u.fireCooldown -= clampedDt;
       u.firingFlashTimer = Math.max(0, u.firingFlashTimer - clampedDt);
 
-      // Pick nearest opposing unit (or player for enemy nation)
       let targetPos: THREE.Vector3 | null = null;
       let targetDist = Infinity;
       let targetIsPlayer = false;
@@ -899,7 +1077,6 @@ export class CombatEngine {
       for (let j = 0; j < this.units.length; j++) {
         const other = this.units[j];
         if (!other.alive || other.faction === u.faction) continue;
-        // Prefer same layer, allow anti-air/strafing within range
         const d = u.position.distanceTo(other.position);
         const weight = other.kind === u.kind ? 0.72 : 1.0;
         if (d * weight < targetDist) {
@@ -909,27 +1086,28 @@ export class CombatEngine {
         }
       }
 
-      const sector = BATTLE_SECTORS[u.targetSectorIdx];
+      const secIdx = u.faction === 'enemy' ? this.getActiveEnemySectorIdx(u) : Math.max(0, this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z));
+      const sector = BATTLE_SECTORS[secIdx];
+      const tierDmgBoost = u.faction === 'enemy' ? 1 + sector.tier * 0.12 : 1;
 
       if (u.kind === 'jet' && u.jetRig) {
-        // AI Fighter Jet banking combat circle & pursuit
-        const goalX = targetPos ? targetPos.x : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 650;
-        const goalZ = targetPos ? targetPos.z : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 650;
-        const terrainAt = Math.max(WATER_LEVEL, getTerrainHeight(u.position.x, u.position.z));
-        const desiredAlt = Math.max(terrainAt + 140, targetPos ? Math.max(targetPos.y, 190) : 290 + Math.sin(elapsed + u.orbitPhase) * 70);
+        const goalX = targetPos ? targetPos.x : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 520;
+        const goalZ = targetPos ? targetPos.z : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 520;
+        const terrainAt = Math.max(WATER_LEVEL, getSurfaceHeight(u.position.x, u.position.z));
+        const desiredAlt = Math.max(terrainAt + 145, targetPos ? Math.max(targetPos.y, 190) : 290 + Math.sin(elapsed + u.orbitPhase) * 70);
 
         const desiredYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
-        let yawDiff = ((desiredYaw - u.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        const yawDiff = ((desiredYaw - u.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
         u.yaw += THREE.MathUtils.clamp(yawDiff, -1.25 * clampedDt, 1.25 * clampedDt);
         u.roll = THREE.MathUtils.lerp(u.roll, THREE.MathUtils.clamp(-yawDiff * 1.4, -1.05, 1.05), 1 - Math.exp(-5 * clampedDt));
         const altErr = desiredAlt - u.position.y;
         u.pitch = THREE.MathUtils.lerp(u.pitch, THREE.MathUtils.clamp(altErr * 0.008, -0.4, 0.4), 1 - Math.exp(-4 * clampedDt));
 
-        const spd = 76;
+        const spd = 74 + (u.faction === 'enemy' ? sector.tier * 3.5 : 0);
         u.position.x += -Math.sin(u.yaw) * Math.cos(u.pitch) * spd * clampedDt;
         u.position.z += -Math.cos(u.yaw) * Math.cos(u.pitch) * spd * clampedDt;
         u.position.y += Math.sin(u.pitch) * spd * clampedDt;
-        if (u.position.y < terrainAt + 75) u.position.y = terrainAt + 75;
+        if (u.position.y < terrainAt + 80) u.position.y = terrainAt + 80;
 
         u.jetRig.root.position.copy(u.position);
         u.jetRig.root.rotation.order = 'YXZ';
@@ -937,33 +1115,30 @@ export class CombatEngine {
         u.jetRig.afterburner.scale.set(1, 1, 0.85 + Math.sin(elapsed * 42 + u.id) * 0.22);
 
         if (active && targetPos && targetDist < 980 && u.fireCooldown <= 0) {
-          u.fireCooldown = targetIsPlayer ? 1.6 : 1.15;
+          u.fireCooldown = Math.max(0.75, (targetIsPlayer ? 1.65 : 1.15) - sector.tier * 0.08);
           this._tmpDir.copy(targetPos).sub(u.position).normalize();
           this._tmpVec.copy(u.position).addScaledVector(this._tmpDir, 7);
-          this.fireProjectile(this._tmpVec, this._tmpDir, 240, u.faction, false, false, targetIsPlayer ? 5 : 14);
+          this.fireProjectile(this._tmpVec, this._tmpDir, 240, u.faction, false, false, (targetIsPlayer ? 5 : 14) * tierDmgBoost);
         }
       } else if (u.kind === 'car' && u.carRig) {
-        // AI Armored Car patrolling between sectors and dueling with roof turret
-        const dSec = Math.hypot(sector.x - u.position.x, sector.z - u.position.z);
-        if (dSec < 130) {
-          u.targetSectorIdx = Math.floor(Math.random() * BATTLE_SECTORS.length);
-        }
-        const goalX = sector.x + Math.cos(elapsed * 0.2 + u.orbitPhase) * 140;
-        const goalZ = sector.z + Math.sin(elapsed * 0.2 + u.orbitPhase) * 140;
+        const goalX = sector.x + Math.cos(elapsed * 0.22 + u.orbitPhase) * 110;
+        const goalZ = sector.z + Math.sin(elapsed * 0.22 + u.orbitPhase) * 110;
         const desiredYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
         const yawDiff = ((desiredYaw - u.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
         u.yaw += THREE.MathUtils.clamp(yawDiff, -1.1 * clampedDt, 1.1 * clampedDt);
-        const spd = targetPos && targetDist < 120 ? 5 : 15;
+        const spd = targetPos && targetDist < 120 ? 5 : 14;
 
         const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
         const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
-        if (getTerrainHeight(nx, nz) > WATER_LEVEL + 2) {
-          u.position.x = nx;
-          u.position.z = nz;
+        if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 1.5) {
+          const c = resolveGroundCollision(nx, u.position.y, nz, 2.8, 3.0, false);
+          u.position.x = c.x;
+          u.position.z = c.z;
+          if (c.hit) u.yaw += 1.5 * clampedDt;
         } else {
           u.yaw += 1.6 * clampedDt;
         }
-        u.position.y = Math.max(WATER_LEVEL + 0.2, getTerrainHeight(u.position.x, u.position.z));
+        u.position.y = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(u.position.x, u.position.z));
         u.carRig.root.position.copy(u.position);
         u.carRig.root.rotation.y = u.yaw;
         for (const w of u.carRig.wheels) w.rotation.x -= spd * clampedDt * 1.3;
@@ -972,52 +1147,51 @@ export class CombatEngine {
           const tYaw = Math.atan2(-(targetPos.x - u.position.x), -(targetPos.z - u.position.z));
           u.carRig.turretPivot.rotation.y = tYaw - u.yaw;
           if (active && u.fireCooldown <= 0) {
-            u.fireCooldown = targetIsPlayer ? 1.8 : 1.25;
+            u.fireCooldown = Math.max(0.85, (targetIsPlayer ? 1.85 : 1.25) - sector.tier * 0.1);
             this._tmpDir.copy(targetPos).add(new THREE.Vector3(0, 1.5, 0)).sub(u.position).normalize();
             this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 3.0, 0)).addScaledVector(this._tmpDir, 3);
-            this.fireProjectile(this._tmpVec, this._tmpDir, 140, u.faction, false, false, targetIsPlayer ? 6 : 16);
+            this.fireProjectile(this._tmpVec, this._tmpDir, 140, u.faction, false, false, (targetIsPlayer ? 6 : 16) * tierDmgBoost);
           }
         }
       } else if (u.kind === 'soldier' && u.soldierRig) {
-        // AI Infantry advancing & firing rifles
-        const goalX = sector.x + Math.cos(u.orbitPhase) * 95;
-        const goalZ = sector.z + Math.sin(u.orbitPhase) * 95;
+        const goalX = sector.x + Math.cos(u.orbitPhase) * 80;
+        const goalZ = sector.z + Math.sin(u.orbitPhase) * 80;
         const dGoal = Math.hypot(goalX - u.position.x, goalZ - u.position.z);
         let spd = 0;
-        if (dGoal > 18 && !(targetPos && targetDist < 85)) {
+        if (dGoal > 14 && !(targetPos && targetDist < 85)) {
           const moveYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
           u.yaw = moveYaw;
           spd = 6.2;
           const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
           const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
-          if (getTerrainHeight(nx, nz) > WATER_LEVEL + 1.2) {
-            u.position.x = nx;
-            u.position.z = nz;
+          if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 0.8) {
+            const c = resolveGroundCollision(nx, u.position.y, nz, 0.8, 1.8, false);
+            u.position.x = c.x;
+            u.position.z = c.z;
           }
         } else if (targetPos) {
           u.yaw = Math.atan2(-(targetPos.x - u.position.x), -(targetPos.z - u.position.z));
         }
-        u.position.y = Math.max(WATER_LEVEL + 0.1, getTerrainHeight(u.position.x, u.position.z));
+        u.position.y = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(u.position.x, u.position.z));
         u.soldierRig.root.position.copy(u.position);
         u.soldierRig.root.rotation.y = u.yaw;
         u.soldierRig.animateWalk(spd, elapsed + u.id * 0.7, u.firingFlashTimer > 0);
 
         if (active && targetPos && targetDist < 260 && u.fireCooldown <= 0) {
-          u.fireCooldown = targetIsPlayer ? 1.15 : 0.78 + Math.random() * 0.35;
+          u.fireCooldown = Math.max(0.55, (targetIsPlayer ? 1.15 : 0.8) - sector.tier * 0.06 + Math.random() * 0.25);
           u.firingFlashTimer = 0.12;
           this._tmpDir.copy(targetPos).add(new THREE.Vector3(0, 1.3, 0)).sub(u.position).normalize();
           this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(this._tmpDir, 1.2);
-          this.fireProjectile(this._tmpVec, this._tmpDir, 125, u.faction, false, false, targetIsPlayer ? 3 : 8);
+          this.fireProjectile(this._tmpVec, this._tmpDir, 125, u.faction, false, false, (targetIsPlayer ? 3 : 8) * tierDmgBoost);
         }
       }
     }
 
-    // 3. Step Projectiles & Hit Detection
+    // 3. Step Projectiles with SOLID TERRAIN & BUILDING COVER BLOCKING
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= clampedDt;
 
-      // Homing missile tracking curve
       if (p.isMissile && p.targetId !== null) {
         const tgt = this.units.find((u) => u.id === p.targetId && u.alive);
         if (tgt) {
@@ -1028,12 +1202,29 @@ export class CombatEngine {
         }
       }
 
+      const prevX = p.position.x;
+      const prevY = p.position.y;
+      const prevZ = p.position.z;
       p.position.addScaledVector(p.velocity, clampedDt);
       p.mesh.position.copy(p.position);
       this._tmpVec.copy(p.position).add(p.velocity);
       p.mesh.lookAt(this._tmpVec);
 
-      let remove = p.life <= 0 || p.position.y < Math.max(WATER_LEVEL, getTerrainHeight(p.position.x, p.position.z));
+      let remove = p.life <= 0 || p.position.y < Math.max(WATER_LEVEL, getSurfaceHeight(p.position.x, p.position.z));
+
+      // Check solid building/bunker/mountain cover impact
+      if (!remove) {
+        const coverHit = sweepSphereVsWorld(prevX, prevY, prevZ, p.position.x, p.position.y, p.position.z, 0.5, this.exploreMode);
+        if (coverHit.hit) {
+          remove = true;
+          if (p.isMissile) {
+            this.spawnExplosion(new THREE.Vector3(coverHit.hx, coverHit.hy, coverHit.hz), 0.95);
+            events.explosion = true;
+          } else if (p.fromPlayer && p.position.distanceTo(playerPos) < 420) {
+            this.spawnExplosion(new THREE.Vector3(coverHit.hx, coverHit.hy, coverHit.hz), 0.28);
+          }
+        }
+      }
 
       // Check hits on AI units
       if (!remove) {
@@ -1047,10 +1238,15 @@ export class CombatEngine {
             if (p.fromPlayer) {
               this.hitMarkerTimer = 0.22;
               events.hitConfirmed = true;
+              if (u.hp > 0) {
+                const isCrit = p.isMissile || u.hp < u.maxHp * 0.4;
+                this.hitCallout = isCrit ? 'CRITICAL HIT · MODULE DAMAGED' : 'HIT · ARMOR PENETRATED';
+                this.hitCalloutTimer = 1.4;
+              }
             }
             if (u.hp <= 0) {
               u.alive = false;
-              u.respawnTimer = u.isBoss ? 26 : 8.5;
+              u.respawnTimer = u.isBoss ? 28 : 9.5;
               const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
               if (obj) obj.visible = false;
               this.spawnExplosion(u.position, u.isBoss ? 3.0 : u.kind === 'jet' ? 1.8 : u.kind === 'car' ? 1.45 : 0.85);
@@ -1061,13 +1257,46 @@ export class CombatEngine {
                 events.shakeImpulse = Math.max(events.shakeImpulse, u.isBoss ? 0.9 : 0.45 * (1 - expDist / 420));
               }
 
+              const unitLabel = u.isBoss ? 'ACE JET' : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
+              const killerLabel = p.fromPlayer ? 'YOU' : p.faction === 'ally' ? 'ALLY' : 'OPFOR';
+              this.killFeed = [
+                {
+                  id: this.killFeedSeq++,
+                  text: `${killerLabel} ▸ ${unitLabel}`,
+                  faction: p.faction,
+                  isPlayer: Boolean(p.fromPlayer),
+                },
+                ...this.killFeed,
+              ].slice(0, 4);
+
               if (u.faction === 'enemy') {
-                const ticketLoss = u.isBoss ? 48 : u.kind === 'jet' ? 18 : u.kind === 'car' ? 14 : 7;
-                this.enemyScore = Math.max(0, this.enemyScore - ticketLoss);
+                // Decrement garrison count on the nearest enemy base to the destroyed unit!
+                let hitBaseIdx = -1;
+                let hitBaseDist = 680;
+                for (let bi = 1; bi < this.sectorMeshes.length; bi++) {
+                  const sm = this.sectorMeshes[bi];
+                  if (sm.state.owner === 'ally' || sm.state.garrisonAlive <= 0) continue;
+                  const db = Math.hypot(u.position.x - sm.state.x, u.position.z - sm.state.z);
+                  if (db < hitBaseDist) {
+                    hitBaseDist = db;
+                    hitBaseIdx = bi;
+                  }
+                }
+                if (hitBaseIdx >= 1) {
+                  const hitSm = this.sectorMeshes[hitBaseIdx];
+                  hitSm.state.garrisonAlive = Math.max(0, hitSm.state.garrisonAlive - 1);
+                  if (hitSm.state.garrisonAlive === 0 && p.fromPlayer) {
+                    this.lastEvent = `${hitSm.state.code} garrison cleared — move inside to capture!`;
+                    this.lastEventTimer = 4.0;
+                  }
+                }
+
                 if (p.fromPlayer) {
                   this.kills++;
                   this.streakCount++;
                   this.streakTimer = 12;
+                  this.hitCallout = u.isBoss ? 'ACE DESTROYED' : 'TARGET DESTROYED';
+                  this.hitCalloutTimer = 2.0;
                   const lbl = u.isBoss ? 'BOSS ACE DESTROYED' : getStreakLabel(this.streakCount);
                   if (lbl) {
                     this.comboLabel = lbl;
@@ -1079,13 +1308,7 @@ export class CombatEngine {
                     isBoss: Boolean(u.isBoss),
                     streak: this.streakCount,
                   });
-                  this.lastEvent = u.isBoss
-                    ? 'Shot down Enemy Boss Ace!'
-                    : `Destroyed enemy ${u.kind === 'jet' ? 'fighter' : u.kind === 'car' ? 'armored car' : 'trooper'}`;
-                  this.lastEventTimer = 2.8;
                 }
-              } else {
-                this.allyScore = Math.max(0, this.allyScore - (u.kind === 'jet' ? 18 : u.kind === 'car' ? 14 : 7));
               }
             } else if (p.isMissile) {
               this.spawnExplosion(p.position, 0.9);
@@ -1096,7 +1319,7 @@ export class CombatEngine {
         }
       }
 
-      // Check hits on player (disabled in Explore Mode!)
+      // Check hits on player (disabled in Explore Mode)
       if (!remove && active && !this.exploreMode && p.faction === 'enemy') {
         const pHitRad = this.mode === 'air' ? 9.5 : this.mode === 'car' ? 4.2 : 1.9;
         if (p.position.distanceTo(playerPos) < pHitRad) {
@@ -1111,7 +1334,6 @@ export class CombatEngine {
             events.explosion = true;
             events.playerDied = true;
             events.shakeImpulse = 1.0;
-            this.allyScore = Math.max(0, this.allyScore - 20);
           }
         }
       }
@@ -1145,66 +1367,99 @@ export class CombatEngine {
       (fx.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.72;
     }
 
-    // 5. Military Base Animations, Defense Turrets, Slow Capture & Gear Upgrades
-    let allySectors = 0;
-    let enemySectors = 0;
+    // 5. 16-Base Conquest Loop (1 Allied HQ vs 15 Progressive Enemy Bases — Permanent Capture!)
+    let allyBases = 0;
     let activeBase: CombatTelemetry['activeBase'] = null;
+    let nextTargetBase: CombatTelemetry['nextTargetBase'] = null;
+    let bestTargetDist = Infinity;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
+      const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
+      sm.state.distanceM = Math.round(dp);
+
+      if (sm.state.owner !== 'ally' && dp < bestTargetDist) {
+        bestTargetDist = dp;
+        const bearing = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(def.x - playerPos.x, -(def.z - playerPos.z)))) + 360) % 360;
+        nextTargetBase = {
+          code: sm.state.code,
+          name: sm.state.name,
+          tier: def.tier,
+          tierLabel: def.tierLabel,
+          distM: Math.round(dp),
+          bearingDeg: bearing,
+          garrisonAlive: sm.state.garrisonAlive,
+        };
+      }
+
       sm.baseRig.radarDish.rotation.y = elapsed * 0.9 + i;
       sm.baseRig.flagMesh.rotation.y = Math.sin(elapsed * 3.1 + i) * 0.16;
 
-      let allyPower = 0;
-      let enemyPower = 0;
       let playerInside = false;
+      if (active && !this.exploreMode && dp < def.radius) {
+        playerInside = true;
+        if (sm.state.owner !== 'ally') {
+          if (this.mode === 'air' && !sm.raidAirDone) {
+            sm.raidAirDone = true;
+            events.raidStageCompleted = 'Air Strike';
+            this.lastEvent = `${sm.state.code}: Air Strike logged! Switch to Tank (2) to breach`;
+            this.lastEventTimer = 3.5;
+          } else if (this.mode === 'car' && !sm.raidCarDone) {
+            sm.raidCarDone = true;
+            events.raidStageCompleted = 'Tank Breach';
+            this.lastEvent = `${sm.state.code}: Perimeter breached! Go On Foot (3) to secure`;
+            this.lastEventTimer = 3.5;
+          } else if (this.mode === 'foot' && !sm.raidFootDone) {
+            sm.raidFootDone = true;
+            events.raidStageCompleted = 'Foot Assault';
+            this.lastEvent = `${sm.state.code}: Compound infiltrated!`;
+            this.lastEventTimer = 3.5;
+          }
 
+          // Garrison-gated capture: clearing defenders unlocks rapid permanent capture!
+          const captureRate =
+            sm.state.garrisonAlive <= 0
+              ? 0.58 // ~3.4s once cleared
+              : 0.03; // slow chip while defenders remain
+          sm.state.progress = THREE.MathUtils.clamp(sm.state.progress + captureRate * clampedDt, -1, 1);
+
+          if (sm.state.progress >= 0.98) {
+            sm.state.owner = 'ally';
+            sm.state.progress = 1;
+            sm.state.garrisonAlive = 0;
+            sm.baseRig.setOwnerVisual('ally');
+            events.sectorCaptured = true;
+            events.allyBaseCaptured = true;
+            const allThree = sm.raidAirDone && sm.raidCarDone && sm.raidFootDone;
+            events.baseCaptures.push({
+              code: sm.state.code,
+              name: sm.state.name,
+              tier: def.tier,
+              rewardCredits: def.rewardCredits + (allThree ? 50 : 0),
+              rewardXp: def.rewardXp + (allThree ? 60 : 0),
+              allThreeRaid: allThree,
+            });
+            this.playerHp = this.playerMaxHp;
+            this.ammo = this.maxAmmo;
+            this.refreshGearStats(true);
+            this.lastEvent = allThree
+              ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR`
+              : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · ${this.getHeldBasesCount()}/${TOTAL_BASES}`;
+            this.lastEventTimer = 4.6;
+          }
+        } else {
+          // Friendly base repair & resupply
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 12 * (this.armory.repairMult + this.eqDuty.repairBonus) * clampedDt);
+        }
+      }
+
+      // Automated base defense turret (scales rate & damage by distance tier!)
       if (active && !this.exploreMode) {
-        const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
-        if (dp < def.radius) {
-          allyPower += 1.9;
-          playerInside = true;
-          // 3-Stage Multi-Domain Raid progression (Air Strike → Car Breach → Foot Assault!)
-          if (sm.state.owner !== 'ally') {
-            if (this.mode === 'air' && !sm.raidAirDone) {
-              sm.raidAirDone = true;
-              events.raidStageCompleted = 'Air Strike';
-              this.lastEvent = `Base ${sm.state.code}: Air Strike complete! Switch to Car (2) to breach`;
-              this.lastEventTimer = 4.0;
-            } else if (this.mode === 'car' && !sm.raidCarDone) {
-              sm.raidCarDone = true;
-              events.raidStageCompleted = 'Car Breach';
-              this.lastEvent = `Base ${sm.state.code}: Perimeter breached! Go On Foot (3) to secure`;
-              this.lastEventTimer = 4.0;
-            } else if (this.mode === 'foot' && !sm.raidFootDone) {
-              sm.raidFootDone = true;
-              events.raidStageCompleted = 'Foot Assault';
-              this.lastEvent = `Base ${sm.state.code}: Bunker infiltrated — finish capture!`;
-              this.lastEventTimer = 4.0;
-            }
-          }
-          // Field repair & resupply when inside an allied base!
-          if (sm.state.owner === 'ally') {
-            this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 8.5 * (this.armory.repairMult + this.eqDuty.repairBonus) * clampedDt);
-          }
-        }
-      }
-      for (const u of this.units) {
-        if (!u.alive) continue;
-        const d = Math.hypot(u.position.x - def.x, u.position.z - def.z);
-        if (d < def.radius) {
-          if (u.faction === 'ally') allyPower += u.kind === 'car' ? 1.15 : 0.75;
-          else enemyPower += u.kind === 'car' ? 1.15 : 0.75;
-        }
-      }
-
-      // Automated base defense turret fires at rival faction units! (silent in Explore Mode)
-      if (active && !this.exploreMode && sm.state.owner !== 'neutral') {
         sm.baseRig.turretCooldown -= clampedDt;
-        const tOwner = sm.state.owner;
+        const tOwner = sm.state.owner === 'ally' ? 'ally' : 'enemy';
         let tTarget: THREE.Vector3 | null = null;
-        let tDist = 520;
+        let tDist = 480 + def.tier * 35;
         if (tOwner === 'enemy' && playerPos.distanceTo(sm.baseRig.turretWorldPos) < tDist) {
           tTarget = playerPos;
           tDist = playerPos.distanceTo(sm.baseRig.turretWorldPos);
@@ -1224,40 +1479,20 @@ export class CombatEngine {
           );
           sm.baseRig.turretPivot.rotation.y = aimYaw;
           if (sm.baseRig.turretCooldown <= 0) {
-            sm.baseRig.turretCooldown = 1.5;
+            sm.baseRig.turretCooldown = def.turretFireInterval;
             this._tmpDir.copy(tTarget).sub(sm.baseRig.turretWorldPos).normalize();
             this._tmpVec.copy(sm.baseRig.turretWorldPos).addScaledVector(this._tmpDir, 4.5);
-            this.fireProjectile(this._tmpVec, this._tmpDir, 185, tOwner, false, false, tOwner === 'ally' ? 16 : 6);
+            this.fireProjectile(
+              this._tmpVec,
+              this._tmpDir,
+              185,
+              tOwner,
+              false,
+              false,
+              tOwner === 'ally' ? 18 : def.turretDamage
+            );
           }
         }
-      }
-
-      // Slow tactical capture rate (~14 seconds sustained control solo, faster with allies; paused in Explore)
-      const prevOwner = sm.state.owner;
-      const delta = this.exploreMode ? 0 : (allyPower - enemyPower) * 0.044 * clampedDt;
-      sm.state.progress = THREE.MathUtils.clamp(sm.state.progress + delta, -1, 1);
-      if (sm.state.progress >= 0.98) sm.state.owner = 'ally';
-      else if (sm.state.progress <= -0.98) sm.state.owner = 'enemy';
-      else if (Math.abs(sm.state.progress) < 0.2) sm.state.owner = 'neutral';
-
-      if (sm.state.owner !== prevOwner && sm.state.owner !== 'neutral') {
-        events.sectorCaptured = true;
-        sm.baseRig.setOwnerVisual(sm.state.owner);
-        if (sm.state.owner === 'ally') {
-          events.allyBaseCaptured = true;
-          this.refreshGearStats(true);
-          const allThree = sm.raidAirDone && sm.raidCarDone && sm.raidFootDone;
-          this.lastEvent = allThree
-            ? `3-STAGE RAID COMPLETE on Base ${sm.state.code}! Upgraded to ${this.currentGear.name}!`
-            : `Base ${sm.state.code} captured — upgraded to ${this.currentGear.name}!`;
-        } else {
-          sm.raidAirDone = false;
-          sm.raidCarDone = false;
-          sm.raidFootDone = false;
-          this.refreshGearStats(false);
-          this.lastEvent = `Enemy captured Base ${sm.state.code}`;
-        }
-        this.lastEventTimer = 4.2;
       }
 
       if (playerInside) {
@@ -1267,6 +1502,10 @@ export class CombatEngine {
           reward: sm.state.reward,
           owner: sm.state.owner,
           progress: sm.state.progress,
+          tier: def.tier,
+          tierLabel: def.tierLabel,
+          garrisonAlive: sm.state.garrisonAlive,
+          garrisonMax: sm.state.garrisonMax,
           inRepairZone: sm.state.owner === 'ally',
           raidAirDone: sm.raidAirDone,
           raidCarDone: sm.raidCarDone,
@@ -1274,29 +1513,22 @@ export class CombatEngine {
         };
       }
 
-      const col = sm.state.owner === 'ally' ? 0x38bdf8 : sm.state.owner === 'enemy' ? 0xef4444 : 0xfbbf24;
+      const col = sm.state.owner === 'ally' ? 0x38bdf8 : sm.state.garrisonAlive <= 0 ? 0xfbbf24 : def.tier >= 4 ? 0xdc2626 : 0xef4444;
       (sm.pillar.material as THREE.MeshBasicMaterial).color.setHex(col);
       (sm.ring.material as THREE.MeshBasicMaterial).color.setHex(col);
 
-      if (sm.state.owner === 'ally') allySectors++;
-      else if (sm.state.owner === 'enemy') enemySectors++;
+      if (sm.state.owner === 'ally') allyBases++;
     }
 
-    if (active && !this.exploreMode && !this.battleResult) {
-      this.ticketTimer += clampedDt;
-      if (this.ticketTimer >= 1.5) {
-        this.ticketTimer = 0;
-        if (allySectors > enemySectors) this.enemyScore = Math.max(0, this.enemyScore - (allySectors - enemySectors) * 3);
-        if (enemySectors > allySectors) this.allyScore = Math.max(0, this.allyScore - (enemySectors - allySectors) * 3);
-      }
-      if (this.enemyScore <= 0) {
-        this.battleResult = 'victory';
-      } else if (this.allyScore <= 0) {
-        this.battleResult = 'defeat';
-      }
+    const enemyBasesRemaining = TOTAL_BASES - allyBases;
+    this.allyScore = allyBases;
+    this.enemyScore = enemyBasesRemaining;
+
+    if (active && !this.exploreMode && !this.battleResult && enemyBasesRemaining <= 0) {
+      this.battleResult = 'victory';
     }
 
-    // 6. Project In-View Enemy Target Brackets for HUD Lock-On
+    // 6. Project In-View Enemy Target Brackets & Predictive Lead Reticle
     const targets: TargetProjection[] = [];
     const blips: CombatUnitBlip[] = [];
     let bestLockId: number | null = null;
@@ -1305,43 +1537,76 @@ export class CombatEngine {
     camera.updateMatrixWorld();
     this._mat4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
-    for (const u of this.units) {
-      if (!u.alive) continue;
-      blips.push({ x: u.position.x, z: u.position.z, faction: u.faction, kind: u.kind });
-      if (u.faction !== 'enemy') continue;
+    if (!this.exploreMode) {
+      for (const u of this.units) {
+        if (!u.alive) continue;
+        blips.push({ x: u.position.x, z: u.position.z, faction: u.faction, kind: u.kind });
+        if (u.faction !== 'enemy') continue;
 
-      const dist = u.position.distanceTo(camera.position);
-      if (dist > 3200 * this.currentGear.lockRangeMult * this.armory.lockRangeMult) continue;
+        const dist = u.position.distanceTo(camera.position);
+        if (dist > 3200 * this.currentGear.lockRangeMult * this.armory.lockRangeMult) continue;
 
-      this._tmpVec3.copy(u.position).applyMatrix4(this._mat4);
-      if (this._tmpVec3.z < -1 || this._tmpVec3.z > 1) continue;
-      const sx = (this._tmpVec3.x + 1) * 0.5;
-      const sy = (-this._tmpVec3.y + 1) * 0.5;
-      if (sx < 0.04 || sx > 0.96 || sy < 0.06 || sy > 0.94) continue;
+        this._tmpVec3.copy(u.position).applyMatrix4(this._mat4);
+        if (this._tmpVec3.z < -1 || this._tmpVec3.z > 1) continue;
+        const sx = (this._tmpVec3.x + 1) * 0.5;
+        const sy = (-this._tmpVec3.y + 1) * 0.5;
+        if (sx < 0.04 || sx > 0.96 || sy < 0.06 || sy > 0.94) continue;
 
-      const centerDist = Math.hypot(sx - 0.5, sy - 0.5);
-      const score = centerDist * 1000 + dist * 0.08;
-      if (centerDist < 0.28 && score < bestLockScore) {
-        bestLockScore = score;
-        bestLockId = u.id;
+        const centerDist = Math.hypot(sx - 0.5, sy - 0.5);
+        const score = centerDist * 1000 + dist * 0.08;
+        if (centerDist < 0.28 && score < bestLockScore) {
+          bestLockScore = score;
+          bestLockId = u.id;
+        }
+
+        let leadScreenX: number | undefined;
+        let leadScreenY: number | undefined;
+        const projSpeed = this.mode === 'air' ? 320 : this.mode === 'car' ? 245 : 340;
+        const leadT = Math.min(2.2, dist / projSpeed);
+        if (u.velocity.lengthSq() > 4) {
+          this._tmpVec2.copy(u.position).addScaledVector(u.velocity, leadT).applyMatrix4(this._mat4);
+          if (this._tmpVec2.z >= -1 && this._tmpVec2.z <= 1) {
+            const lx = (this._tmpVec2.x + 1) * 0.5;
+            const ly = (-this._tmpVec2.y + 1) * 0.5;
+            if (lx > 0.03 && lx < 0.97 && ly > 0.05 && ly < 0.95) {
+              leadScreenX = lx;
+              leadScreenY = ly;
+            }
+          }
+        }
+
+        targets.push({
+          id: u.id,
+          kind: u.kind,
+          screenX: sx,
+          screenY: sy,
+          leadScreenX,
+          leadScreenY,
+          distM: Math.round(dist),
+          hpPct: Math.max(0, Math.round((u.hp / u.maxHp) * 100)),
+          locked: false,
+          isBoss: u.isBoss,
+        });
       }
-
-      targets.push({
-        id: u.id,
-        kind: u.kind,
-        screenX: sx,
-        screenY: sy,
-        distM: Math.round(dist),
-        hpPct: Math.max(0, Math.round((u.hp / u.maxHp) * 100)),
-        locked: false,
-        isBoss: u.isBoss,
-      });
     }
 
     this.currentLockId = bestLockId;
+    let penStatus: 'none' | 'pen' | 'partial' | 'ricochet' = 'none';
     for (const t of targets) {
-      if (t.id === bestLockId) t.locked = true;
+      if (t.id === bestLockId) {
+        t.locked = true;
+        penStatus = t.distM < 620 ? 'pen' : t.distM < 1150 ? 'partial' : 'ricochet';
+      }
     }
+
+    const hpRatio = Math.max(0, Math.min(1, this.playerHp / Math.max(1, this.playerMaxHp)));
+    const modules = {
+      hull: Math.round(hpRatio * 100),
+      turret: Math.round(Math.min(1, hpRatio * 1.12) * 100),
+      engine: Math.round(Math.min(1, Math.max(0, hpRatio * 1.05 - (hpRatio < 0.4 ? 0.18 : 0))) * 100),
+      tracks: Math.round(Math.min(1, Math.max(0, hpRatio * 1.08 - (hpRatio < 0.35 ? 0.22 : 0))) * 100),
+      crew: Math.round(Math.min(1, hpRatio * 1.18) * 100),
+    };
 
     return {
       events,
@@ -1354,10 +1619,10 @@ export class CombatEngine {
         missileReady: this.missileCooldown <= 0,
         missileCooldownPct: THREE.MathUtils.clamp(this.missileCooldown / Math.max(0.2, effectiveMissileCd), 0, 1),
         kills: this.kills,
-        allyScore: this.allyScore,
-        enemyScore: this.enemyScore,
-        allyMaxScore: this.allyMaxScore,
-        enemyMaxScore: this.enemyMaxScore,
+        allyScore: allyBases,
+        enemyScore: enemyBasesRemaining,
+        allyMaxScore: TOTAL_BASES,
+        enemyMaxScore: ENEMY_BASE_COUNT,
         allyCount,
         enemyCount,
         sectors: this.sectorMeshes.map((sm) => ({ ...sm.state })),
@@ -1376,7 +1641,10 @@ export class CombatEngine {
         gearTier: this.currentGear.tier,
         gearName: this.currentGear.name,
         gearPerks: this.currentGear.unlockedPerks,
-        basesHeld: allySectors,
+        basesHeld: allyBases,
+        totalBases: TOTAL_BASES,
+        enemyBasesRemaining,
+        nextTargetBase,
         activeBase,
         streakCount: this.streakCount,
         streakTimer: this.streakTimer,
@@ -1385,6 +1653,12 @@ export class CombatEngine {
         exploreMode: this.exploreMode,
         raidBonusReady: Boolean(activeBase && activeBase.raidAirDone && activeBase.raidCarDone && activeBase.raidFootDone),
         nearestLandmark: null,
+        exploreLandmarks: [],
+        discoveredCount: 0,
+        penStatus,
+        hitCallout: this.hitCallout,
+        modules,
+        killFeed: this.killFeed,
       },
     };
   }

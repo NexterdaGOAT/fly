@@ -20,22 +20,25 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
-  AIRCRAFT_SPECS,
   WEATHER_PRESETS,
-  type AircraftId,
   type CameraMode,
   type SimControlState,
   type SpawnId,
   type WeatherPreset,
 } from '../sim/types';
+import { PLANE_CATALOG } from '../sim/arsenal';
 import type { PlayMode } from '../sim/combatTypes';
 import { SPAWN_PRESETS } from '../sim/worldData';
 
 interface ControlDockProps {
   state: SimControlState;
+  ownedPlanes: string[];
+  activePlaneId: string;
   throttle: number;
   autopilot: boolean;
   onChangeState: (patch: Partial<SimControlState>) => void;
+  onSelectOwnedPlane: (planeId: string) => void;
+  onOpenHangar: () => void;
   onModeSwitch: (mode: PlayMode) => void;
   onSpawn: (spawnId: SpawnId) => void;
   onResetBattle: () => void;
@@ -55,9 +58,13 @@ const CAMERA_OPTIONS: Array<{ id: CameraMode; label: string }> = [
 
 export function ControlDock({
   state,
+  ownedPlanes,
+  activePlaneId,
   throttle,
   autopilot,
   onChangeState,
+  onSelectOwnedPlane,
+  onOpenHangar,
   onModeSwitch,
   onSpawn,
   onResetBattle,
@@ -234,20 +241,27 @@ export function ControlDock({
             {activeTab === 'combat' && state.playMode === 'air' && (
               <>
                 <div className="flex items-center gap-1">
-                  {(Object.keys(AIRCRAFT_SPECS) as AircraftId[]).map((id) => (
+                  {PLANE_CATALOG.filter((p) => ownedPlanes.includes(p.id)).slice(0, 4).map((p) => (
                     <button
-                      key={id}
+                      key={p.id}
                       type="button"
-                      onClick={() => onChangeState({ aircraft: id })}
+                      onClick={() => onSelectOwnedPlane(p.id)}
                       className={`px-2 py-1 rounded border cursor-pointer whitespace-nowrap text-[11px] ${
-                        state.aircraft === id
+                        activePlaneId === p.id
                           ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                           : 'border-white/10 text-slate-300 hover:text-white'
                       }`}
                     >
-                      {AIRCRAFT_SPECS[id].name}
+                      {p.name}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={onOpenHangar}
+                    className="px-2 py-1 rounded border border-amber-400/45 text-amber-200 hover:bg-amber-500/15 cursor-pointer whitespace-nowrap text-[11px]"
+                  >
+                    Hangar ({ownedPlanes.length}/16)
+                  </button>
                 </div>
                 <div className="flex items-center gap-1">
                   <Camera className="w-3.5 h-3.5 text-slate-400" />

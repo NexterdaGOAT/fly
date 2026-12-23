@@ -15,6 +15,8 @@ import {
 } from './textures';
 import type { ContinentDef } from './continents';
 import { buildContinentLandmarks, type LandmarkInfo, type LandmarkRig } from './landmarks';
+import { addBoxCollider, addCylCollider, clearColliderGroup, setTerrainHeightGrid } from './collision';
+import { BATTLE_SECTORS } from './combatTypes';
 
 export interface WorldHandles {
   group: THREE.Group;
@@ -34,12 +36,15 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
+  clearColliderGroup('world');
+
   // 1. Procedural High-Detail Biome Terrain Mesh
   const segments = isSoftwareGl ? 150 : 220;
   const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
 
   const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const heightGrid = new Float32Array(pos.count);
   const colors = new Float32Array(pos.count * 3);
   const cSand = new THREE.Color('#c8b68c');
   const cValleyGrass = new THREE.Color('#4b6d3f');
@@ -57,6 +62,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     const z = pos.getZ(i);
     const h = getTerrainHeight(x, z);
     pos.setY(i, h);
+    heightGrid[i] = h;
 
     // Biome blending by elevation & noise
     const n = fbm(x * 0.0009, z * 0.0009, 3);
@@ -90,6 +96,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     colors[i * 3 + 2] = cTemp.b;
   }
 
+  setTerrainHeightGrid(WORLD_SIZE, segments, heightGrid);
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
@@ -156,8 +163,15 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
   for (const ap of AIRPORTS) {
     const apGroup = new THREE.Group();
+    const apRotY = (-ap.headingDeg * Math.PI) / 180;
+    const apCos = Math.cos(apRotY);
+    const apSin = Math.sin(apRotY);
+    const toWorldXZ = (lx: number, lz: number): [number, number] => [
+      ap.x + lx * apCos + lz * apSin,
+      ap.z - lx * apSin + lz * apCos,
+    ];
     apGroup.position.set(ap.x, ap.elevation + 0.18, ap.z);
-    apGroup.rotation.y = (-ap.headingDeg * Math.PI) / 180;
+    apGroup.rotation.y = apRotY;
 
     // Runway surface with polygonOffset to avoid Z-fighting
     const rwTex = createRunwayTexture(
@@ -300,8 +314,12 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       door.position.set(-hw * 0.5 - 0.1, hh * 0.39, 0);
       hg.add(door);
 
-      hg.position.set(ap.runwayWidth * 0.5 + apronW * 0.8 + 18, 0, -160 + h * 72);
+      const hLocalX = ap.runwayWidth * 0.5 + apronW * 0.8 + 18;
+      const hLocalZ = -160 + h * 72;
+      hg.position.set(hLocalX, 0, hLocalZ);
       apGroup.add(hg);
+      const [hwx, hwz] = toWorldXZ(hLocalX, hLocalZ);
+      addBoxCollider('world', hwx, hwz, ap.elevation, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar`);
     }
 
     // Terminal building & Control Tower
@@ -316,8 +334,12 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const overhang = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 148), hangarRoofMat);
       overhang.position.y = 15;
       term.add(overhang);
-      term.position.set(ap.runwayWidth * 0.5 + 135, 0, -320);
+      const tLocalX = ap.runwayWidth * 0.5 + 135;
+      const tLocalZ = -320;
+      term.position.set(tLocalX, 0, tLocalZ);
       apGroup.add(term);
+      const [twx, twz] = toWorldXZ(tLocalX, tLocalZ);
+      addBoxCollider('world', twx, twz, ap.elevation, ap.elevation + 16.5, 50, 146, apRotY, `${ap.icao} Terminal`);
 
       // Air Traffic Control Tower
       const tower = new THREE.Group();
@@ -335,6 +357,8 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       tower.add(cap);
       tower.position.set(ap.towerOffset[0], 0, ap.towerOffset[2]);
       apGroup.add(tower);
+      const [atcx, atcz] = toWorldXZ(ap.towerOffset[0], ap.towerOffset[2]);
+      addCylCollider('world', atcx, atcz, ap.elevation, ap.elevation + 44, 10.2, `${ap.icao} Control Tower`);
 
       if (ap.icao === 'KSLV') {
         towerLightPos = new THREE.Vector3(
@@ -376,18 +400,28 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     const bz = -680 + Math.cos(i * 78.233) * 900 + ((i * 41) % 700);
     const bh = getTerrainHeight(bx, bz);
     if (bh < 5 || bh > 65 || isNearAnyAirport(bx, bz, 300)) continue;
+    let hitsBase = false;
+    for (let bi = 0; bi < BATTLE_SECTORS.length; bi++) {
+      if (Math.hypot(bx - BATTLE_SECTORS[bi].x, bz - BATTLE_SECTORS[bi].z) < 130) {
+        hitsBase = true;
+        break;
+      }
+    }
+    if (hitsBase) continue;
 
     const w = 22 + ((i * 19) % 34);
     const d = 22 + ((i * 23) % 32);
     const distCenter = Math.hypot(bx + 1250, bz + 260);
     const tallBonus = Math.max(0, 1 - distCenter / 900);
     const h = 18 + Math.pow(((i * 37) % 100) / 100, 2) * (155 * tallBonus + 48);
+    const rotY = ((i * 17) % 4) * (Math.PI / 2);
 
     dummy.position.set(bx, bh - 1.5, bz);
-    dummy.rotation.set(0, ((i * 17) % 4) * (Math.PI / 2), 0);
+    dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(w, h, d);
     dummy.updateMatrix();
     cityMesh.setMatrixAt(placedBuildings, dummy.matrix);
+    addBoxCollider('world', bx, bz, bh - 2, bh - 1.5 + h, w, d, rotY, 'Skyscraper');
 
     const tone = 0.72 + ((i * 13) % 28) * 0.01;
     cTint.setRGB(tone, tone * 1.02, tone * 1.06);
@@ -478,6 +512,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   lighthouse.add(lhBase, lhStripe, lhCap, lhLight);
   lighthouse.position.set(lhX, lhY - 2, lhZ);
   group.add(lighthouse);
+  addCylCollider('world', lhX, lhZ, lhY - 2, lhY + 34, 7.2, 'Coastal Lighthouse');
 
   // 7. 3D Glowing Aviation Waypoint Gates
   const waypointGroup = new THREE.Group();

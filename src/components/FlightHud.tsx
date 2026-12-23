@@ -13,6 +13,8 @@ interface FlightHudProps {
   careerBanner?: string | null;
   topMission?: { title: string; progress: number; target: number } | null;
   onToggleAutopilot: () => void;
+  onLandOrTakeoff?: () => void;
+  onNextLandmark?: () => void;
 }
 
 const COMPASS_LABELS: Record<number, string> = {
@@ -36,6 +38,8 @@ export function FlightHud({
   careerBanner,
   topMission,
   onToggleAutopilot,
+  onLandOrTakeoff,
+  onNextLandmark,
 }: FlightHudProps) {
   const spec = AIRCRAFT_SPECS[aircraftId];
   const isAir = c.mode === 'air';
@@ -60,42 +64,56 @@ export function FlightHud({
 
   const pitchOffsetPx = Math.max(-72, Math.min(72, t.pitchDeg * 3.1));
   const hpPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
-  const allyPct = Math.max(0, Math.min(100, (c.allyScore / Math.max(1, c.allyMaxScore)) * 100));
-  const enemyPct = Math.max(0, Math.min(100, (c.enemyScore / Math.max(1, c.enemyMaxScore)) * 100));
+  const conquestPct = Math.max(0, Math.min(100, (c.basesHeld / Math.max(1, c.totalBases)) * 100));
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 text-slate-100">
-      {/* Screen-Space Enemy Target Brackets & Lock-On Reticles */}
-      {c.targets.map((tgt) => (
-        <div
-          key={tgt.id}
-          className="absolute -translate-x-1/2 -translate-y-1/2"
-          style={{ left: `${tgt.screenX * 100}%`, top: `${tgt.screenY * 100}%` }}
-        >
-          <div
-            className={`relative flex items-center justify-center ${
-              tgt.isBoss
-                ? 'w-12 h-12 border-2 border-amber-300'
-                : tgt.locked
-                  ? 'w-11 h-11 border-2 border-amber-400'
-                  : 'w-6 h-6 border border-red-400/80'
-            }`}
-          >
-            {(tgt.locked || tgt.isBoss) && (
-              <div className="absolute -top-4 left-1/2 -translate-x-1/2 font-mono-num text-[9px] font-semibold text-amber-300 whitespace-nowrap">
-                {tgt.isBoss ? `ACE ${tgt.distM}m` : `LOCK ${tgt.distM}m`}
-              </div>
-            )}
-            <div className={`w-1 h-1 ${tgt.isBoss ? 'bg-amber-300' : 'bg-red-400'}`} />
-          </div>
-          <div className="mt-0.5 w-full h-0.5 bg-black/60 overflow-hidden">
-            <div className={`h-full ${tgt.isBoss ? 'bg-amber-300' : 'bg-red-400'}`} style={{ width: `${tgt.hpPct}%` }} />
-          </div>
-          {!tgt.locked && !tgt.isBoss && (
-            <div className="text-center font-mono-num text-[8px] text-red-200/90 mt-0.5">
-              {tgt.kind === 'jet' ? 'JET' : tgt.kind === 'car' ? 'CAR' : 'INF'} {tgt.distM}m
+      {/* Screen-Space Enemy Target Brackets, Lock-On & War Thunder Ballistic Lead Indicator */}
+      {!c.exploreMode && c.targets.map((tgt) => (
+        <div key={tgt.id}>
+          {tgt.leadScreenX !== undefined && tgt.leadScreenY !== undefined && (tgt.locked || isAir || c.mode === 'car') && (
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${tgt.leadScreenX * 100}%`, top: `${tgt.leadScreenY * 100}%` }}
+            >
+              <div
+                className={`rounded-full border border-dashed ${
+                  tgt.locked
+                    ? 'w-5 h-5 border-amber-300 bg-amber-300/10'
+                    : 'w-4 h-4 border-white/55'
+                }`}
+              />
             </div>
           )}
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${tgt.screenX * 100}%`, top: `${tgt.screenY * 100}%` }}
+          >
+            <div
+              className={`relative flex items-center justify-center ${
+                tgt.isBoss
+                  ? 'w-12 h-12 border-2 border-amber-300'
+                  : tgt.locked
+                    ? 'w-11 h-11 border-2 border-amber-400'
+                    : 'w-6 h-6 border border-red-400/80'
+              }`}
+            >
+              {(tgt.locked || tgt.isBoss) && (
+                <div className="absolute -top-4 left-1/2 -translate-x-1/2 font-mono-num text-[9px] font-semibold text-amber-300 whitespace-nowrap">
+                  {tgt.isBoss ? `ACE ${tgt.distM}m` : `LOCK ${tgt.distM}m`}
+                </div>
+              )}
+              <div className={`w-1 h-1 ${tgt.isBoss ? 'bg-amber-300' : 'bg-red-400'}`} />
+            </div>
+            <div className="mt-0.5 w-full h-0.5 bg-black/60 overflow-hidden">
+              <div className={`h-full ${tgt.isBoss ? 'bg-amber-300' : 'bg-red-400'}`} style={{ width: `${tgt.hpPct}%` }} />
+            </div>
+            {!tgt.locked && !tgt.isBoss && (
+              <div className="text-center font-mono-num text-[8px] text-red-200/90 mt-0.5">
+                {tgt.kind === 'jet' ? 'AIR' : tgt.kind === 'car' ? 'MBT' : 'INF'} {tgt.distM}m
+              </div>
+            )}
+          </div>
         </div>
       ))}
 
@@ -104,42 +122,55 @@ export function FlightHud({
         className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1"
         style={{ top: 'max(10px, env(safe-area-inset-top))' }}
       >
-        {/* Allies vs Enemy Nation Tickets & Sectors A/B/C */}
-        <div
-          className="flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-lg border border-white/15"
-          style={{ background: 'rgba(10, 18, 28, 0.8)' }}
-        >
-          <div className="flex items-center gap-1.5 sm:gap-2 w-16 sm:w-28">
-            <span className="font-mono-num text-[11px] sm:text-xs font-semibold text-sky-300 w-7 sm:w-8">{c.allyScore}</span>
-            <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden flex justify-end">
-              <div className="h-full bg-sky-400" style={{ width: `${allyPct}%` }} />
-            </div>
+        {/* Allies vs Enemy Nation Tickets & Sectors A/B/C (or Explore Mode header) */}
+        {c.exploreMode ? (
+          <div
+            className="flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-emerald-400/45"
+            style={{ background: 'rgba(6, 48, 38, 0.84)' }}
+          >
+            <span className="font-display font-semibold text-xs text-emerald-200 tracking-wide">
+              Explore Mode
+            </span>
+            <span className="w-px h-3.5 bg-emerald-300/30" />
+            <span className="font-mono-num text-[11px] text-emerald-100">
+              {c.discoveredCount}/{c.exploreLandmarks.length} Landmarks
+            </span>
+            {c.nearestLandmark && (
+              <>
+                <span className="hidden sm:inline w-px h-3.5 bg-emerald-300/30" />
+                <span className="hidden sm:inline text-[11px] text-emerald-200/90 max-w-[180px] truncate">
+                  {c.nearestLandmark}
+                </span>
+              </>
+            )}
           </div>
-
-          <div className="flex items-center gap-1">
-            {c.sectors.map((s) => (
-              <div
-                key={s.id}
-                className={`w-5 h-5 sm:w-6 sm:h-6 rounded flex items-center justify-center font-display font-bold text-[10px] sm:text-xs border ${
-                  s.owner === 'ally'
-                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                    : s.owner === 'enemy'
-                      ? 'border-red-400 bg-red-500/25 text-red-200'
-                      : 'border-amber-400/70 bg-amber-500/15 text-amber-200'
-                }`}
-              >
-                {s.code}
+        ) : (
+          <div
+            className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-white/15"
+            style={{ background: 'rgba(10, 18, 28, 0.84)' }}
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-sky-300 font-semibold uppercase tracking-wide">Bases</span>
+              <span className="font-mono-num text-xs sm:text-sm font-bold text-white">
+                {c.basesHeld}/{c.totalBases}
+              </span>
+            </div>
+            <div className="w-20 sm:w-32 h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden">
+              <div className="h-full bg-sky-400 transition-all duration-300" style={{ width: `${conquestPct}%` }} />
+            </div>
+            {c.nextTargetBase ? (
+              <div className="hidden sm:flex items-center gap-1.5 font-mono-num text-[10px] text-amber-200 whitespace-nowrap">
+                <span className="font-semibold text-red-300">{c.nextTargetBase.code}</span>
+                <span className="text-slate-400">·</span>
+                <span>{c.nextTargetBase.tierLabel}</span>
+                <span className="text-slate-400">·</span>
+                <span>{c.nextTargetBase.distM}m</span>
               </div>
-            ))}
+            ) : (
+              <span className="font-mono-num text-[10px] text-emerald-300 font-semibold">ALL SECURED</span>
+            )}
           </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 w-16 sm:w-28">
-            <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
-              <div className="h-full bg-red-500" style={{ width: `${enemyPct}%` }} />
-            </div>
-            <span className="font-mono-num text-[11px] sm:text-xs font-semibold text-red-300 w-7 sm:w-8 text-right">{c.enemyScore}</span>
-          </div>
-        </div>
+        )}
 
         {/* Compact Compass Ribbon */}
         <div
@@ -185,6 +216,35 @@ export function FlightHud({
             <path d="M 103 85 L 113 85 L 116 89 M 137 85 L 127 85 L 124 89" stroke="#f8fafc" strokeWidth="1.5" fill="none" />
             <circle cx="120" cy="85" r="2" fill="#38bdf8" />
           </svg>
+        ) : c.mode === 'car' ? (
+          /* War Thunder Tank Gunsight with Range Mil-Dots & Armor Penetration Pip */
+          <svg width="160" height="120" viewBox="0 0 160 120" className="opacity-90">
+            <line x1="20" y1="60" x2="66" y2="60" stroke="#e2e8f0" strokeWidth="1.2" />
+            <line x1="94" y1="60" x2="140" y2="60" stroke="#e2e8f0" strokeWidth="1.2" />
+            <line x1="80" y1="64" x2="80" y2="108" stroke="#e2e8f0" strokeWidth="1.2" />
+            {[-42, -26, 26, 42].map((dx) => (
+              <line key={dx} x1={80 + dx} y1="56" x2={80 + dx} y2="64" stroke="#cbd5e1" strokeWidth="1" />
+            ))}
+            {[12, 24, 36].map((dy, i) => (
+              <g key={dy}>
+                <line x1={74 - i * 2} y1={60 + dy} x2={86 + i * 2} y2={60 + dy} stroke="#cbd5e1" strokeWidth="1" />
+              </g>
+            ))}
+            <circle
+              cx="80"
+              cy="60"
+              r="3.2"
+              fill={
+                c.penStatus === 'pen'
+                  ? '#4ade80'
+                  : c.penStatus === 'partial'
+                    ? '#fbbf24'
+                    : c.penStatus === 'ricochet'
+                      ? '#f87171'
+                      : '#e2e8f0'
+              }
+            />
+          </svg>
         ) : (
           <svg width="44" height="44" viewBox="0 0 44 44" className="opacity-85">
             <line x1="22" y1="6" x2="22" y2="15" stroke="#e2e8f0" strokeWidth="1.6" />
@@ -196,7 +256,7 @@ export function FlightHud({
         )}
 
         {/* Instant Hit Confirmation X */}
-        {c.hitMarkerTimer > 0 && (
+        {!c.exploreMode && c.hitMarkerTimer > 0 && (
           <svg width="34" height="34" viewBox="0 0 34 34" className="absolute">
             <line x1="6" y1="6" x2="12" y2="12" stroke="#fbbf24" strokeWidth="2.4" />
             <line x1="28" y1="6" x2="22" y2="12" stroke="#fbbf24" strokeWidth="2.4" />
@@ -204,49 +264,67 @@ export function FlightHud({
             <line x1="28" y1="28" x2="22" y2="22" stroke="#fbbf24" strokeWidth="2.4" />
           </svg>
         )}
+
+        {/* War Thunder Hit / Penetration / Target Destroyed Callout */}
+        {!c.exploreMode && c.hitCallout && (
+          <div
+            className={`absolute translate-y-14 font-display font-bold text-xs tracking-wider px-2.5 py-0.5 rounded ${
+              c.hitCallout.includes('DESTROYED')
+                ? 'text-red-300 bg-red-950/75'
+                : c.hitCallout.includes('CRITICAL')
+                  ? 'text-amber-200 bg-amber-950/75'
+                  : 'text-emerald-200 bg-black/65'
+            }`}
+          >
+            {c.hitCallout}
+          </div>
+        )}
       </div>
 
       {/* Live Battle Event / Stall Toasts & Active Military Base Capture Bar */}
       <div className="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
-        {c.activeBase && (
+        {!c.exploreMode && c.activeBase && (
           <div
             className="w-72 rounded-lg border border-white/20 px-3.5 py-2 shadow-xl"
             style={{ background: 'rgba(10, 18, 28, 0.88)' }}
           >
-            <div className="flex items-center justify-between text-[11px] font-medium">
-              <span className="text-white font-display">
-                Base {c.activeBase.code} · {c.activeBase.name}
+            <div className="flex items-center justify-between text-[11px] font-medium gap-2">
+              <span className="text-white font-display truncate">
+                {c.activeBase.code} · {c.activeBase.name}
               </span>
               <span
-                className={
+                className={`shrink-0 ${
                   c.activeBase.owner === 'ally'
                     ? 'text-sky-300'
-                    : c.activeBase.owner === 'enemy'
-                      ? 'text-red-300'
-                      : 'text-amber-300'
-                }
+                    : c.activeBase.garrisonAlive <= 0
+                      ? 'text-amber-300'
+                      : 'text-red-300'
+                }`}
               >
                 {c.activeBase.inRepairZone
-                  ? 'Repairing'
-                  : c.activeBase.owner === 'enemy'
-                    ? 'Enemy Held'
-                    : 'Capturing…'}
+                  ? 'Allied Repair'
+                  : c.activeBase.garrisonAlive <= 0
+                    ? 'Securing…'
+                    : `${c.activeBase.garrisonAlive}/${c.activeBase.garrisonMax} Defenders`}
               </span>
             </div>
-            <div className="mt-1.5 h-2 w-full rounded-full bg-white/15 overflow-hidden relative">
-              <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/40 z-10" />
+            <div className="flex items-center justify-between text-[9px] text-slate-300 mt-0.5 font-mono-num">
+              <span>{c.activeBase.tierLabel}</span>
+              <span>{c.activeBase.owner === 'ally' ? 'Captured Permanently' : c.activeBase.reward}</span>
+            </div>
+            <div className="mt-1.5 h-2 w-full rounded-full bg-white/15 overflow-hidden">
               <div
                 className={`h-full transition-all duration-100 ${
-                  c.activeBase.progress >= 0 ? 'bg-sky-400' : 'bg-red-500'
+                  c.activeBase.owner === 'ally'
+                    ? 'bg-sky-400'
+                    : c.activeBase.garrisonAlive <= 0
+                      ? 'bg-amber-400'
+                      : 'bg-red-500'
                 }`}
                 style={{
-                  width: `${Math.abs(c.activeBase.progress) * 50}%`,
-                  marginLeft: c.activeBase.progress >= 0 ? '50%' : `${50 - Math.abs(c.activeBase.progress) * 50}%`,
+                  width: `${Math.round(((c.activeBase.progress + 1) / 2) * 100)}%`,
                 }}
               />
-            </div>
-            <div className="text-[10px] text-amber-200/90 mt-1 text-center">
-              {c.activeBase.owner === 'ally' ? 'Resupply & Gear Online' : `Unlocks: ${c.activeBase.reward}`}
             </div>
             {c.activeBase.owner !== 'ally' && (
               <div className="grid grid-cols-3 gap-1 mt-1.5 font-mono-num text-[9px] text-center">
@@ -254,7 +332,7 @@ export function FlightHud({
                   {c.activeBase.raidAirDone ? '✓' : '1.'} AIR
                 </div>
                 <div className={`rounded px-1 py-0.5 border ${c.activeBase.raidCarDone ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200' : 'border-white/15 text-slate-400'}`}>
-                  {c.activeBase.raidCarDone ? '✓' : '2.'} CAR
+                  {c.activeBase.raidCarDone ? '✓' : '2.'} TANK
                 </div>
                 <div className={`rounded px-1 py-0.5 border ${c.activeBase.raidFootDone ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200' : 'border-white/15 text-slate-400'}`}>
                   {c.activeBase.raidFootDone ? '✓' : '3.'} FOOT
@@ -263,15 +341,7 @@ export function FlightHud({
             )}
           </div>
         )}
-        {c.exploreMode && (
-          <div
-            className="px-3.5 py-1 rounded border border-emerald-400/70 text-emerald-200 font-display font-semibold text-xs"
-            style={{ background: 'rgba(6, 78, 59, 0.85)' }}
-          >
-            Explore Mode{c.nearestLandmark ? ` · ${c.nearestLandmark}` : ''}
-          </div>
-        )}
-        {c.comboLabel && (
+        {!c.exploreMode && c.comboLabel && (
           <div
             className="px-4 py-1 rounded border border-amber-400/80 text-amber-200 font-display font-bold text-sm tracking-wide shadow-lg"
             style={{ background: 'rgba(120, 53, 15, 0.88)' }}
@@ -305,8 +375,56 @@ export function FlightHud({
         )}
       </div>
 
-      {/* Compact Active Contract Tracker (top-left beneath nav bar) */}
-      {topMission && (
+      {/* Explore Mode Activities Card OR Compact Active Contract Tracker (top-left beneath nav bar) */}
+      {c.exploreMode ? (
+        <div
+          className="pointer-events-auto absolute top-14 sm:top-12 rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-48 sm:w-56 shadow-lg"
+          style={{
+            background: 'rgba(6, 36, 30, 0.84)',
+            left: 'max(10px, env(safe-area-inset-left))',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 text-emerald-200 font-display font-semibold text-[11px]">
+            <span>Landmark Tour</span>
+            <span className="font-mono-num text-emerald-300">
+              {c.discoveredCount}/{c.exploreLandmarks.length}
+            </span>
+          </div>
+          <div className="flex gap-1.5 mt-2">
+            <button
+              type="button"
+              onClick={onLandOrTakeoff}
+              className="flex-1 px-2 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-[10px] sm:text-[11px] cursor-pointer"
+            >
+              {c.mode !== 'air' || t.onGround ? 'Take Off (L)' : 'Land Here (L)'}
+            </button>
+            <button
+              type="button"
+              onClick={onNextLandmark}
+              className="flex-1 px-2 py-1.5 rounded border border-emerald-300/45 bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-100 font-medium text-[10px] sm:text-[11px] cursor-pointer"
+            >
+              Next (N)
+            </button>
+          </div>
+          {c.exploreLandmarks.length > 0 && (
+            <div className="mt-2 pt-1.5 border-t border-emerald-300/20 max-h-32 sm:max-h-40 overflow-y-auto space-y-1">
+              {c.exploreLandmarks.map((lm) => (
+                <div
+                  key={lm.name}
+                  className={`flex items-center gap-1.5 text-[10px] ${
+                    lm.discovered ? 'text-emerald-300/85 line-through' : 'text-slate-100'
+                  }`}
+                >
+                  <span className={`font-mono-num shrink-0 ${lm.discovered ? 'text-emerald-300' : 'text-emerald-400/70'}`}>
+                    {lm.discovered ? '✓' : '○'}
+                  </span>
+                  <span className="truncate">{lm.name}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : topMission ? (
         <div
           className="hidden sm:block absolute top-12 rounded-lg border border-white/12 px-2.5 py-1.5 text-[10px] w-48"
           style={{
@@ -327,7 +445,7 @@ export function FlightHud({
             />
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Top-Right Tactical Battlefield Radar Map */}
       {mapVisible && (
@@ -339,19 +457,19 @@ export function FlightHud({
             right: 'max(10px, env(safe-area-inset-right))',
           }}
         >
-          <svg viewBox="-2600 -2600 5200 5200" className="w-full h-full">
-            <rect x="-2600" y="-2600" width="5200" height="5200" fill="#0f1d2e" />
-            <circle cx="0" cy="-400" r="1800" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="40" />
-            <circle cx="0" cy="-400" r="900" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="40" />
+          <svg viewBox="-5200 -5200 10400 10400" className="w-full h-full">
+            <rect x="-5200" y="-5200" width="10400" height="10400" fill="#0f1d2e" />
+            <circle cx="410" cy="-180" r="3800" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="55" />
+            <circle cx="410" cy="-180" r="2200" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="55" />
 
             {/* Airport runway mark */}
             {AIRPORTS.slice(0, 1).map((ap) => (
               <rect
                 key={ap.id}
-                x={ap.x - 45}
-                y={ap.z - 520}
-                width="90"
-                height="1040"
+                x={ap.x - 55}
+                y={ap.z - 880}
+                width="110"
+                height="1760"
                 fill="#475569"
               />
             ))}
@@ -362,43 +480,100 @@ export function FlightHud({
                 points={WAYPOINTS.map((w) => `${w.x},${w.z}`).join(' ')}
                 fill="none"
                 stroke="#38bdf8"
-                strokeWidth="30"
-                strokeDasharray="80 60"
-                opacity="0.45"
+                strokeWidth="45"
+                strokeDasharray="140 110"
+                opacity="0.38"
               />
             )}
 
-            {/* Sector Capture Rings */}
-            {c.sectors.map((s) => (
-              <g key={s.id} transform={`translate(${s.x}, ${s.z})`}>
+            {/* Sector Capture Rings (16-Base Conquest) or Landmark Pins (Explore) */}
+            {c.exploreMode ? (
+              c.exploreLandmarks.map((lm) => (
                 <circle
-                  r="310"
-                  fill={s.owner === 'ally' ? 'rgba(56,189,248,0.16)' : s.owner === 'enemy' ? 'rgba(239,68,68,0.16)' : 'rgba(251,191,36,0.14)'}
-                  stroke={s.owner === 'ally' ? '#38bdf8' : s.owner === 'enemy' ? '#ef4444' : '#fbbf24'}
-                  strokeWidth="32"
+                  key={lm.name}
+                  cx={lm.x}
+                  cy={lm.z}
+                  r={lm.discovered ? 130 : 200}
+                  fill={lm.discovered ? '#10b981' : '#6ee7b7'}
+                  stroke="#052e23"
+                  strokeWidth="48"
+                  opacity={lm.discovered ? 0.65 : 0.95}
                 />
-                <text x="0" y="95" textAnchor="middle" fill="#f8fafc" fontSize="290" fontWeight="bold" fontFamily="Outfit, sans-serif">
-                  {s.code}
-                </text>
-              </g>
-            ))}
+              ))
+            ) : (
+              <>
+                {c.sectors.map((s) => {
+                  const isAlly = s.owner === 'ally';
+                  const isCleared = !isAlly && s.garrisonAlive <= 0;
+                  const fillCol = isAlly
+                    ? 'rgba(56,189,248,0.28)'
+                    : isCleared
+                      ? 'rgba(251,191,36,0.3)'
+                      : 'rgba(239,68,68,0.26)';
+                  const strokeCol = isAlly ? '#38bdf8' : isCleared ? '#fbbf24' : s.tier >= 4 ? '#fca5a5' : '#ef4444';
+                  const rad = s.code === 'HQ' ? 340 : 240 + s.tier * 28;
+                  return (
+                    <g key={s.id} transform={`translate(${s.x}, ${s.z})`}>
+                      <circle r={rad} fill={fillCol} stroke={strokeCol} strokeWidth={s.tier >= 4 ? '68' : '44'} />
+                      <text
+                        x="0"
+                        y="75"
+                        textAnchor="middle"
+                        fill="#f8fafc"
+                        fontSize={s.code === 'HQ' ? '260' : '210'}
+                        fontWeight="bold"
+                        fontFamily="Outfit, sans-serif"
+                      >
+                        {s.code}
+                      </text>
+                    </g>
+                  );
+                })}
 
-            {/* Live Allied & Enemy Units */}
-            {c.blips.map((b, i) => (
-              <circle
-                key={i}
-                cx={b.x}
-                cy={b.z}
-                r={b.kind === 'jet' ? 88 : b.kind === 'car' ? 68 : 48}
-                fill={b.faction === 'ally' ? '#60a5fa' : '#f87171'}
-              />
-            ))}
+                {/* Live Allied & Enemy Units */}
+                {c.blips.map((b, i) => (
+                  <circle
+                    key={i}
+                    cx={b.x}
+                    cy={b.z}
+                    r={b.kind === 'jet' ? 120 : b.kind === 'car' ? 92 : 66}
+                    fill={b.faction === 'ally' ? '#60a5fa' : '#f87171'}
+                  />
+                ))}
+              </>
+            )}
 
             {/* Player Arrow */}
             <g transform={`translate(${c.posX}, ${c.posZ}) rotate(${headingDeg})`}>
-              <polygon points="0,-190 135,140 0,65 -135,140" fill="#fef08a" stroke="#09111c" strokeWidth="30" />
+              <polygon points="0,-290 210,220 0,105 -210,220" fill="#fef08a" stroke="#09111c" strokeWidth="48" />
             </g>
           </svg>
+        </div>
+      )}
+
+      {/* Live War Thunder Kill Feed (beneath radar) */}
+      {!c.exploreMode && c.killFeed.length > 0 && (
+        <div
+          className="hidden sm:flex flex-col items-end gap-0.5 absolute right-3 font-mono-num text-[10px]"
+          style={{
+            top: 'calc(max(10px, env(safe-area-inset-top)) + 150px)',
+            right: 'max(10px, env(safe-area-inset-right))',
+          }}
+        >
+          {c.killFeed.map((kf) => (
+            <div
+              key={kf.id}
+              className={`px-2 py-0.5 rounded ${
+                kf.isPlayer
+                  ? 'text-amber-200 bg-amber-950/75'
+                  : kf.faction === 'ally'
+                    ? 'text-sky-200 bg-slate-950/70'
+                    : 'text-red-300 bg-red-950/70'
+              }`}
+            >
+              {kf.text}
+            </div>
+          ))}
         </div>
       )}
 
@@ -409,23 +584,53 @@ export function FlightHud({
       >
         <div>
           <div className="text-[10px] text-slate-400">
-            {isAir ? 'Airspeed' : c.mode === 'car' ? 'Vehicle Speed' : 'Infantry'}
+            {isAir ? 'Airspeed' : c.mode === 'car' ? 'Vehicle Speed' : c.exploreMode ? 'Explorer' : 'Infantry'}
           </div>
           <div className="font-mono-num text-xl font-semibold text-white leading-tight">
-            {isAir ? t.airspeedKts : c.mode === 'car' ? c.vehicleSpeedKph : `${c.kills}`}
+            {isAir ? t.airspeedKts : c.mode === 'car' ? c.vehicleSpeedKph : c.exploreMode ? `${c.discoveredCount}` : `${c.kills}`}
             <span className="text-[11px] font-normal text-slate-400 ml-1">
-              {isAir ? 'kts' : c.mode === 'car' ? 'km/h' : 'kills'}
+              {isAir ? 'kts' : c.mode === 'car' ? 'km/h' : c.exploreMode ? 'found' : 'kills'}
             </span>
           </div>
-          <div className="font-mono-num text-[10px] text-sky-300">
-            HP {c.playerHp}/{c.playerMaxHp} · {c.kills} KO
-          </div>
-          <div className="mt-1 h-1.5 w-24 rounded-full bg-white/15 overflow-hidden">
-            <div
-              className={`h-full ${hpPct > 45 ? 'bg-emerald-400' : hpPct > 20 ? 'bg-amber-400' : 'bg-red-500'}`}
-              style={{ width: `${hpPct}%` }}
-            />
-          </div>
+          {!c.exploreMode && (
+            <>
+              <div className="font-mono-num text-[10px] text-sky-300">
+                HP {c.playerHp}/{c.playerMaxHp} · {c.kills} KO
+              </div>
+              <div className="mt-1 h-1.5 w-24 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className={`h-full ${hpPct > 45 ? 'bg-emerald-400' : hpPct > 20 ? 'bg-amber-400' : 'bg-red-500'}`}
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+            </>
+          )}
+          {!c.exploreMode && c.mode !== 'foot' && (
+            <div className="flex items-center gap-1.5 mt-1.5 font-mono-num text-[8px] text-slate-300">
+              {(
+                [
+                  ['HUL', c.modules.hull],
+                  ['TUR', c.modules.turret],
+                  ['ENG', c.modules.engine],
+                  ['TRK', c.modules.tracks],
+                  ['CRW', c.modules.crew],
+                ] as const
+              ).map(([lbl, val]) => (
+                <span
+                  key={lbl}
+                  className={
+                    val > 60
+                      ? 'text-emerald-300'
+                      : val > 30
+                        ? 'text-amber-300'
+                        : 'text-red-400'
+                  }
+                >
+                  {lbl}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {isAir && (
@@ -447,15 +652,43 @@ export function FlightHud({
         )}
       </div>
 
+      {/* Subtle Foot-Mode Controls Hint (no-drag mouselook) */}
+      {c.mode === 'foot' && (
+        <div className="hidden sm:block absolute bottom-20 left-1/2 -translate-x-1/2 text-[11px] font-medium text-slate-200/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] whitespace-nowrap">
+          Move mouse to look · L-Click fire · R-Click ADS · R reload · L Take Off · 1 Air · 2 Tank
+        </div>
+      )}
+
       {/* Bottom-Right Weapons, Ammo, Gear Rank, Missile/RPG & Altitude */}
       <div
         className="absolute bottom-44 sm:bottom-24 right-3 sm:right-4 rounded-lg border border-white/15 px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-end gap-3 sm:gap-4"
         style={{ background: 'rgba(10, 18, 28, 0.8)' }}
       >
+        {c.exploreMode ? (
+          <div className="flex flex-col gap-1 text-[11px] font-mono-num">
+            <span className="text-emerald-300 font-semibold text-[10px]">
+              {c.mode === 'air' ? 'FREE FLIGHT' : c.mode === 'car' ? 'GROUND ROVER' : 'ON FOOT'}
+            </span>
+            <span className="text-slate-200 text-[10px]">
+              Discovered <strong className="text-white">{c.discoveredCount}</strong>/{c.exploreLandmarks.length}
+            </span>
+            {isAir && (
+              <button
+                type="button"
+                onClick={onToggleAutopilot}
+                className={`pointer-events-auto cursor-pointer px-1.5 py-0.5 rounded border text-[9px] w-fit ${
+                  t.autopilot ? 'border-emerald-400 text-emerald-200 bg-emerald-500/20' : 'border-white/15 text-slate-400'
+                }`}
+              >
+                AP {t.autopilot ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+        ) : (
         <div className="flex flex-col gap-1 text-[11px] font-mono-num">
           <div className="flex items-center justify-between gap-3">
             <span className="text-sky-300 font-semibold text-[10px]">{c.gearName}</span>
-            <span className="text-slate-400 text-[10px]">Bases {c.basesHeld}/3</span>
+            <span className="text-slate-400 text-[10px]">Bases {c.basesHeld}/{c.totalBases}</span>
           </div>
           {c.gearPerks.length > 0 && (
             <div className="text-[9px] text-amber-200/85 truncate max-w-[190px]">
@@ -492,6 +725,7 @@ export function FlightHud({
             )}
           </div>
         </div>
+        )}
 
         {isAir && (
           <>

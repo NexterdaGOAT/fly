@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Award, Car, Check, Coins, Crosshair, Plane, Shield, Star, Target, UserCheck, Wrench, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Award, Car, Check, Coins, Crosshair, Lock, Plane, Shield, Star, Target, UserCheck, Wrench, X } from 'lucide-react';
 import {
   LIVERIES,
   MEDAL_DEFS,
@@ -17,10 +17,11 @@ import {
   WEAPON_CATALOG,
 } from '../sim/arsenal';
 
-type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'upgrades' | 'missions' | 'career';
+export type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'upgrades' | 'missions' | 'career';
 
 interface ArmoryModalProps {
   career: CareerStats;
+  initialTab?: HQTab;
   onBuyUpgrade: (key: UpgradeKey) => void;
   onSelectOrBuyLivery: (id: LiveryId) => void;
   onSelectOrBuyWeapon: (id: string) => void;
@@ -32,6 +33,7 @@ interface ArmoryModalProps {
 
 export function ArmoryModal({
   career,
+  initialTab = 'planes',
   onBuyUpgrade,
   onSelectOrBuyLivery,
   onSelectOrBuyWeapon,
@@ -40,18 +42,33 @@ export function ArmoryModal({
   onSelectOrBuyDuty,
   onClose,
 }: ArmoryModalProps) {
-  const [tab, setTab] = useState<HQTab>('weapons');
+  const [tab, setTab] = useState<HQTab>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   const rank = getRankInfo(career.xp);
 
   const tabs: Array<{ id: HQTab; label: string; icon: typeof Wrench }> = [
-    { id: 'weapons', label: 'Weapons (16)', icon: Crosshair },
-    { id: 'vehicles', label: 'Cars (16)', icon: Car },
-    { id: 'planes', label: 'Aircraft (16)', icon: Plane },
-    { id: 'duties', label: 'Duties (16)', icon: UserCheck },
+    { id: 'planes', label: `Aircraft (${career.ownedPlanes.length}/${PLANE_CATALOG.length})`, icon: Plane },
+    { id: 'vehicles', label: `Cars & Tanks (${career.ownedVehicles.length}/${VEHICLE_CATALOG.length})`, icon: Car },
+    { id: 'weapons', label: `Weapons (${career.ownedWeapons.length}/${WEAPON_CATALOG.length})`, icon: Crosshair },
+    { id: 'duties', label: `Duties (${career.ownedDuties.length}/${DUTY_CATALOG.length})`, icon: UserCheck },
     { id: 'upgrades', label: 'Tech & Paint', icon: Wrench },
     { id: 'missions', label: `Contracts (${career.missions.length})`, icon: Target },
     { id: 'career', label: `Medals (${career.medals.length}/${MEDAL_DEFS.length})`, icon: Shield },
   ];
+
+  const renderSwatchTriplet = (primary: number, secondary: number, accent: number) => {
+    const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+    return (
+      <div className="flex items-center gap-0.5 shrink-0" aria-hidden="true">
+        <span className="w-3.5 h-3.5 rounded-sm border border-white/15" style={{ backgroundColor: hex(primary) }} />
+        <span className="w-2 h-3.5 rounded-sm border border-white/15" style={{ backgroundColor: hex(secondary) }} />
+        <span className="w-2 h-3.5 rounded-sm border border-white/15" style={{ backgroundColor: hex(accent) }} />
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060c14]/90 p-3 sm:p-4">
@@ -64,14 +81,11 @@ export function ArmoryModal({
           <div className="flex items-center gap-3">
             <Award className="w-5 h-5 text-amber-300" />
             <div>
-              <h2 className="font-display text-lg font-bold text-white leading-tight flex items-center gap-2">
-                <span>Command HQ & Arsenal</span>
-                <span className="font-mono-num text-[11px] font-semibold text-amber-300 border border-amber-400/40 rounded px-1.5 py-0.5">
-                  War Tier {career.warTier}
-                </span>
+              <h2 className="font-display text-lg font-bold text-white leading-tight">
+                Command HQ & Hangar
               </h2>
-              <p className="text-xs text-slate-300">
-                Lv.{rank.level} {rank.title} · 64 Earnable Gear & Duties · {career.worldSweeps} World Sweeps
+              <p className="text-xs text-slate-300 mt-0.5">
+                Lv.{rank.level} {rank.title} · Credits-only unlock · War Tier {career.warTier}
               </p>
             </div>
           </div>
@@ -103,7 +117,7 @@ export function ArmoryModal({
           </span>
         </div>
 
-        {/* Navigation Tabs (horizontally scrollable on mobile) */}
+        {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/10 overflow-x-auto">
           {tabs.map((item) => {
             const Icon = item.icon;
@@ -128,39 +142,47 @@ export function ArmoryModal({
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto flex-1">
-          {tab === 'weapons' && (
+          {tab === 'planes' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {WEAPON_CATALOG.map((w) => {
-                const owned = career.ownedWeapons.includes(w.id);
-                const active = career.activeWeaponId === w.id;
-                const canAfford = career.credits >= w.cost;
+              {PLANE_CATALOG.map((p) => {
+                const owned = career.ownedPlanes.includes(p.id);
+                const active = career.activePlaneId === p.id;
+                const canAfford = career.credits >= p.cost;
                 return (
                   <button
-                    key={w.id}
+                    key={p.id}
                     type="button"
                     disabled={!owned && !canAfford}
-                    onClick={() => onSelectOrBuyWeapon(w.id)}
+                    onClick={() => onSelectOrBuyPlane(p.id)}
                     className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
                       active
                         ? 'border-sky-400 bg-sky-500/18 text-white'
                         : owned
                           ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
                           : canAfford
-                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/5 text-slate-500'
+                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: w.swatch }} />
-                      <span className="font-mono-num text-[9px] text-slate-400">{w.category}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                      {renderSwatchTriplet(p.hullHex, p.secondaryHex, p.liveryHex)}
+                      <span className="text-[11px] text-slate-400 ml-auto">{p.category}</span>
+                      {active ? (
+                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      ) : !owned ? (
+                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                      ) : null}
                     </div>
-                    <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{p.name}</div>
                     <div className="font-mono-num text-[10px] text-slate-300">
-                      DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
+                      HP {120 + p.hpBonus} · SPD {Math.round(p.speedMult * 100)}% · MSL {Math.round(p.missileDmgMult * 100)}%
                     </div>
-                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${w.cost} CR`}
+                    <div
+                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
+                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${p.cost} CR` : `${p.cost} CR`}
                     </div>
                   </button>
                 );
@@ -186,21 +208,29 @@ export function ArmoryModal({
                         : owned
                           ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
                           : canAfford
-                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/5 text-slate-500'
+                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: v.swatch }} />
-                      <span className="font-mono-num text-[9px] text-slate-400">{v.category}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                      {renderSwatchTriplet(v.paintHex, v.secondaryHex, v.accentHex)}
+                      <span className="text-[11px] text-slate-400 ml-auto">{v.category}</span>
+                      {active ? (
+                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      ) : !owned ? (
+                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                      ) : null}
                     </div>
                     <div className="font-display font-semibold text-sm text-white leading-tight">{v.name}</div>
                     <div className="font-mono-num text-[10px] text-slate-300">
                       HP {160 + v.hpBonus} · SPD {Math.round(v.speedMult * 100)}% · SHL {Math.round(v.shellDmgMult * 100)}%
                     </div>
-                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${v.cost} CR`}
+                    <div
+                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
+                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${v.cost} CR` : `${v.cost} CR`}
                     </div>
                   </button>
                 );
@@ -208,39 +238,47 @@ export function ArmoryModal({
             </div>
           )}
 
-          {tab === 'planes' && (
+          {tab === 'weapons' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {PLANE_CATALOG.map((p) => {
-                const owned = career.ownedPlanes.includes(p.id);
-                const active = career.activePlaneId === p.id;
-                const canAfford = career.credits >= p.cost;
+              {WEAPON_CATALOG.map((w) => {
+                const owned = career.ownedWeapons.includes(w.id);
+                const active = career.activeWeaponId === w.id;
+                const canAfford = career.credits >= w.cost;
                 return (
                   <button
-                    key={p.id}
+                    key={w.id}
                     type="button"
                     disabled={!owned && !canAfford}
-                    onClick={() => onSelectOrBuyPlane(p.id)}
+                    onClick={() => onSelectOrBuyWeapon(w.id)}
                     className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
                       active
                         ? 'border-sky-400 bg-sky-500/18 text-white'
                         : owned
                           ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
                           : canAfford
-                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/5 text-slate-500'
+                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: p.swatch }} />
-                      <span className="font-mono-num text-[9px] text-slate-400">{p.category}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                      {renderSwatchTriplet(w.bodyHex, 0x111827, w.accentHex)}
+                      <span className="text-[11px] text-slate-400 ml-auto">{w.category}</span>
+                      {active ? (
+                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      ) : !owned ? (
+                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                      ) : null}
                     </div>
-                    <div className="font-display font-semibold text-sm text-white leading-tight">{p.name}</div>
+                    <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
                     <div className="font-mono-num text-[10px] text-slate-300">
-                      HP {120 + p.hpBonus} · GUN {Math.round(p.gunDmgMult * 100)}% · MSL {Math.round(p.missileDmgMult * 100)}%
+                      DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
                     </div>
-                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {active ? 'EQUIPPED' : owned ? 'EQUIP' : `${p.cost} CR`}
+                    <div
+                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
+                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${w.cost} CR` : `${w.cost} CR`}
                     </div>
                   </button>
                 );
@@ -266,18 +304,26 @@ export function ArmoryModal({
                         : owned
                           ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
                           : canAfford
-                            ? 'border-amber-400/45 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/5 text-slate-500'
+                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-num text-[9px] text-sky-300">{d.category}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />}
+                      <span className="text-[11px] text-sky-300">{d.category}</span>
+                      {active ? (
+                        <Check className="w-3.5 h-3.5 text-sky-300 ml-auto" />
+                      ) : !owned ? (
+                        <Lock className={`w-3 h-3 ml-auto ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                      ) : null}
                     </div>
                     <div className="font-display font-semibold text-sm text-white leading-tight">{d.name}</div>
-                    <div className="text-[10px] text-slate-300">{d.perkSummary}</div>
-                    <div className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${active ? 'text-sky-300' : owned ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {active ? 'ACTIVE DUTY' : owned ? 'ASSIGN' : `${d.cost} CR`}
+                    <div className="text-[11px] text-slate-300">{d.perkSummary}</div>
+                    <div
+                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
+                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {active ? 'Active Duty' : owned ? 'Assign' : canAfford ? `Buy · ${d.cost} CR` : `${d.cost} CR`}
                     </div>
                   </button>
                 );
@@ -321,7 +367,7 @@ export function ArmoryModal({
                                 : 'bg-white/10 text-slate-500 border border-white/10'
                           }`}
                         >
-                          {maxed ? 'MAXED' : `${cost} CR`}
+                          {maxed ? 'Maxed' : `${cost} CR`}
                         </button>
                       </div>
                     </div>
@@ -329,7 +375,7 @@ export function ArmoryModal({
                 })}
               </div>
               <div className="pt-3 border-t border-white/10">
-                <h3 className="font-display font-semibold text-sm text-white mb-2.5">Quick Paint Schemes</h3>
+                <h3 className="font-display font-semibold text-sm text-white mb-2.5">Custom Accent Paint</h3>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {LIVERIES.map((liv) => {
                     const owned = career.ownedLiveries.includes(liv.id);
@@ -345,7 +391,7 @@ export function ArmoryModal({
                           active ? 'border-sky-400 bg-sky-500/18 text-white' : owned ? 'border-white/15 bg-white/5 text-slate-200' : canBuy ? 'border-amber-400/40 bg-amber-500/10 text-amber-100' : 'border-white/10 bg-white/5 text-slate-500'
                         }`}
                       >
-                        <span className="w-4 h-4 rounded-full block mb-1" style={{ backgroundColor: liv.swatch }} />
+                        <span className="w-4 h-4 rounded-sm block mb-1" style={{ backgroundColor: liv.swatch }} />
                         <div className="text-[11px] font-semibold">{liv.name}</div>
                         <div className="font-mono-num text-[10px] text-slate-400">{active ? 'Active' : owned ? 'Owned' : liv.unlockNote}</div>
                       </button>
