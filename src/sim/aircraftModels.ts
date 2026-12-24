@@ -769,7 +769,6 @@ export function buildAircraftModel(
     const tailMat = track(new THREE.MeshPhysicalMaterial({ color: style.secondaryHex, roughness: 0.28, metalness: 0.22, clearcoat: 0.72 }));
     const accentMat = track(new THREE.MeshStandardMaterial({ color: style.liveryHex, roughness: 0.28, metalness: 0.3 }));
     liveryMat = accentMat;
-    const glassMat = track(new THREE.MeshPhysicalMaterial({ color: style.canopyHex, roughness: 0.05, metalness: 0.4, clearcoat: 1.0 }));
 
     // Fuselage aligned straight front-to-back along Z (NO rotateY!)
     const fuseRadius = isTurkishA350 ? 1.74 : 1.65;
@@ -1065,33 +1064,244 @@ export function buildAircraftModel(
       }
     }
 
-    const noseZ = isTurkishA350 ? -9.8 : -9.1;
-    const nose = new THREE.Mesh(track(new THREE.SphereGeometry(fuseRadius, 20, 14)), whiteMat);
-    nose.scale.set(1, isTurkishA350 ? 0.9 : 0.94, isTurkishA350 ? 2.38 : 2.15);
-    nose.position.set(0, -0.05, noseZ);
-    bodyGroup.add(nose);
+    // Seamless sculpted airliner nose loft joining cleanly with the fuselage cylinder (zero step)
+    const noseZ = -fuseLen * 0.5;
+    const noseLen = isTurkishA350 ? 4.65 : isGunship ? 3.55 : 4.1;
+    const noseTipDroop = isTurkishA350 ? -0.28 : isGunship ? -0.12 : -0.2;
+    const segT = 28;
+    const segA = 44;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
 
-    if (isTurkishA350) {
-      // Signature Airbus A350 black wraparound cockpit "raccoon" mask
-      const mask = new THREE.Mesh(
-        track(new THREE.BoxGeometry(2.38, 0.72, 1.48)),
-        track(new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.12, metalness: 0.3, clearcoat: 0.9 }))
-      );
-      mask.position.set(0, 0.74, noseZ - 0.65);
-      mask.rotation.x = 0.34;
-      bodyGroup.add(mask);
-
-      // Subtle dark visor nose glint strip inside mask
-      const glint = new THREE.Mesh(track(new THREE.BoxGeometry(1.96, 0.38, 0.18)), glassMat);
-      glint.position.set(0, 0.78, noseZ - 1.33);
-      glint.rotation.x = 0.34;
-      bodyGroup.add(glint);
-    } else {
-      const cockpitWin = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.65, 1.15)), glassMat);
-      cockpitWin.position.set(0, 0.72, -9.55);
-      cockpitWin.rotation.x = 0.38;
-      bodyGroup.add(cockpitWin);
+    for (let it = 0; it <= segT; it++) {
+      const t = it / segT;
+      const zLocal = -t * noseLen;
+      const rNorm = Math.pow(Math.max(0, 1 - Math.pow(t, 2.05)), 0.56);
+      const r = Math.max(0.006, rNorm * fuseRadius);
+      const ry = r * (1 - 0.04 * t);
+      const cy = noseTipDroop * Math.pow(t, 1.55);
+      for (let ia = 0; ia <= segA; ia++) {
+        const a = (ia / segA) * Math.PI * 2;
+        const x = r * Math.sin(a);
+        const y = cy + ry * Math.cos(a);
+        positions.push(x, y, zLocal);
+        // Normalized cylindrical projection around the nose keeps cockpit panes level & proportionate
+        const nYaw = Math.atan2(x / fuseRadius, t);
+        const u = THREE.MathUtils.clamp(0.5 + nYaw / Math.PI, 0, 1);
+        const vCoord = THREE.MathUtils.clamp(0.5 + y / (2 * fuseRadius), 0, 1);
+        uvs.push(u, vCoord);
+      }
     }
+
+    const row = segA + 1;
+    for (let it = 0; it < segT; it++) {
+      for (let ia = 0; ia < segA; ia++) {
+        const i0 = it * row + ia;
+        const i1 = i0 + 1;
+        const i2 = i0 + row;
+        const i3 = i2 + 1;
+        indices.push(i0, i1, i2, i2, i1, i3);
+      }
+    }
+
+    const noseGeo = track(new THREE.BufferGeometry());
+    noseGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    noseGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    noseGeo.setIndex(indices);
+    noseGeo.computeVertexNormals();
+
+    // Paint the hull color, matte A350 raccoon mask, and 6 crisp glass cockpit panes directly onto the nose
+    const ckW = 1024;
+    const ckH = 512;
+    const ckCanvas = document.createElement('canvas');
+    ckCanvas.width = ckW;
+    ckCanvas.height = ckH;
+    const ckCtx = ckCanvas.getContext('2d');
+
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = ckW;
+    roughCanvas.height = ckH;
+    const rCtx = roughCanvas.getContext('2d');
+
+    const hullCss = `#${style.hullHex.toString(16).padStart(6, '0')}`;
+    const hullRoughByte = Math.round((isGunship ? 0.66 : isTurkishA350 ? 0.18 : 0.24) * 255);
+    const toPx = (deg: number) => ckW * (0.5 + deg / 180);
+    const toPy = (yVal: number) => ckH * (0.5 - yVal / (2 * fuseRadius));
+
+    const tracePoly = (ctx: CanvasRenderingContext2D, pts: Array<[number, number]>, radius: number) => {
+      const n = pts.length;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const prev = pts[(i - 1 + n) % n];
+        const curr = pts[i];
+        const next = pts[(i + 1) % n];
+        const v1x = prev[0] - curr[0];
+        const v1y = prev[1] - curr[1];
+        const v2x = next[0] - curr[0];
+        const v2y = next[1] - curr[1];
+        const l1 = Math.hypot(v1x, v1y) || 1;
+        const l2 = Math.hypot(v2x, v2y) || 1;
+        const cr = Math.min(radius, l1 * 0.32, l2 * 0.32);
+        const sX = curr[0] + (v1x / l1) * cr;
+        const sY = curr[1] + (v1y / l1) * cr;
+        const eX = curr[0] + (v2x / l2) * cr;
+        const eY = curr[1] + (v2y / l2) * cr;
+        if (i === 0) ctx.moveTo(sX, sY);
+        else ctx.lineTo(sX, sY);
+        ctx.quadraticCurveTo(curr[0], curr[1], eX, eY);
+      }
+      ctx.closePath();
+    };
+
+    const traceMask = (ctx: CanvasRenderingContext2D) => {
+      const cx = toPx(0);
+      const topMid = toPy(1.13);
+      const topSide = toPy(1.11);
+      const tipX = toPx(81);
+      const tipTopY = toPy(0.95);
+      const tipMidY = toPy(0.76);
+      const tipBotY = toPy(0.61);
+      const botSide = toPy(0.49);
+      const botMid = toPy(0.5);
+      const lTipX = toPx(-81);
+
+      ctx.beginPath();
+      ctx.moveTo(cx, topMid);
+      ctx.bezierCurveTo(toPx(26), topMid - 2, toPx(54), topSide, toPx(69), toPy(1.06));
+      ctx.quadraticCurveTo(tipX, tipTopY, tipX, tipMidY);
+      ctx.quadraticCurveTo(tipX, tipBotY, toPx(64), botSide + 2);
+      ctx.bezierCurveTo(toPx(44), botSide, toPx(22), botMid, cx, botMid + 4);
+      ctx.bezierCurveTo(toPx(-22), botMid, toPx(-44), botSide, toPx(-64), botSide + 2);
+      ctx.quadraticCurveTo(lTipX, tipBotY, lTipX, tipMidY);
+      ctx.quadraticCurveTo(lTipX, tipTopY, toPx(-69), toPy(1.06));
+      ctx.bezierCurveTo(toPx(-54), topSide, toPx(-26), topMid - 2, cx, topMid);
+      ctx.closePath();
+    };
+
+    // Cockpit window panes in (deg, y) coordinates — level bottom sill & swept rear corner
+    const rightPanesDeg: Array<Array<[number, number]>> = isTurkishA350
+      ? [
+          // Front main windshield
+          [[2.4, 1.04], [28.5, 1.05], [27.5, 0.57], [2.4, 0.59]],
+          // Mid cockpit side window
+          [[32.8, 1.04], [55.0, 1.02], [54.6, 0.58], [32.0, 0.57]],
+          // Rear swept eyebrow window
+          [[59.0, 1.0], [74.5, 0.89], [74.0, 0.69], [58.8, 0.59]],
+        ]
+      : [
+          // Classic Boeing 737 / AC-130 6-pane cockpit windscreen
+          [[2.6, 1.02], [27.5, 1.03], [26.5, 0.56], [2.6, 0.57]],
+          [[31.8, 1.02], [53.5, 1.0], [53.0, 0.58], [30.8, 0.56]],
+          [[57.6, 0.99], [72.5, 0.91], [72.0, 0.68], [57.2, 0.6]],
+        ];
+
+    if (ckCtx && rCtx) {
+      // Base fuselage paint & matching roughness across entire nose
+      ckCtx.fillStyle = hullCss;
+      ckCtx.fillRect(0, 0, ckW, ckH);
+      rCtx.fillStyle = `rgb(${hullRoughByte},${hullRoughByte},${hullRoughByte})`;
+      rCtx.fillRect(0, 0, ckW, ckH);
+
+      if (isTurkishA350) {
+        // Authentic Airbus A350 matte black rounded wraparound "raccoon" mask
+        traceMask(ckCtx);
+        ckCtx.fillStyle = '#090d14';
+        ckCtx.fill();
+        traceMask(rCtx);
+        rCtx.fillStyle = 'rgb(112,112,112)';
+        rCtx.fill();
+      }
+
+      // Glossy aviation glass gradient (upper sky reflection -> deep tinted cockpit interior)
+      const glassGrad = ckCtx.createLinearGradient(0, toPy(1.06), 0, toPy(0.55));
+      glassGrad.addColorStop(0, '#78b0de');
+      glassGrad.addColorStop(0.24, '#36608c');
+      glassGrad.addColorStop(0.52, '#10243d');
+      glassGrad.addColorStop(0.84, '#08111e');
+      glassGrad.addColorStop(1, '#0d1a2c');
+
+      const drawPane = (ptsDeg: Array<[number, number]>) => {
+        const ptsPx: Array<[number, number]> = ptsDeg.map(([d, y]) => [toPx(d), toPy(y)]);
+        tracePoly(ckCtx, ptsPx, 9);
+        ckCtx.fillStyle = glassGrad;
+        ckCtx.fill();
+        ckCtx.lineWidth = isTurkishA350 ? 5 : 8;
+        ckCtx.strokeStyle = isTurkishA350 ? '#04060a' : '#1e293b';
+        ckCtx.lineJoin = 'round';
+        ckCtx.stroke();
+
+        // Crisp subtle diagonal sky reflection glint across upper half of each pane
+        ckCtx.save();
+        tracePoly(ckCtx, ptsPx, 9);
+        ckCtx.clip();
+        const refl = ckCtx.createLinearGradient(ptsPx[0][0], ptsPx[0][1], ptsPx[2][0], ptsPx[2][1]);
+        refl.addColorStop(0, 'rgba(255,255,255,0.28)');
+        refl.addColorStop(0.32, 'rgba(186,230,253,0.16)');
+        refl.addColorStop(0.55, 'rgba(255,255,255,0)');
+        refl.addColorStop(1, 'rgba(255,255,255,0)');
+        ckCtx.fillStyle = refl;
+        ckCtx.fillRect(0, toPy(1.12), ckW, toPy(0.5) - toPy(1.12));
+        // Subtle inner upper rim highlight
+        ckCtx.strokeStyle = 'rgba(224,242,254,0.35)';
+        ckCtx.lineWidth = 2;
+        ckCtx.beginPath();
+        ckCtx.moveTo(ptsPx[0][0] + 4, ptsPx[0][1] + 4);
+        ckCtx.lineTo(ptsPx[1][0] - 4, ptsPx[1][1] + 4);
+        ckCtx.stroke();
+        ckCtx.restore();
+
+        // Mirror-smooth roughness only on glass panes
+        tracePoly(rCtx, ptsPx, 9);
+        rCtx.fillStyle = 'rgb(12,12,12)';
+        rCtx.fill();
+      };
+
+      for (const pane of rightPanesDeg) {
+        drawPane(pane);
+        drawPane(pane.map(([d, y]) => [-d, y]));
+      }
+
+      if (isTurkishA350) {
+        // Subtle radome seam ring & crisp tiny pitot markers just ahead of the cockpit
+        ckCtx.strokeStyle = 'rgba(148,163,184,0.28)';
+        ckCtx.lineWidth = 2;
+        ckCtx.beginPath();
+        ckCtx.moveTo(toPx(-88), toPy(-0.22));
+        ckCtx.quadraticCurveTo(toPx(0), toPy(0.18), toPx(88), toPy(-0.22));
+        ckCtx.stroke();
+      }
+    }
+
+    const noseTex = new THREE.CanvasTexture(ckCanvas);
+    noseTex.colorSpace = THREE.SRGBColorSpace;
+    noseTex.wrapS = THREE.ClampToEdgeWrapping;
+    noseTex.wrapT = THREE.ClampToEdgeWrapping;
+    noseTex.anisotropy = Math.min(4, anisotropy);
+    disposables.push(noseTex);
+
+    const noseRoughTex = new THREE.CanvasTexture(roughCanvas);
+    noseRoughTex.wrapS = THREE.ClampToEdgeWrapping;
+    noseRoughTex.wrapT = THREE.ClampToEdgeWrapping;
+    noseRoughTex.anisotropy = Math.min(4, anisotropy);
+    disposables.push(noseRoughTex);
+
+    const noseMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        map: noseTex,
+        roughness: 1.0,
+        roughnessMap: noseRoughTex,
+        metalness: isGunship ? 0.25 : 0.14,
+        clearcoat: isGunship ? 0.2 : 0.58,
+        clearcoatRoughness: 0.08,
+      })
+    );
+
+    const nose = new THREE.Mesh(noseGeo, noseMat);
+    nose.position.set(0, 0, noseZ);
+    nose.castShadow = true;
+    bodyGroup.add(nose);
 
     const tailZ = isTurkishA350 ? 13.0 : 12.2;
     const tailCone = new THREE.Mesh(track(new THREE.ConeGeometry(fuseRadius, isTurkishA350 ? 6.8 : 6.2, 18)).rotateX(Math.PI / 2), whiteMat);
