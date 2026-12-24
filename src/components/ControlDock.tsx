@@ -268,7 +268,7 @@ export function ControlDock({
                     }`}
                   >
                     {shopLocked && <Lock className="w-3 h-3" />}
-                    <span>{shopLocked ? 'Shop (Base Req.)' : `Hangar (${ownedPlanes.length}/16)`}</span>
+                    <span>{shopLocked ? 'Shop (Base Req.)' : `Hangar (${ownedPlanes.length}/${PLANE_CATALOG.length})`}</span>
                   </button>
                 </div>
                 <div className="flex items-center gap-1">

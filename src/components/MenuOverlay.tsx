@@ -123,7 +123,7 @@ export function MenuOverlay({
           {/* Deployment Role Selector */}
           <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1.5 sm:gap-2">
             {[
-              { id: 'air' as PlayMode, title: 'Air Wing', shortTitle: 'Air', desc: `${ownedPlanes.length}/16 owned · ${activePlane.name}`, icon: Plane },
+              { id: 'air' as PlayMode, title: 'Air Wing', shortTitle: 'Air', desc: `${ownedPlanes.length}/${PLANE_CATALOG.length} owned · ${activePlane.name}`, icon: Plane },
               { id: 'car' as PlayMode, title: 'Ground Armor', shortTitle: 'Armor', desc: '16 buggies, APCs & MBTs', icon: Car },
               { id: 'foot' as PlayMode, title: 'Infantry (1st-Person)', shortTitle: 'Foot', desc: '16 FPS guns & ADS', icon: User },
             ].map((role) => {
@@ -185,7 +185,7 @@ export function MenuOverlay({
                 onClick={() => onOpenArmory('planes')}
                 className="px-2.5 py-1 rounded border border-amber-400/50 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 cursor-pointer whitespace-nowrap font-medium"
               >
-                Shop Planes ({ownedPlanes.length}/16)
+                Shop Planes ({ownedPlanes.length}/{PLANE_CATALOG.length})
               </button>
             </div>
 

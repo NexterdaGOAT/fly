@@ -752,31 +752,291 @@ export function buildAircraftModel(
 
     addNavLights(tipX + 0.1, 0.05, isForwardSwept ? -1.4 : 1.9);
   } else {
-    // Horizon 737 airliner OR AC-130 Spectre heavy gunship
+    // Horizon 737 airliner, Turkish Voyager (Airbus A350), OR AC-130 Spectre heavy gunship
     const isGunship = v === 'ac130_spectre';
+    const isTurkishA350 = v === 'a350_turkish';
     const hullMat = track(
       new THREE.MeshPhysicalMaterial({
         color: style.hullHex,
-        roughness: isGunship ? 0.66 : 0.24,
+        roughness: isGunship ? 0.66 : isTurkishA350 ? 0.18 : 0.24,
         metalness: isGunship ? 0.32 : 0.14,
-        clearcoat: isGunship ? 0.2 : 0.85,
-        clearcoatRoughness: 0.12,
+        clearcoat: isGunship ? 0.2 : 0.92,
+        clearcoatRoughness: 0.1,
       })
     );
     const whiteMat = hullMat;
-    const wingMat = track(new THREE.MeshStandardMaterial({ color: isGunship ? style.secondaryHex : 0xcbd5e1, roughness: 0.42, metalness: 0.34 }));
-    const tailMat = track(new THREE.MeshPhysicalMaterial({ color: style.secondaryHex, roughness: 0.32, metalness: 0.25, clearcoat: 0.6 }));
-    const accentMat = track(new THREE.MeshStandardMaterial({ color: style.liveryHex, roughness: 0.32, metalness: 0.35 }));
+    const wingMat = track(new THREE.MeshStandardMaterial({ color: isGunship ? style.secondaryHex : 0xdbe3ec, roughness: 0.38, metalness: 0.32 }));
+    const tailMat = track(new THREE.MeshPhysicalMaterial({ color: style.secondaryHex, roughness: 0.28, metalness: 0.22, clearcoat: 0.72 }));
+    const accentMat = track(new THREE.MeshStandardMaterial({ color: style.liveryHex, roughness: 0.28, metalness: 0.3 }));
     liveryMat = accentMat;
-    const glassMat = track(new THREE.MeshPhysicalMaterial({ color: style.canopyHex, roughness: 0.06, metalness: 0.35, clearcoat: 1.0 }));
+    const glassMat = track(new THREE.MeshPhysicalMaterial({ color: style.canopyHex, roughness: 0.05, metalness: 0.4, clearcoat: 1.0 }));
 
     // Fuselage aligned straight front-to-back along Z (NO rotateY!)
-    const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(1.65, 1.65, 18.2, 22)).rotateX(Math.PI / 2), hullMat);
+    const fuseRadius = isTurkishA350 ? 1.74 : 1.65;
+    const fuseLen = isTurkishA350 ? 19.6 : 18.2;
+    const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(fuseRadius, fuseRadius, fuseLen, 24)).rotateX(Math.PI / 2), hullMat);
     fuse.castShadow = true;
     bodyGroup.add(fuse);
 
-    // Side cheatline stripes & upright cabin windows on airliner (or dark belly band on gunship)
-    if (!isGunship) {
+    // Side cheatline stripes, fuselage livery & upright cabin windows
+    let turkishLogoTex: THREE.CanvasTexture | null = null;
+    if (isTurkishA350) {
+      const bellyMat = track(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.24, metalness: 0.14 }));
+      const belly = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(fuseRadius + 0.01, fuseRadius + 0.01, fuseLen - 0.1, 20, 1, true, -Math.PI * 0.34, Math.PI * 0.68)).rotateX(Math.PI / 2),
+        bellyMat
+      );
+      bodyGroup.add(belly);
+
+      const winGeo = track(new THREE.BoxGeometry(0.08, 0.27, 0.19));
+      const winMat = track(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.55 }));
+
+      // Load the attached Turkish Airlines wild goose PNG emblem onto a crisp circular canvas texture
+      const logoCanvas = document.createElement('canvas');
+      logoCanvas.width = 512;
+      logoCanvas.height = 512;
+      const lCtx = logoCanvas.getContext('2d');
+      const paintRing = (ctx: CanvasRenderingContext2D) => {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 24;
+        ctx.beginPath();
+        ctx.arc(256, 256, 224, 0, Math.PI * 2);
+        ctx.stroke();
+      };
+      if (lCtx) {
+        lCtx.clearRect(0, 0, 512, 512);
+        lCtx.fillStyle = '#e30a17';
+        lCtx.beginPath();
+        lCtx.arc(256, 256, 226, 0, Math.PI * 2);
+        lCtx.fill();
+        paintRing(lCtx);
+      }
+      turkishLogoTex = new THREE.CanvasTexture(logoCanvas);
+      turkishLogoTex.colorSpace = THREE.SRGBColorSpace;
+      turkishLogoTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(turkishLogoTex);
+
+      const logoRef = turkishLogoTex;
+      const gooseImg = new Image();
+      gooseImg.crossOrigin = 'anonymous';
+      gooseImg.onload = () => {
+        if (!lCtx || gooseImg.width <= 0 || gooseImg.height <= 0) return;
+        // Auto-crop tightly to the red circular emblem inside the white PNG background
+        const tmp = document.createElement('canvas');
+        tmp.width = gooseImg.width;
+        tmp.height = gooseImg.height;
+        const t2 = tmp.getContext('2d', { willReadFrequently: true });
+        let sx = 0;
+        let sy = 0;
+        let sw = gooseImg.width;
+        let sh = gooseImg.height;
+        if (t2) {
+          t2.drawImage(gooseImg, 0, 0);
+          try {
+            const imgData = t2.getImageData(0, 0, tmp.width, tmp.height).data;
+            let minX = tmp.width;
+            let minY = tmp.height;
+            let maxX = -1;
+            let maxY = -1;
+            for (let y = 0; y < tmp.height; y += 2) {
+              for (let x = 0; x < tmp.width; x += 2) {
+                const i = (y * tmp.width + x) * 4;
+                if (imgData[i + 3] > 128 && (imgData[i] < 235 || imgData[i + 1] < 180 || imgData[i + 2] < 180)) {
+                  if (x < minX) minX = x;
+                  if (x > maxX) maxX = x;
+                  if (y < minY) minY = y;
+                  if (y > maxY) maxY = y;
+                }
+              }
+            }
+            if (maxX > minX && maxY > minY) {
+              const cx = (minX + maxX) * 0.5;
+              const cy = (minY + maxY) * 0.5;
+              const size = Math.max(maxX - minX, maxY - minY) + 4;
+              sx = cx - size * 0.5;
+              sy = cy - size * 0.5;
+              sw = size;
+              sh = size;
+            }
+          } catch {
+            // Keep full image fallback if pixel inspection is blocked
+          }
+        }
+        lCtx.clearRect(0, 0, 512, 512);
+        lCtx.save();
+        lCtx.beginPath();
+        lCtx.arc(256, 256, 224, 0, Math.PI * 2);
+        lCtx.clip();
+        lCtx.fillStyle = '#e30a17';
+        lCtx.fillRect(0, 0, 512, 512);
+        lCtx.drawImage(gooseImg, sx, sy, sw, sh, 28, 28, 456, 456);
+        lCtx.restore();
+        paintRing(lCtx);
+        logoRef.needsUpdate = true;
+      };
+      gooseImg.src = './assets/aistudio/Wild_goose_18bb6c07.png';
+
+      // Navy "TURKISH AIRLINES" fuselage title (no red underline, matching north star photo)
+      const titleCanvas = document.createElement('canvas');
+      titleCanvas.width = 512;
+      titleCanvas.height = 96;
+      const tCtx = titleCanvas.getContext('2d');
+      if (tCtx) {
+        tCtx.clearRect(0, 0, 512, 96);
+        tCtx.fillStyle = '#182b68';
+        tCtx.font = 'italic bold 47px Arial, sans-serif';
+        tCtx.textAlign = 'center';
+        tCtx.textBaseline = 'middle';
+        tCtx.fillText('TURKISH AIRLINES', 256, 52);
+      }
+      const titleTex = new THREE.CanvasTexture(titleCanvas);
+      titleTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(titleTex);
+      const titleMat = track(new THREE.MeshBasicMaterial({ map: titleTex, transparent: true, depthWrite: false }));
+      const titleGeo = track(new THREE.PlaneGeometry(7.2, 1.2));
+
+      // Subtle grey stylized tulip graphic across the aft fuselage behind the wing
+      const tulipCanvas = document.createElement('canvas');
+      tulipCanvas.width = 512;
+      tulipCanvas.height = 256;
+      const tpCtx = tulipCanvas.getContext('2d');
+      if (tpCtx) {
+        tpCtx.clearRect(0, 0, 512, 256);
+        tpCtx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
+        tpCtx.lineWidth = 20;
+        tpCtx.lineCap = 'round';
+        tpCtx.beginPath();
+        tpCtx.moveTo(40, 210);
+        tpCtx.bezierCurveTo(140, 120, 270, 90, 440, 128);
+        tpCtx.stroke();
+        tpCtx.beginPath();
+        tpCtx.moveTo(150, 232);
+        tpCtx.bezierCurveTo(220, 150, 320, 124, 468, 164);
+        tpCtx.stroke();
+        tpCtx.fillStyle = 'rgba(148, 163, 184, 0.34)';
+        tpCtx.beginPath();
+        tpCtx.moveTo(190, 178);
+        tpCtx.quadraticCurveTo(295, 52, 412, 92);
+        tpCtx.quadraticCurveTo(320, 124, 240, 198);
+        tpCtx.closePath();
+        tpCtx.fill();
+      }
+      const tulipTex = new THREE.CanvasTexture(tulipCanvas);
+      tulipTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(tulipTex);
+      const tulipMat = track(new THREE.MeshBasicMaterial({ map: tulipTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      const tulipGeo = track(new THREE.PlaneGeometry(6.8, 2.3));
+
+      // Small Turkish flag decal above rear windows
+      const flagCanvas = document.createElement('canvas');
+      flagCanvas.width = 128;
+      flagCanvas.height = 84;
+      const fCtx = flagCanvas.getContext('2d');
+      if (fCtx) {
+        fCtx.fillStyle = '#e30a17';
+        fCtx.fillRect(0, 0, 128, 84);
+        fCtx.fillStyle = '#ffffff';
+        fCtx.beginPath();
+        fCtx.arc(46, 42, 20, 0, Math.PI * 2);
+        fCtx.fill();
+        fCtx.fillStyle = '#e30a17';
+        fCtx.beginPath();
+        fCtx.arc(52, 42, 16, 0, Math.PI * 2);
+        fCtx.fill();
+        fCtx.fillStyle = '#ffffff';
+        fCtx.beginPath();
+        fCtx.arc(76, 42, 6, 0, Math.PI * 2);
+        fCtx.fill();
+      }
+      const flagTex = new THREE.CanvasTexture(flagCanvas);
+      flagTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(flagTex);
+      const flagMat = track(new THREE.MeshBasicMaterial({ map: flagTex, side: THREE.DoubleSide }));
+      const flagGeo = track(new THREE.PlaneGeometry(0.42, 0.28));
+
+      // Crisp A350 passenger door texture (rounded frame, seam, window porthole, handle & warning placard)
+      const doorCanvas = document.createElement('canvas');
+      doorCanvas.width = 128;
+      doorCanvas.height = 256;
+      const dCtx = doorCanvas.getContext('2d');
+      if (dCtx) {
+        dCtx.clearRect(0, 0, 128, 256);
+        // Subtle door panel fill
+        dCtx.fillStyle = '#f8fafc';
+        dCtx.strokeStyle = '#64748b';
+        dCtx.lineWidth = 6;
+        dCtx.beginPath();
+        dCtx.roundRect(14, 14, 100, 228, 22);
+        dCtx.fill();
+        dCtx.stroke();
+        // Inner vertical trim seam
+        dCtx.strokeStyle = '#94a3b8';
+        dCtx.lineWidth = 2;
+        dCtx.beginPath();
+        dCtx.roundRect(22, 22, 84, 212, 16);
+        dCtx.stroke();
+        // Dark porthole window near top
+        dCtx.fillStyle = '#0f172a';
+        dCtx.beginPath();
+        dCtx.roundRect(44, 52, 40, 50, 10);
+        dCtx.fill();
+        dCtx.strokeStyle = '#cbd5e1';
+        dCtx.lineWidth = 3;
+        dCtx.stroke();
+        // Door handle recess & lever
+        dCtx.fillStyle = '#475569';
+        dCtx.fillRect(76, 128, 22, 12);
+        dCtx.fillStyle = '#e2e8f0';
+        dCtx.fillRect(80, 132, 14, 4);
+        // Tiny red/white emergency slide placard at lower edge
+        dCtx.fillStyle = '#e30a17';
+        dCtx.fillRect(36, 206, 56, 8);
+      }
+      const doorTex = new THREE.CanvasTexture(doorCanvas);
+      doorTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(doorTex);
+      const doorMat = track(new THREE.MeshBasicMaterial({ map: doorTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      const doorGeo = track(new THREE.PlaneGeometry(0.68, 1.28));
+
+      // 4 doors per side matching the real Airbus A350-900 layout (L1-L4 & R1-R4), kept clear of wing root
+      const doorZs = [-7.85, -2.35, 4.55, 8.15];
+
+      for (const side of [-1, 1]) {
+        // Title decal aligned right-side-up above forward cabin windows between Door 1 and Door 2
+        const decal = new THREE.Mesh(titleGeo, titleMat);
+        decal.position.set(side * (fuseRadius + 0.045), 1.0, -4.6);
+        decal.rotation.y = side * (Math.PI / 2);
+        bodyGroup.add(decal);
+
+        // Aft tulip watermark sweeping toward tail
+        const tulip = new THREE.Mesh(tulipGeo, tulipMat);
+        tulip.position.set(side * (fuseRadius + 0.03), -0.18, 5.75);
+        tulip.rotation.y = side * (Math.PI / 2);
+        bodyGroup.add(tulip);
+
+        // Small Turkish flag near rear wing windows
+        const flag = new THREE.Mesh(flagGeo, flagMat);
+        flag.position.set(side * (fuseRadius + 0.045), 0.72, 1.45);
+        flag.rotation.y = side * (Math.PI / 2);
+        bodyGroup.add(flag);
+
+        // Render all 4 passenger doors on this side
+        for (const dz of doorZs) {
+          const door = new THREE.Mesh(doorGeo, doorMat);
+          door.position.set(side * (fuseRadius + 0.045), 0.24, dz);
+          door.rotation.y = side * (Math.PI / 2);
+          bodyGroup.add(door);
+        }
+
+        // Cabin windows (skip gaps around the 4 doors so doors read cleanly)
+        for (let wz = -7.05; wz <= 7.35; wz += 0.62) {
+          if (doorZs.some((dz) => Math.abs(wz - dz) < 0.54)) continue;
+          const w = new THREE.Mesh(winGeo, winMat);
+          w.position.set(side * (fuseRadius - 0.02), 0.34, wz);
+          bodyGroup.add(w);
+        }
+      }
+    } else if (!isGunship) {
       const belly = new THREE.Mesh(
         track(new THREE.CylinderGeometry(1.66, 1.66, 18.1, 18, 1, true, -Math.PI * 0.36, Math.PI * 0.72)).rotateX(Math.PI / 2),
         tailMat
@@ -805,33 +1065,54 @@ export function buildAircraftModel(
       }
     }
 
-    const nose = new THREE.Mesh(track(new THREE.SphereGeometry(1.65, 18, 14)), whiteMat);
-    nose.scale.set(1, 0.94, 2.15);
-    nose.position.set(0, -0.05, -9.1);
+    const noseZ = isTurkishA350 ? -9.8 : -9.1;
+    const nose = new THREE.Mesh(track(new THREE.SphereGeometry(fuseRadius, 20, 14)), whiteMat);
+    nose.scale.set(1, isTurkishA350 ? 0.9 : 0.94, isTurkishA350 ? 2.38 : 2.15);
+    nose.position.set(0, -0.05, noseZ);
     bodyGroup.add(nose);
 
-    const cockpitWin = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.65, 1.15)), glassMat);
-    cockpitWin.position.set(0, 0.72, -9.55);
-    cockpitWin.rotation.x = 0.38;
-    bodyGroup.add(cockpitWin);
+    if (isTurkishA350) {
+      // Signature Airbus A350 black wraparound cockpit "raccoon" mask
+      const mask = new THREE.Mesh(
+        track(new THREE.BoxGeometry(2.38, 0.72, 1.48)),
+        track(new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.12, metalness: 0.3, clearcoat: 0.9 }))
+      );
+      mask.position.set(0, 0.74, noseZ - 0.65);
+      mask.rotation.x = 0.34;
+      bodyGroup.add(mask);
 
-    const tailCone = new THREE.Mesh(track(new THREE.ConeGeometry(1.65, 6.2, 18)).rotateX(Math.PI / 2), whiteMat);
-    tailCone.position.set(0, 0.22, 12.2);
+      // Subtle dark visor nose glint strip inside mask
+      const glint = new THREE.Mesh(track(new THREE.BoxGeometry(1.96, 0.38, 0.18)), glassMat);
+      glint.position.set(0, 0.78, noseZ - 1.33);
+      glint.rotation.x = 0.34;
+      bodyGroup.add(glint);
+    } else {
+      const cockpitWin = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.65, 1.15)), glassMat);
+      cockpitWin.position.set(0, 0.72, -9.55);
+      cockpitWin.rotation.x = 0.38;
+      bodyGroup.add(cockpitWin);
+    }
+
+    const tailZ = isTurkishA350 ? 13.0 : 12.2;
+    const tailCone = new THREE.Mesh(track(new THREE.ConeGeometry(fuseRadius, isTurkishA350 ? 6.8 : 6.2, 18)).rotateX(Math.PI / 2), whiteMat);
+    tailCone.position.set(0, 0.24, tailZ);
     bodyGroup.add(tailCone);
 
-    const wingShape = makeWingShape(13.2, 4.9, 1.4, isGunship ? 1.8 : 5.2);
+    const wingSpan = isTurkishA350 ? 14.6 : 13.2;
+    const wingSweep = isGunship ? 1.8 : isTurkishA350 ? 5.9 : 5.2;
+    const wingShape = makeWingShape(wingSpan, isTurkishA350 ? 5.4 : 4.9, 1.35, wingSweep);
     const wingGeo = track(new THREE.ExtrudeGeometry(wingShape, { depth: 0.32, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.1, bevelSegments: 2 }));
     wingGeo.rotateX(Math.PI / 2);
     const rWing = new THREE.Mesh(wingGeo, wingMat);
-    rWing.position.set(1.1, isGunship ? 1.25 : -0.45, -0.5);
-    rWing.rotation.z = isGunship ? 0 : 0.06;
+    rWing.position.set(1.15, isGunship ? 1.25 : -0.45, -0.5);
+    rWing.rotation.z = isGunship ? 0 : isTurkishA350 ? 0.08 : 0.06;
     rWing.castShadow = true;
     bodyGroup.add(rWing);
 
     const lWing = rWing.clone();
     lWing.scale.x = -1;
-    lWing.position.x = -1.1;
-    lWing.rotation.z = isGunship ? 0 : -0.06;
+    lWing.position.x = -1.15;
+    lWing.rotation.z = isGunship ? 0 : isTurkishA350 ? -0.08 : -0.06;
     bodyGroup.add(lWing);
 
     if (isGunship) {
@@ -843,6 +1124,39 @@ export function buildAircraftModel(
       const radome = new THREE.Mesh(track(new THREE.SphereGeometry(0.68, 12, 10)), accentMat);
       radome.position.set(0, -1.75, -5.2);
       bodyGroup.add(radome);
+    } else if (isTurkishA350) {
+      // Airbus A350 blended scimitar winglets: completely crimson red with the wild goose logo on both faces
+      const wlLogoMat = turkishLogoTex
+        ? track(new THREE.MeshBasicMaterial({ map: turkishLogoTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }))
+        : null;
+      const wlLogoGeo = track(new THREE.PlaneGeometry(0.92, 0.92));
+      for (const side of [-1, 1]) {
+        const lowerBend = new THREE.Mesh(track(new THREE.BoxGeometry(0.2, 1.45, 1.38)), accentMat);
+        lowerBend.position.set(side * 15.85, 1.3, 5.25);
+        lowerBend.rotation.z = side * -0.42;
+        lowerBend.rotation.x = 0.2;
+        bodyGroup.add(lowerBend);
+
+        const upperGroup = new THREE.Group();
+        upperGroup.position.set(side * 16.38, 2.78, 5.75);
+        upperGroup.rotation.z = side * -0.18;
+        upperGroup.rotation.x = 0.28;
+
+        const upperTip = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 1.95, 1.04)), accentMat);
+        upperGroup.add(upperTip);
+
+        if (wlLogoMat) {
+          // Wild goose emblem on BOTH outer and inner faces of the red winglet blade
+          for (const face of [-1, 1]) {
+            const wLogo = new THREE.Mesh(wlLogoGeo, wlLogoMat);
+            wLogo.position.set(face * 0.1, 0.05, 0);
+            wLogo.rotation.y = face * (Math.PI / 2);
+            wLogo.scale.x = face === -1 ? -1 : 1;
+            upperGroup.add(wLogo);
+          }
+        }
+        bodyGroup.add(upperGroup);
+      }
     } else {
       for (const side of [-1, 1]) {
         const winglet = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 2.1, 1.2)), accentMat);
@@ -852,68 +1166,86 @@ export function buildAircraftModel(
       }
     }
 
-    const engOffsets = isGunship ? [-9.2, -5.2, 5.2, 9.2] : [-5.2, 5.2];
+    const engOffsets = isGunship ? [-9.2, -5.2, 5.2, 9.2] : isTurkishA350 ? [-5.5, 5.5] : [-5.2, 5.2];
     for (const ex of engOffsets) {
       const eng = new THREE.Group();
       // Wide intake faces forward (-Z), narrower exhaust faces rear (+Z)
-      const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(isGunship ? 0.6 : 0.96, isGunship ? 0.65 : 1.08, isGunship ? 3.2 : 3.6, 16)).rotateX(Math.PI / 2), whiteMat);
+      const engRFront = isGunship ? 0.6 : isTurkishA350 ? 1.12 : 0.96;
+      const engRRear = isGunship ? 0.65 : isTurkishA350 ? 1.24 : 1.08;
+      const engLen = isGunship ? 3.2 : isTurkishA350 ? 4.1 : 3.6;
+      const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(engRFront, engRRear, engLen, 18)).rotateX(Math.PI / 2), whiteMat);
       eng.add(cowl);
-      const lip = new THREE.Mesh(track(new THREE.TorusGeometry(isGunship ? 0.62 : 1.04, 0.1, 8, 16)), chromeMat);
-      lip.position.z = isGunship ? -1.58 : -1.78;
+      const lip = new THREE.Mesh(track(new THREE.TorusGeometry(engRRear - 0.04, 0.11, 8, 18)), chromeMat);
+      lip.position.z = -engLen * 0.49;
       eng.add(lip);
-      const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 1.05, 2.2)), wingMat);
-      pylon.position.set(0, isGunship ? 0.52 : 0.95, 0.35);
+      const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(0.34, 1.1, 2.3)), wingMat);
+      pylon.position.set(0, isGunship ? 0.52 : 1.05, 0.35);
       eng.add(pylon);
       const fan = new THREE.Group();
-      fan.position.z = isGunship ? -1.35 : -1.52;
-      for (let b = 0; b < 6; b++) {
-        const blade = new THREE.Mesh(track(new THREE.BoxGeometry(isGunship ? 1.1 : 1.85, 0.14, 0.06)), darkMetalMat);
-        blade.rotation.z = (b / 6) * Math.PI;
+      fan.position.z = -engLen * 0.42;
+      for (let b = 0; b < (isTurkishA350 ? 8 : 6); b++) {
+        const blade = new THREE.Mesh(track(new THREE.BoxGeometry(isGunship ? 1.1 : engRFront * 1.92, 0.14, 0.06)), darkMetalMat);
+        blade.rotation.z = (b / (isTurkishA350 ? 8 : 6)) * Math.PI;
         fan.add(blade);
       }
       eng.add(fan);
       fanGroups.push(fan);
-      eng.position.set(ex, isGunship ? 0.55 : -1.55, isGunship ? -1.6 : -0.8);
+      eng.position.set(ex, isGunship ? 0.55 : isTurkishA350 ? -1.62 : -1.55, isGunship ? -1.6 : -0.95);
       bodyGroup.add(eng);
     }
 
-    flapLeft = new THREE.Mesh(track(new THREE.BoxGeometry(4.6, 0.16, 0.72)), accentMat);
-    flapLeft.position.set(-4.2, isGunship ? 1.15 : -0.45, 2.35);
+    flapLeft = new THREE.Mesh(track(new THREE.BoxGeometry(4.8, 0.16, 0.72)), isTurkishA350 ? wingMat : accentMat);
+    flapLeft.position.set(-4.3, isGunship ? 1.15 : -0.45, 2.45);
     flapRight = flapLeft.clone();
-    flapRight.position.x = 4.2;
-    aileronLeft = new THREE.Mesh(track(new THREE.BoxGeometry(3.2, 0.14, 0.6)), whiteMat);
-    aileronLeft.position.set(-10.5, isGunship ? 1.15 : 0.05, isGunship ? 1.8 : 4.1);
+    flapRight.position.x = 4.3;
+    aileronLeft = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.14, 0.6)), whiteMat);
+    aileronLeft.position.set(isTurkishA350 ? -11.4 : -10.5, isGunship ? 1.15 : 0.12, isGunship ? 1.8 : 4.4);
     aileronRight = aileronLeft.clone();
-    aileronRight.position.x = 10.5;
+    aileronRight.position.x = isTurkishA350 ? 11.4 : 10.5;
     bodyGroup.add(flapLeft, flapRight, aileronLeft, aileronRight);
 
-    const hShape = makeWingShape(5.4, 2.5, 0.9, 2.2);
+    const hShape = makeWingShape(isTurkishA350 ? 5.9 : 5.4, 2.6, 0.9, 2.4);
     const hGeo = track(new THREE.ExtrudeGeometry(hShape, { depth: 0.18, bevelEnabled: false }));
     hGeo.rotateX(Math.PI / 2);
     const rh = new THREE.Mesh(hGeo, wingMat);
-    rh.position.set(0.6, 0.35, -0.8);
+    rh.position.set(0.65, 0.35, -0.8);
     const lh = rh.clone();
     lh.scale.x = -1;
-    lh.position.x = -0.6;
+    lh.position.x = -0.65;
     elevator = new THREE.Group();
-    elevator.position.set(0, 0.35, 11.4);
+    elevator.position.set(0, 0.35, isTurkishA350 ? 12.1 : 11.4);
     elevator.add(rh, lh);
     bodyGroup.add(elevator);
 
     const finShape = new THREE.Shape();
     finShape.moveTo(0, 0);
-    finShape.lineTo(5.6, 0);
-    finShape.lineTo(2.4, 5.2);
-    finShape.lineTo(0.8, 5.2);
+    finShape.lineTo(isTurkishA350 ? 6.1 : 5.6, 0);
+    finShape.lineTo(isTurkishA350 ? 2.5 : 2.4, isTurkishA350 ? 5.85 : 5.2);
+    finShape.lineTo(0.85, isTurkishA350 ? 5.85 : 5.2);
     finShape.closePath();
     const finGeo = track(new THREE.ExtrudeGeometry(finShape, { depth: 0.32, bevelEnabled: false }));
     finGeo.rotateY(Math.PI / 2);
+    const finZ = isTurkishA350 ? 14.3 : 13.5;
     const fin = new THREE.Mesh(finGeo, tailMat);
-    fin.position.set(-0.16, 1.05, 13.5);
+    fin.position.set(-0.16, 1.05, finZ);
     fin.castShadow = true;
     bodyGroup.add(fin);
-    rudder = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 4.2, 0.9)), accentMat);
-    rudder.position.set(0, 3.6, 13.8);
+
+    if (isTurkishA350 && turkishLogoTex) {
+      // Wild goose emblem on both sides of the crimson vertical tail fin (soaring forward on both sides)
+      const logoMat = track(new THREE.MeshBasicMaterial({ map: turkishLogoTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      const logoGeo = track(new THREE.PlaneGeometry(3.65, 3.65));
+      for (const side of [-1, 1]) {
+        const logo = new THREE.Mesh(logoGeo, logoMat);
+        logo.position.set(side * 0.19, 3.55, finZ - 2.35);
+        logo.rotation.y = side * (Math.PI / 2);
+        logo.scale.x = side === -1 ? -1 : 1;
+        bodyGroup.add(logo);
+      }
+    }
+
+    rudder = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, isTurkishA350 ? 4.8 : 4.2, 0.9)), isTurkishA350 ? tailMat : accentMat);
+    rudder.position.set(0, isTurkishA350 ? 3.85 : 3.6, isTurkishA350 ? 14.6 : 13.8);
     bodyGroup.add(rudder);
 
     const nLeg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.14, 0.14, 2.1, 8)), chromeMat);

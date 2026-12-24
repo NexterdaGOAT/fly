@@ -41,6 +41,7 @@ export type PlaneVisualId =
   | 'sr72_darkstar'
   | 'apex_valkyrie'
   | 'horizon_737'
+  | 'a350_turkish'
   | 'ac130_spectre'
   | 'b2_spirit';
 
@@ -156,6 +157,7 @@ export const PLANE_CATALOG: PlaneDef[] = [
   { id: 'p_falcon', name: 'Falcon F-16', category: 'Fighter', airframe: 'falcon', visualId: 'f16_falcon', hpBonus: 15, speedMult: 1.0, gunDmgMult: 1.05, missileDmgMult: 1.05, cost: 780, rankReq: 1, hullHex: 0x64748b, secondaryHex: 0x334155, liveryHex: 0x38bdf8, canopyHex: 0x1e293b, swatch: '#38bdf8' },
   { id: 'p_texan', name: 'Texan II CAS', category: 'Prop', airframe: 'skyhawk', visualId: 'texan_cas', hpBonus: 40, speedMult: 1.02, gunDmgMult: 1.25, missileDmgMult: 1.12, cost: 1160, rankReq: 1, hullHex: 0x4b5d44, secondaryHex: 0x22291f, liveryHex: 0x22c55e, canopyHex: 0x111827, swatch: '#22c55e' },
   { id: 'p_horizon', name: 'Horizon 737', category: 'Heavy', airframe: 'horizon', visualId: 'horizon_737', hpBonus: 75, speedMult: 0.96, gunDmgMult: 1.12, missileDmgMult: 1.18, cost: 1540, rankReq: 1, hullHex: 0xf1f5f9, secondaryHex: 0x0f2947, liveryHex: 0x0ea5e9, canopyHex: 0x0d1b2a, swatch: '#0ea5e9' },
+  { id: 'p_turkish_a350', name: 'Turkish Voyager', category: 'Heavy', airframe: 'horizon', visualId: 'a350_turkish', hpBonus: 95, speedMult: 1.04, gunDmgMult: 1.18, missileDmgMult: 1.24, cost: 1550, rankReq: 1, hullHex: 0xf8fafc, secondaryHex: 0xe30a17, liveryHex: 0xe30a17, canopyHex: 0x0b1220, swatch: '#e30a17' },
   { id: 'p_gripen', name: 'Gripen E', category: 'Fighter', airframe: 'falcon', visualId: 'gripen_e', hpBonus: 45, speedMult: 1.08, gunDmgMult: 1.2, missileDmgMult: 1.18, cost: 1980, rankReq: 1, hullHex: 0x7c8b99, secondaryHex: 0x2b3642, liveryHex: 0xf59e0b, canopyHex: 0x1e293b, swatch: '#94a3b8' },
   { id: 'p_rafale', name: 'Rafale M', category: 'Fighter', airframe: 'falcon', visualId: 'rafale_m', hpBonus: 60, speedMult: 1.12, gunDmgMult: 1.26, missileDmgMult: 1.25, cost: 2540, rankReq: 1, hullHex: 0x25406b, secondaryHex: 0x15253d, liveryHex: 0x60a5fa, canopyHex: 0x0f172a, swatch: '#3b82f6' },
   { id: 'p_typhoon', name: 'Eurofighter Typhoon', category: 'Fighter', airframe: 'falcon', visualId: 'typhoon', hpBonus: 70, speedMult: 1.16, gunDmgMult: 1.32, missileDmgMult: 1.3, cost: 3100, rankReq: 1, hullHex: 0x9aa6b2, secondaryHex: 0x3b4754, liveryHex: 0xef4444, canopyHex: 0x0f172a, swatch: '#ef4444' },
