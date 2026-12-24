@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ContinentId } from './continents';
-import { WATER_LEVEL, fbm, getTerrainHeight, isNearAnyAirport, isNearAnyBaseRunway } from './worldData';
+import { WATER_LEVEL, fbm, getTerrainHeight, isNearAnyAirport, isNearAnyBaseRunway, setBuildingCrateSpots, type BuildingCrateSpot } from './worldData';
 import { addBoxCollider, clearColliderGroup, getSurfaceHeight } from './collision';
 
 export interface ContinentPropsRig {
@@ -547,6 +547,7 @@ function isInCityZone(x: number, z: number): boolean {
 
 export function buildContinentProps(continentId: ContinentId, isSoftwareGl: boolean): ContinentPropsRig {
   clearColliderGroup('props');
+  const interiorSpots: BuildingCrateSpot[] = [];
   const pal = BIOME_PALETTES[continentId];
   const group = new THREE.Group();
   const windmillBlades: THREE.Object3D[] = [];
@@ -705,6 +706,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     cabRoofs.setMatrixAt(cPlaced, dummy.matrix);
     cabChims.setMatrixAt(cPlaced, dummy.matrix);
     addHollowRoomColliders(cx, cz, h, 5.4 * sc, 10.5 * sc, 8.2 * sc, 0.65 * sc, 2.6 * sc, rotY, false, 'Log Cabin');
+    interiorSpots.push({ x: cx, z: cz, y: h + 0.25, kind: 'cabin' });
     cPlaced++;
   }
   cabRoom.finalize(cPlaced, false);
@@ -768,6 +770,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     hRoofs.setMatrixAt(hPlaced, dummy.matrix);
     hRoofs.setColorAt(hPlaced, tmpCol.setHex(pal.houseRoofColors[i % pal.houseRoofColors.length]));
     addHollowRoomColliders(hx, hz, h, 7.0 * sc, 12.5 * sc, 10.5 * sc, 0.7 * sc, 3.0 * sc, rotY, false, 'House');
+    interiorSpots.push({ x: hx, z: hz, y: h + 0.25, kind: 'house' });
     hPlaced++;
   }
   hRoom.finalize(hPlaced, true);
@@ -814,6 +817,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     bRoofs.setMatrixAt(bPlaced, dummy.matrix);
     silos.setMatrixAt(bPlaced, dummy.matrix);
     addHollowRoomColliders(bx, bz, h, 10.8, 20, 14, 0.9, 6.8, rotY, true, 'Barn');
+    interiorSpots.push({ x: bx, z: bz, y: h + 0.25, kind: 'barn' });
     bPlaced++;
   }
   bRoom.finalize(bPlaced, false);
@@ -931,9 +935,11 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
         const wz = dz + Math.sin(ang) * r;
         addBoxCollider('props', wx, wz, h - 1, h + 9 * sc, 2.2 * sc, 8.5 * sc, -ang, 'Polar Dome');
       }
+      interiorSpots.push({ x: dx, z: dz, y: h + 0.25, kind: 'dome' });
       dPlaced++;
     }
   }
+  setBuildingCrateSpots('props', interiorSpots);
 
   if (pal.hasIcebergs) {
     const bergGeo = track(new THREE.DodecahedronGeometry(26, 0));

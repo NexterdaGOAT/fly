@@ -46,37 +46,37 @@ interface IslandSlot {
 // Fortified island airbases placed cleanly inside each of the 4 hard continents' oceans/channels
 const CONTINENT_ISLAND_SLOTS: Partial<Record<ContinentId, IslandSlot[]>> = {
   africa: [
-    { x: -3300, z: -1450, headingDeg: 10, elevation: 26, name: 'Cape Verde Atoll' },
-    { x: -4250, z: -650, headingDeg: 350, elevation: 28, name: 'Corsair Cay' },
-    { x: -3550, z: 950, headingDeg: 15, elevation: 25, name: 'Dune Isle Airbase' },
-    { x: -4450, z: 1950, headingDeg: 345, elevation: 30, name: 'Goldcoast Reef' },
-    { x: -3450, z: 3250, headingDeg: 25, elevation: 27, name: 'Savanna Key' },
-    { x: -4400, z: 3950, headingDeg: 0, elevation: 32, name: 'Obsidian Atoll' },
+    { x: -3550, z: -1850, headingDeg: 10, elevation: 26, name: 'Cape Verde Atoll' },
+    { x: -4900, z: -900, headingDeg: 350, elevation: 28, name: 'Corsair Cay' },
+    { x: -3800, z: 950, headingDeg: 15, elevation: 25, name: 'Dune Isle Airbase' },
+    { x: -5050, z: 2250, headingDeg: 345, elevation: 30, name: 'Goldcoast Reef' },
+    { x: -3750, z: 3650, headingDeg: 25, elevation: 27, name: 'Savanna Key' },
+    { x: -4950, z: 4650, headingDeg: 0, elevation: 32, name: 'Obsidian Atoll' },
   ],
   asia: [
-    { x: 3450, z: -2350, headingDeg: 350, elevation: 28, name: 'Lotus Isle' },
-    { x: 4400, z: -1400, headingDeg: 15, elevation: 30, name: 'Pearl Harbor Cay' },
-    { x: 3500, z: -250, headingDeg: 0, elevation: 26, name: 'Jade Shoal' },
-    { x: 4500, z: 850, headingDeg: 340, elevation: 32, name: 'Typhoon Atoll' },
-    { x: 3550, z: 2150, headingDeg: 20, elevation: 29, name: 'Serpent Key' },
-    { x: 4350, z: 3350, headingDeg: 355, elevation: 34, name: 'Dragon Isle Citadel' },
+    { x: 3750, z: -2850, headingDeg: 350, elevation: 28, name: 'Lotus Isle' },
+    { x: 5000, z: -1600, headingDeg: 15, elevation: 30, name: 'Pearl Harbor Cay' },
+    { x: 3800, z: -200, headingDeg: 0, elevation: 26, name: 'Jade Shoal' },
+    { x: 5100, z: 1150, headingDeg: 340, elevation: 32, name: 'Typhoon Atoll' },
+    { x: 3850, z: 2650, headingDeg: 20, elevation: 29, name: 'Serpent Key' },
+    { x: 4950, z: 4050, headingDeg: 355, elevation: 34, name: 'Dragon Isle Citadel' },
   ],
   oceania: [
-    { x: -3350, z: 2750, headingDeg: 85, elevation: 25, name: 'Lagoon Strip' },
-    { x: -2050, z: 3650, headingDeg: 100, elevation: 27, name: 'Coral Cay' },
-    { x: -550, z: 3250, headingDeg: 75, elevation: 24, name: 'Azure Atoll' },
-    { x: 950, z: 3950, headingDeg: 95, elevation: 28, name: 'Manta Key' },
-    { x: 2350, z: 3150, headingDeg: 80, elevation: 26, name: 'Barrier Reef Base' },
-    { x: 3650, z: 3950, headingDeg: 90, elevation: 30, name: 'Pacific Bastion' },
+    { x: -3950, z: 2950, headingDeg: 85, elevation: 25, name: 'Lagoon Strip' },
+    { x: -2450, z: 4350, headingDeg: 100, elevation: 27, name: 'Coral Cay' },
+    { x: -650, z: 3550, headingDeg: 75, elevation: 24, name: 'Azure Atoll' },
+    { x: 1150, z: 4550, headingDeg: 95, elevation: 28, name: 'Manta Key' },
+    { x: 2850, z: 3450, headingDeg: 80, elevation: 26, name: 'Barrier Reef Base' },
+    { x: 4350, z: 4550, headingDeg: 90, elevation: 30, name: 'Pacific Bastion' },
   ],
   antarctica: [
-    { x: -2850, z: -2550, headingDeg: 20, elevation: 26, name: 'Drift Ice Base' },
-    { x: -4150, z: -1850, headingDeg: 350, elevation: 28, name: 'Pack Ice Atoll' },
-    { x: -3150, z: -750, headingDeg: 10, elevation: 25, name: 'Aurora Key' },
-    { x: -4350, z: 450, headingDeg: 345, elevation: 30, name: 'Blizzard Reef' },
-    { x: -3200, z: 1700, headingDeg: 25, elevation: 27, name: 'Frostbite Isle' },
-    { x: -4250, z: 2850, headingDeg: 0, elevation: 31, name: 'Polar Outpost' },
-    { x: -2550, z: 3650, headingDeg: 75, elevation: 34, name: 'Glacier Island Core' },
+    { x: -3150, z: -2950, headingDeg: 20, elevation: 26, name: 'Drift Ice Base' },
+    { x: -4750, z: -2050, headingDeg: 350, elevation: 28, name: 'Pack Ice Atoll' },
+    { x: -3450, z: -750, headingDeg: 10, elevation: 25, name: 'Aurora Key' },
+    { x: -4950, z: 650, headingDeg: 345, elevation: 30, name: 'Blizzard Reef' },
+    { x: -3550, z: 2050, headingDeg: 25, elevation: 27, name: 'Frostbite Isle' },
+    { x: -4850, z: 3450, headingDeg: 0, elevation: 31, name: 'Polar Outpost' },
+    { x: -2750, z: 4350, headingDeg: 75, elevation: 34, name: 'Glacier Island Core' },
   ],
 };
 
@@ -135,11 +135,11 @@ function buildTheaterBases(continentId: ContinentId = 'north_america'): SectorDe
 
   // 15 enemy bases arranged across mainland rings + offshore islands on the 4 hard continents
   const ringConfigs: Array<{ count: number; minR: number; maxR: number; tier: number; garrison: number; tCd: number; tDmg: number; cr: number; xp: number }> = [
-    { count: 3, minR: 720, maxR: 1180, tier: 1, garrison: 2, tCd: 2.1, tDmg: 4, cr: 75, xp: 95 },
-    { count: 3, minR: 1350, maxR: 1920, tier: 2, garrison: 4, tCd: 1.7, tDmg: 6, cr: 110, xp: 140 },
-    { count: 4, minR: 2050, maxR: 2780, tier: 3, garrison: 6, tCd: 1.38, tDmg: 8, cr: 155, xp: 195 },
-    { count: 3, minR: 2850, maxR: 3580, tier: 4, garrison: 8, tCd: 1.12, tDmg: 10, cr: 210, xp: 265 },
-    { count: 2, minR: 3680, maxR: 4550, tier: 5, garrison: 10, tCd: 0.9, tDmg: 13, cr: 290, xp: 360 },
+    { count: 3, minR: 1050, maxR: 1620, tier: 1, garrison: 2, tCd: 2.1, tDmg: 4, cr: 75, xp: 95 },
+    { count: 3, minR: 1780, maxR: 2480, tier: 2, garrison: 4, tCd: 1.7, tDmg: 6, cr: 110, xp: 140 },
+    { count: 4, minR: 2620, maxR: 3450, tier: 3, garrison: 6, tCd: 1.38, tDmg: 8, cr: 155, xp: 195 },
+    { count: 3, minR: 3600, maxR: 4380, tier: 4, garrison: 8, tCd: 1.12, tDmg: 10, cr: 210, xp: 265 },
+    { count: 2, minR: 4500, maxR: 5350, tier: 5, garrison: 10, tCd: 0.9, tDmg: 13, cr: 290, xp: 360 },
   ];
 
   let idx = 1;
@@ -178,27 +178,28 @@ function buildTheaterBases(continentId: ContinentId = 'north_america'): SectorDe
 
       // Search angles favoring dry land while checking terrain, airports, city & island moats
       const startAngle = -Math.PI * 0.65 + ((idx * 2.399) % (Math.PI * 2));
-      for (let attempt = 0; attempt < 96 && !found; attempt++) {
-        const ang = startAngle + (attempt / 96) * Math.PI * 2;
+      for (let attempt = 0; attempt < 120 && !found; attempt++) {
+        const ang = startAngle + (attempt / 120) * Math.PI * 2;
         const r = cfg.minR + ((attempt * 73) % 100) / 100 * (cfg.maxR - cfg.minR);
         const cx = Math.round(hqX + Math.cos(ang) * r);
         const cz = Math.round(hqZ + Math.sin(ang) * r);
-        if (Math.hypot(cx, cz) > 6200) continue;
+        if (Math.hypot(cx, cz) > 6400) continue;
         const h = getTerrainHeightRaw(cx, cz);
         if (h < WATER_LEVEL + 10 || h > 320) continue;
         if (isNearAnyAirport(cx, cz, 750)) continue;
         // Keep away from city skyline center (-1250, -320)
         if (cx > -2150 && cx < -240 && cz > -1320 && cz < 620) continue;
         let tooClose = false;
+        const minGap = attempt < 80 ? 1180 : 940;
         for (const existing of bases) {
-          if (Math.hypot(cx - existing.x, cz - existing.z) < 780) {
+          if (Math.hypot(cx - existing.x, cz - existing.z) < minGap) {
             tooClose = true;
             break;
           }
         }
         if (!tooClose) {
           for (const sl of islandSlots) {
-            if (Math.hypot(cx - sl.x, cz - sl.z) < 960) {
+            if (Math.hypot(cx - sl.x, cz - sl.z) < 1180) {
               tooClose = true;
               break;
             }

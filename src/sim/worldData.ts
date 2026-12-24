@@ -40,6 +40,27 @@ export function getBaseFlattenZones(): readonly BaseFlattenZone[] {
   return baseFlattenZones;
 }
 
+export interface BuildingCrateSpot {
+  x: number;
+  z: number;
+  y: number;
+  kind: 'bunker' | 'cabin' | 'house' | 'barn' | 'hangar' | 'terminal' | 'lobby' | 'dome';
+}
+
+const buildingSpotGroups: Record<'props' | 'world' | 'city', BuildingCrateSpot[]> = {
+  props: [],
+  world: [],
+  city: [],
+};
+
+export function setBuildingCrateSpots(group: 'props' | 'world' | 'city', spots: BuildingCrateSpot[]): void {
+  buildingSpotGroups[group] = spots;
+}
+
+export function getBuildingCrateSpots(): BuildingCrateSpot[] {
+  return [...buildingSpotGroups.world, ...buildingSpotGroups.city, ...buildingSpotGroups.props];
+}
+
 export function isNearAnyBaseRunway(x: number, z: number, margin = 85): boolean {
   for (let i = 0; i < baseFlattenZones.length; i++) {
     const bz = baseFlattenZones[i];

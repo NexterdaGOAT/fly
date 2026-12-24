@@ -24,7 +24,7 @@ import {
   type CombatJetRig,
   type SoldierRig,
 } from './combatModels';
-import { WATER_LEVEL } from './worldData';
+import { WATER_LEVEL, getBuildingCrateSpots, isNearAnyAirport } from './worldData';
 import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
@@ -119,6 +119,14 @@ export interface PlayerGroundInput {
   fireSecondary: boolean;
 }
 
+export interface ModeSwitchResult {
+  allowed: boolean;
+  message?: string;
+  boardedParkedPlane?: boolean;
+  parachuted?: boolean;
+  deployedAtBase?: boolean;
+}
+
 export class CombatEngine {
   public readonly group = new THREE.Group();
   public mode: PlayMode = 'air';
@@ -152,6 +160,15 @@ export class CombatEngine {
   public footSpeed = 0;
   public footRig: SoldierRig;
 
+  // Parachute & parked vehicle persistence
+  public isParachuting = false;
+  public hasParkedPlane = false;
+  public parkedPlanePos = new THREE.Vector3();
+  public parkedPlaneYaw = 0;
+  public hasParkedCar = false;
+  private parachuteRig: THREE.Group;
+  private parachuteCanopy: THREE.Group;
+
   private units: AIUnit[] = [];
   private projectiles: Projectile[] = [];
   private explosions: ExplosionFX[] = [];
@@ -167,6 +184,12 @@ export class CombatEngine {
   private lootCrates: Array<{
     group: THREE.Group;
     crate: THREE.Group;
+    body: THREE.Mesh;
+    lid: THREE.Mesh;
+    strapL: THREE.Mesh;
+    strapR: THREE.Mesh;
+    latchF: THREE.Mesh;
+    latchB: THREE.Mesh;
     ring: THREE.Mesh;
     pillar: THREE.Mesh;
     x: number;
@@ -176,6 +199,7 @@ export class CombatEngine {
     respawnTimer: number;
     isJackpot: boolean;
     isTempDrop: boolean;
+    indoor: boolean;
   }> = [];
   private nextId = 1;
   private totalCampaignBases = 0;
@@ -223,14 +247,16 @@ export class CombatEngine {
   private readonly crateLatchGeo = new THREE.BoxGeometry(1.1, 0.9, 0.4);
   private readonly crateRingGeo = new THREE.RingGeometry(4.2, 5.8, 20);
   private readonly cratePillarGeo = new THREE.CylinderGeometry(1.2, 2.8, 88, 10, 1, true);
-  private readonly crateBodyMat = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.58, metalness: 0.25 });
-  private readonly crateJackpotBodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 });
-  private readonly crateStrapMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
+  private readonly crateBodyMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, emissive: 0x14532d, emissiveIntensity: 0.25, roughness: 0.5, metalness: 0.2 });
+  private readonly crateJackpotBodyMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x92400e, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.72 });
+  private readonly crateStrapMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.38, metalness: 0.45 });
+  private readonly crateGreenLatchMat = new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.35, metalness: 0.4 });
   private readonly crateGoldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xd97706, emissiveIntensity: 0.45, roughness: 0.28, metalness: 0.8 });
-  private readonly crateStdRingMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
-  private readonly crateJackpotRingMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
-  private readonly crateStdPillarMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  private readonly crateStdRingMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false });
+  private readonly crateJackpotRingMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false });
+  private readonly crateStdPillarMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
   private readonly crateJackpotPillarMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  private readonly goldCrateChance = 0.12;
 
   // Reusable math helpers
   private readonly _tmpVec = new THREE.Vector3();
@@ -253,6 +279,67 @@ export class CombatEngine {
     this.footRig = buildSoldierModel('ally', true);
     this.footRig.root.visible = false;
     this.group.add(this.footRig.root);
+
+    // Parachute canopy rig (shown above soldier during airborne bailout)
+    this.parachuteRig = new THREE.Group();
+    this.parachuteRig.visible = false;
+    this.parachuteCanopy = new THREE.Group();
+    this.parachuteCanopy.position.set(0, 4.9, 0);
+
+    const canopyMain = new THREE.Mesh(
+      new THREE.SphereGeometry(3.8, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.65,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      })
+    );
+    canopyMain.scale.set(1.18, 0.66, 0.92);
+    this.parachuteCanopy.add(canopyMain);
+
+    const canopyStripe = new THREE.Mesh(
+      new THREE.SphereGeometry(3.84, 18, 8, -0.45, 0.9, 0, Math.PI * 0.47),
+      new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0x7c2d12,
+        emissiveIntensity: 0.12,
+        roughness: 0.6,
+        side: THREE.DoubleSide,
+      })
+    );
+    canopyStripe.scale.set(1.18, 0.66, 0.92);
+    this.parachuteCanopy.add(canopyStripe);
+
+    const canopyRim = new THREE.Mesh(
+      new THREE.TorusGeometry(3.75, 0.11, 6, 20).rotateX(Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.5 })
+    );
+    canopyRim.scale.set(1.18, 1, 0.92);
+    canopyRim.position.y = 0.14;
+    this.parachuteCanopy.add(canopyRim);
+
+    const cordMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+    const harnessTop = new THREE.Vector3(0, 1.35, 0);
+    const anchors: Array<[number, number, number]> = [
+      [-3.3, 4.95, -2.0],
+      [3.3, 4.95, -2.0],
+      [-3.3, 4.95, 2.0],
+      [3.3, 4.95, 2.0],
+    ];
+    for (const [ax, ay, az] of anchors) {
+      const end = new THREE.Vector3(ax, ay, az);
+      const len = harnessTop.distanceTo(end);
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, len, 4), cordMat);
+      cord.position.copy(harnessTop).add(end).multiplyScalar(0.5);
+      cord.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        end.clone().sub(harnessTop).normalize()
+      );
+      this.parachuteRig.add(cord);
+    }
+    this.parachuteRig.add(this.parachuteCanopy);
+    this.footRig.root.add(this.parachuteRig);
 
     // Build all 16 Military Bases (1 Allied HQ + 15 Progressive Enemy Bases) + Solid Compound Colliders
     clearColliderGroup('base');
@@ -459,10 +546,14 @@ export class CombatEngine {
       const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
       if (obj) obj.visible = !enabled && u.alive;
     }
-    for (const sm of this.sectorMeshes) {
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      const def = BATTLE_SECTORS[i];
+      const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
       sm.pillar.visible = !enabled;
       sm.ring.visible = !enabled;
       sm.baseRig.group.visible = !enabled;
+      sm.baseRig.runwayGroup.visible = !enabled || isOuterRunway;
     }
     for (const lc of this.lootCrates) {
       lc.group.visible = !enabled && lc.active;
@@ -482,8 +573,20 @@ export class CombatEngine {
     }
   }
 
-  private createLootCrateEntry(x: number, z: number, isJackpot: boolean, isTempDrop = false) {
-    const gy = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+  private applyCrateRarityMaterials(lc: (typeof this.lootCrates)[number], isJackpot: boolean): void {
+    lc.isJackpot = isJackpot;
+    lc.body.material = isJackpot ? this.crateJackpotBodyMat : this.crateBodyMat;
+    lc.lid.material = isJackpot ? this.crateGoldMat : this.crateStrapMat;
+    lc.strapL.material = isJackpot ? this.crateGoldMat : this.crateStrapMat;
+    lc.strapR.material = isJackpot ? this.crateGoldMat : this.crateStrapMat;
+    lc.latchF.material = isJackpot ? this.crateGoldMat : this.crateGreenLatchMat;
+    lc.latchB.material = isJackpot ? this.crateGoldMat : this.crateGreenLatchMat;
+    lc.ring.material = isJackpot ? this.crateJackpotRingMat : this.crateStdRingMat;
+    lc.pillar.material = isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat;
+  }
+
+  private createLootCrateEntry(x: number, z: number, isJackpot: boolean, isTempDrop = false, indoor = false, floorY?: number) {
+    const gy = floorY !== undefined ? floorY : Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
     const root = new THREE.Group();
     const crate = new THREE.Group();
 
@@ -495,60 +598,109 @@ export class CombatEngine {
     strapL.position.set(-1.55, 1.7, 0);
     const strapR = new THREE.Mesh(this.crateStrapGeo, isJackpot ? this.crateGoldMat : this.crateStrapMat);
     strapR.position.set(1.55, 1.7, 0);
-    const latchF = new THREE.Mesh(this.crateLatchGeo, this.crateGoldMat);
+    const latchF = new THREE.Mesh(this.crateLatchGeo, isJackpot ? this.crateGoldMat : this.crateGreenLatchMat);
     latchF.position.set(0, 2.2, 2.02);
-    const latchB = new THREE.Mesh(this.crateLatchGeo, this.crateGoldMat);
+    const latchB = new THREE.Mesh(this.crateLatchGeo, isJackpot ? this.crateGoldMat : this.crateGreenLatchMat);
     latchB.position.set(0, 2.2, -2.02);
     crate.add(body, lid, strapL, strapR, latchF, latchB);
+    if (indoor) crate.scale.setScalar(0.54);
 
     const ring = new THREE.Mesh(this.crateRingGeo, isJackpot ? this.crateJackpotRingMat : this.crateStdRingMat);
-    ring.position.y = 0.6;
+    ring.position.y = indoor ? 0.35 : 0.6;
     const pillar = new THREE.Mesh(this.cratePillarGeo, isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat);
-    pillar.position.y = 44;
+    if (indoor) {
+      // Short subtle interior beacon so crates inside cabins/houses stay inside the room
+      pillar.scale.set(0.42, 0.065, 0.42);
+      pillar.position.y = 3.2;
+    } else {
+      pillar.position.y = 44;
+    }
 
     root.add(crate, ring, pillar);
-    root.position.set(x, gy + 0.4, z);
+    root.position.set(x, gy + (indoor ? 0.12 : 0.4), z);
     root.visible = !this.exploreMode;
     this.group.add(root);
 
     return {
       group: root,
       crate,
+      body,
+      lid,
+      strapL,
+      strapR,
+      latchF,
+      latchB,
       ring,
       pillar,
       x,
-      y: gy + 0.4,
+      y: gy + (indoor ? 0.12 : 0.4),
       z,
       active: true,
       respawnTimer: 0,
       isJackpot,
       isTempDrop,
+      indoor,
     };
   }
 
-  private getDefaultCrateCoords(): Array<{ x: number; z: number; isJackpot: boolean }> {
-    const out: Array<{ x: number; z: number; isJackpot: boolean }> = [];
-    // One supply crate right near Allied HQ pad so players can spot it immediately
-    const hq = BATTLE_SECTORS[0];
-    out.push({ x: hq.x + 88, z: hq.z + 92, isJackpot: false });
-    // Field crates tucked outside enemy bases across all tiers
-    const idxs = [1, 2, 3, 5, 7, 9, 11, 13, 15];
-    for (let k = 0; k < idxs.length; k++) {
-      const def = BATTLE_SECTORS[idxs[k]];
-      if (!def) continue;
-      const angle = k * 1.15 + 0.7;
-      const dist = def.radius + 36;
-      const cx = def.x + Math.cos(angle) * dist;
-      const cz = def.z + Math.sin(angle) * dist;
-      out.push({ x: cx, z: cz, isJackpot: idxs[k] >= 11 });
+  private getDefaultCrateCoords(): Array<{ x: number; z: number; y?: number; isJackpot: boolean; indoor: boolean }> {
+    const out: Array<{ x: number; z: number; y?: number; isJackpot: boolean; indoor: boolean }> = [];
+    const rollGold = () => Math.random() < this.goldCrateChance;
+
+    // 1. Inside Military Base Command Bunkers (offset +3.5m right of the tactical desk)
+    for (let i = 0; i < BATTLE_SECTORS.length; i++) {
+      const def = BATTLE_SECTORS[i];
+      const by = Math.max(WATER_LEVEL + 0.5, getSurfaceHeight(def.x, def.z)) + 0.48;
+      // Always keep HQ starter crate green so players immediately see standard green vs rare gold
+      out.push({
+        x: def.x + 3.5,
+        z: def.z,
+        y: by,
+        isJackpot: i === 0 ? false : rollGold(),
+        indoor: true,
+      });
     }
+
+    // 2. Inside Enterable Buildings across the map (hangars, terminals, lobbies, cabins, houses, barns, domes)
+    const allSpots = getBuildingCrateSpots();
+    const byKind: Record<string, typeof allSpots> = {};
+    for (const sp of allSpots) {
+      if (!byKind[sp.kind]) byKind[sp.kind] = [];
+      byKind[sp.kind].push(sp);
+    }
+    const maxPerKind: Record<string, number> = {
+      hangar: 4,
+      terminal: 2,
+      lobby: 6,
+      cabin: 6,
+      house: 6,
+      barn: 4,
+      dome: 4,
+    };
+    for (const kind of Object.keys(maxPerKind)) {
+      const list = byKind[kind];
+      if (!list || list.length === 0) continue;
+      const take = Math.min(maxPerKind[kind], list.length);
+      const step = list.length / take;
+      for (let k = 0; k < take; k++) {
+        const sp = list[Math.floor(k * step)];
+        out.push({
+          x: sp.x,
+          z: sp.z,
+          y: sp.y,
+          isJackpot: rollGold(),
+          indoor: true,
+        });
+      }
+    }
+
     return out;
   }
 
   private initLootCrates(): void {
     const coords = this.getDefaultCrateCoords();
     for (const c of coords) {
-      this.lootCrates.push(this.createLootCrateEntry(c.x, c.z, c.isJackpot, false));
+      this.lootCrates.push(this.createLootCrateEntry(c.x, c.z, c.isJackpot, false, c.indoor, c.y));
     }
   }
 
@@ -561,24 +713,21 @@ export class CombatEngine {
   }
 
   private dropCrateAt(x: number, z: number, isJackpot: boolean): void {
-    // Reuse an inactive temp crate if available, otherwise add up to cap of 15
     const gy = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
     const existing = this.lootCrates.find((c) => c.isTempDrop && !c.active);
     if (existing) {
       existing.x = x;
       existing.z = z;
       existing.y = gy + 0.4;
-      existing.isJackpot = isJackpot;
       existing.active = true;
       existing.respawnTimer = 0;
       existing.group.position.set(x, existing.y, z);
-      existing.ring.material = isJackpot ? this.crateJackpotRingMat : this.crateStdRingMat;
-      existing.pillar.material = isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat;
+      this.applyCrateRarityMaterials(existing, isJackpot);
       existing.group.visible = !this.exploreMode;
       return;
     }
-    if (this.lootCrates.length < 15) {
-      this.lootCrates.push(this.createLootCrateEntry(x, z, isJackpot, true));
+    if (this.lootCrates.length < 56) {
+      this.lootCrates.push(this.createLootCrateEntry(x, z, isJackpot, true, false));
     }
   }
 
@@ -866,8 +1015,9 @@ export class CombatEngine {
         offsetX: def.runwayOffsetX,
         isIsland: def.isIsland,
       });
+      const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
       newRig.group.visible = !this.exploreMode;
-      newRig.runwayGroup.visible = true;
+      newRig.runwayGroup.visible = !this.exploreMode || isOuterRunway;
       sm.baseRig = newRig;
       this.group.add(newRig.group);
       this.group.add(newRig.runwayGroup);
@@ -944,6 +1094,7 @@ export class CombatEngine {
     this.projectiles.length = 0;
     this.rebuildEnemyUnitModels(continent);
     for (const u of this.units) this.respawnUnit(u);
+    this.resetParkedAndChuteState();
     this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
 
@@ -983,6 +1134,7 @@ export class CombatEngine {
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
     for (const u of this.units) this.respawnUnit(u);
+    this.resetParkedAndChuteState();
     this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
 
@@ -1060,14 +1212,220 @@ export class CombatEngine {
     this.footSpeed = 0;
   }
 
+  private resetParkedAndChuteState(): void {
+    this.isParachuting = false;
+    this.parachuteRig.visible = false;
+    this.parachuteCanopy.rotation.set(0, 0, 0);
+    this.hasParkedPlane = false;
+    this.hasParkedCar = false;
+  }
+
+  public isInAlliedBaseOrAirport(x: number, z: number): boolean {
+    if (isNearAnyAirport(x, z, 280)) return true;
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      if (sm.state.owner !== 'ally') continue;
+      const def = BATTLE_SECTORS[i];
+      if (Math.hypot(x - def.x, z - def.z) <= Math.max(165, def.radius + 25)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public tryRequestModeSwitch(
+    nextMode: PlayMode,
+    aircraftPos: THREE.Vector3,
+    aircraftQuat: THREE.Quaternion,
+    aircraftOnGround: boolean
+  ): ModeSwitchResult {
+    if (nextMode === this.mode) return { allowed: true };
+
+    this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat);
+    const airYaw = Math.atan2(-this._tmpDir.x, -this._tmpDir.z);
+    const groundAtPlane = Math.max(WATER_LEVEL, getSurfaceHeight(aircraftPos.x, aircraftPos.z));
+    const agl = aircraftPos.y - groundAtPlane;
+    const planeIsLanded = aircraftOnGround || agl <= 14;
+
+    if (nextMode === 'foot') {
+      if (this.mode === 'air') {
+        if (!planeIsLanded) {
+          // Bail out mid-air with parachute; plane is abandoned/lost
+          this.mode = 'foot';
+          this.isParachuting = true;
+          this.parachuteRig.visible = true;
+          this.parachuteCanopy.rotation.set(0, 0, 0);
+          this.hasParkedPlane = false;
+          this.footPos.set(aircraftPos.x, Math.max(groundAtPlane + 5, aircraftPos.y - 2.2), aircraftPos.z);
+          this.footVelY = -4.2;
+          this.footYaw = airYaw;
+          this.footGrounded = false;
+          this.footSpeed = 0;
+          this.refreshGearStats(false);
+          this.ammo = this.maxAmmo;
+          this.carRig.root.visible = this.hasParkedCar;
+          this.footRig.root.position.copy(this.footPos);
+          this.footRig.root.rotation.y = this.footYaw;
+          this.footRig.root.visible = true;
+          const msg = this.exploreMode
+            ? 'Chute deployed! Steer with WASD / stick.'
+            : 'Chute deployed! Steer down · Get a new plane at any allied base.';
+          this.lastEvent = msg;
+          this.lastEventTimer = 4.2;
+          return { allowed: true, parachuted: true, message: msg };
+        }
+
+        // Landed plane exit: park plane visibly right where it landed
+        this.hasParkedPlane = true;
+        this.parkedPlanePos.copy(aircraftPos);
+        this.parkedPlaneYaw = airYaw;
+        this.mode = 'foot';
+        this.isParachuting = false;
+        this.parachuteRig.visible = false;
+        const sideX = Math.cos(airYaw) * 11;
+        const sideZ = -Math.sin(airYaw) * 11;
+        const fx = THREE.MathUtils.clamp(aircraftPos.x + sideX, -6400, 6400);
+        const fz = THREE.MathUtils.clamp(aircraftPos.z + sideZ, -6400, 6400);
+        const fCol = resolveGroundCollision(fx, groundAtPlane, fz, 0.9, 1.9, this.exploreMode);
+        this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
+        this.footVelY = 0;
+        this.footYaw = airYaw;
+        this.footGrounded = true;
+        this.footSpeed = 0;
+        this.refreshGearStats(false);
+        this.ammo = this.maxAmmo;
+        this.carRig.root.visible = this.hasParkedCar;
+        this.footRig.root.visible = false;
+        const msg = 'Exited plane — walk back and press 1 to board it again.';
+        this.lastEvent = msg;
+        this.lastEventTimer = 3.8;
+        return { allowed: true, message: msg };
+      }
+
+      // Leaving tank on foot: park tank visibly right where it is
+      this.hasParkedCar = true;
+      this.mode = 'foot';
+      this.isParachuting = false;
+      this.parachuteRig.visible = false;
+      const sideX = Math.cos(this.carYaw) * 6.5;
+      const sideZ = -Math.sin(this.carYaw) * 6.5;
+      const fx = THREE.MathUtils.clamp(this.carPos.x + sideX, -6400, 6400);
+      const fz = THREE.MathUtils.clamp(this.carPos.z + sideZ, -6400, 6400);
+      const gy = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fx, fz));
+      const fCol = resolveGroundCollision(fx, gy, fz, 0.9, 1.9, this.exploreMode);
+      this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
+      this.footVelY = 0;
+      this.footYaw = this.carYaw;
+      this.footGrounded = true;
+      this.footSpeed = 0;
+      this.refreshGearStats(false);
+      this.ammo = this.maxAmmo;
+      this.carRig.root.visible = true;
+      this.carRig.root.position.copy(this.carPos);
+      this.footRig.root.visible = false;
+      const msg = 'Exited tank — walk back and press 2 to re-enter.';
+      this.lastEvent = msg;
+      this.lastEventTimer = 3.2;
+      return { allowed: true, message: msg };
+    }
+
+    if (nextMode === 'car') {
+      let boardedParkedTank = false;
+      if (this.mode === 'foot') {
+        const nearParkedTank =
+          this.hasParkedCar &&
+          Math.hypot(this.footPos.x - this.carPos.x, this.footPos.z - this.carPos.z) <= 28;
+        const atBase = this.isInAlliedBaseOrAirport(this.footPos.x, this.footPos.z);
+        if (!this.exploreMode && !nearParkedTank && !atBase) {
+          const msg = 'Get your tank at an allied base or airport!';
+          this.lastEvent = msg;
+          this.lastEventTimer = 3.4;
+          return { allowed: false, message: msg };
+        }
+        if (nearParkedTank) {
+          boardedParkedTank = true;
+        } else {
+          this.resetGroundPositionsNear(this.footPos.x, this.footPos.z, this.footYaw);
+        }
+      } else if (this.mode === 'air') {
+        const atBase = this.isInAlliedBaseOrAirport(aircraftPos.x, aircraftPos.z);
+        if (!this.exploreMode && (!planeIsLanded || !atBase)) {
+          const msg = 'Land at an allied base or airport to get your tank!';
+          this.lastEvent = msg;
+          this.lastEventTimer = 3.6;
+          return { allowed: false, message: msg };
+        }
+        if (planeIsLanded) {
+          this.hasParkedPlane = true;
+          this.parkedPlanePos.copy(aircraftPos);
+          this.parkedPlaneYaw = airYaw;
+        } else {
+          this.hasParkedPlane = false;
+        }
+        this.resetGroundPositionsNear(aircraftPos.x + Math.cos(airYaw) * 16, aircraftPos.z - Math.sin(airYaw) * 16, airYaw);
+      }
+
+      this.mode = 'car';
+      this.isParachuting = false;
+      this.parachuteRig.visible = false;
+      this.hasParkedCar = true;
+      this.refreshGearStats(false);
+      this.ammo = this.maxAmmo;
+      this.carRig.root.visible = true;
+      this.carRig.root.position.copy(this.carPos);
+      this.footRig.root.visible = false;
+      const msg = boardedParkedTank ? 'Back in your tank.' : 'Tank ready!';
+      this.lastEvent = msg;
+      this.lastEventTimer = 2.6;
+      return { allowed: true, message: msg };
+    }
+
+    // nextMode === 'air'
+    const px = this.mode === 'car' ? this.carPos.x : this.footPos.x;
+    const pz = this.mode === 'car' ? this.carPos.z : this.footPos.z;
+    const nearParkedPlane =
+      this.hasParkedPlane &&
+      Math.hypot(px - this.parkedPlanePos.x, pz - this.parkedPlanePos.z) <= 32;
+    const atBase = this.isInAlliedBaseOrAirport(px, pz);
+    if (!this.exploreMode && !nearParkedPlane && !atBase) {
+      const msg = 'Return to your parked plane or an allied base to fly again!';
+      this.lastEvent = msg;
+      this.lastEventTimer = 3.6;
+      return { allowed: false, message: msg };
+    }
+    if (this.mode === 'car') {
+      this.hasParkedCar = true;
+    }
+    this.mode = 'air';
+    this.isParachuting = false;
+    this.parachuteRig.visible = false;
+    this.hasParkedPlane = false;
+    this.refreshGearStats(false);
+    this.ammo = this.maxAmmo;
+    this.carRig.root.visible = this.hasParkedCar;
+    this.footRig.root.visible = false;
+    const msg = nearParkedPlane ? 'Back in your plane!' : 'Plane ready at base — clear for takeoff!';
+    this.lastEvent = msg;
+    this.lastEventTimer = 3.0;
+    return {
+      allowed: true,
+      boardedParkedPlane: nearParkedPlane,
+      deployedAtBase: !nearParkedPlane,
+      message: msg,
+    };
+  }
+
   public setMode(nextMode: PlayMode, aircraftPos: THREE.Vector3, aircraftQuat: THREE.Quaternion): void {
     if (this.mode === nextMode) return;
     this.mode = nextMode;
+    this.isParachuting = false;
+    this.parachuteRig.visible = false;
 
     if (nextMode === 'car') {
       this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat);
       const yaw = Math.atan2(-this._tmpDir.x, -this._tmpDir.z);
       this.resetGroundPositionsNear(aircraftPos.x, aircraftPos.z, yaw);
+      this.hasParkedCar = true;
     } else if (nextMode === 'foot') {
       const srcPos = this.carRig.root.visible ? this.carPos : aircraftPos;
       const yaw = this.carRig.root.visible ? this.carYaw : this.footYaw;
@@ -1076,7 +1434,7 @@ export class CombatEngine {
     this.refreshGearStats(false);
     this.ammo = this.maxAmmo;
 
-    this.carRig.root.visible = nextMode === 'car';
+    this.carRig.root.visible = nextMode === 'car' || (nextMode === 'foot' && this.hasParkedCar);
     this.footRig.root.visible = nextMode === 'foot';
   }
 
@@ -1327,7 +1685,9 @@ export class CombatEngine {
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.35);
       }
     } else if (active && this.mode === 'foot') {
-      const moveSpd = (groundInput.sprint ? 16 : 9.5) * spdMult;
+      const moveSpd = this.isParachuting
+        ? (groundInput.sprint ? 26 : 18) * spdMult
+        : (groundInput.sprint ? 16 : 9.5) * spdMult;
       const fwdX = -Math.sin(groundInput.aimYaw);
       const fwdZ = -Math.cos(groundInput.aimYaw);
       const rightX = Math.cos(groundInput.aimYaw);
@@ -1339,7 +1699,9 @@ export class CombatEngine {
       if (mLen > 0.05) {
         const nextX = THREE.MathUtils.clamp(this.footPos.x + (mx / mLen) * moveSpd * clampedDt, -6500, 6500);
         const nextZ = THREE.MathUtils.clamp(this.footPos.z + (mz / mLen) * moveSpd * clampedDt, -6500, 6500);
-        if (getSurfaceHeight(nextX, nextZ) > WATER_LEVEL - 0.5) {
+        const curH = getSurfaceHeight(this.footPos.x, this.footPos.z);
+        const nextH = getSurfaceHeight(nextX, nextZ);
+        if (this.isParachuting || nextH > WATER_LEVEL - 0.5 || nextH > curH) {
           this.footPos.x = nextX;
           this.footPos.z = nextZ;
         }
@@ -1356,23 +1718,44 @@ export class CombatEngine {
 
       const terrainY = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(this.footPos.x, this.footPos.z));
       const floorY = fCol.topY > terrainY ? fCol.topY : terrainY;
-      if (groundInput.jump && this.footGrounded) {
-        this.footVelY = 10.5;
-        this.footGrounded = false;
-      }
-      this.footVelY -= 24 * clampedDt;
-      this.footPos.y += this.footVelY * clampedDt;
-      if (this.footPos.y <= floorY) {
-        this.footPos.y = floorY;
-        this.footVelY = 0;
-        this.footGrounded = true;
+      if (this.isParachuting) {
+        this.footVelY = Math.max(-8.2, this.footVelY - 4.6 * clampedDt);
+        this.footPos.y += this.footVelY * clampedDt;
+        const swayRoll = -groundInput.strafe * 0.22 + Math.sin(elapsed * 2.1) * 0.04;
+        const swayPitch = groundInput.forward * 0.14 + Math.cos(elapsed * 1.7) * 0.03;
+        this.parachuteCanopy.rotation.z = THREE.MathUtils.lerp(this.parachuteCanopy.rotation.z, swayRoll, 1 - Math.exp(-6 * clampedDt));
+        this.parachuteCanopy.rotation.x = THREE.MathUtils.lerp(this.parachuteCanopy.rotation.x, swayPitch, 1 - Math.exp(-6 * clampedDt));
+        if (this.footPos.y <= floorY) {
+          this.footPos.y = floorY;
+          this.footVelY = 0;
+          this.footGrounded = true;
+          this.isParachuting = false;
+          this.parachuteRig.visible = false;
+          this.parachuteCanopy.rotation.set(0, 0, 0);
+          this.lastEvent = 'Touchdown! Chute packed.';
+          this.lastEventTimer = 2.8;
+        }
+      } else {
+        if (groundInput.jump && this.footGrounded) {
+          this.footVelY = 10.5;
+          this.footGrounded = false;
+        }
+        this.footVelY -= 24 * clampedDt;
+        this.footPos.y += this.footVelY * clampedDt;
+        if (this.footPos.y <= floorY) {
+          this.footPos.y = floorY;
+          this.footVelY = 0;
+          this.footGrounded = true;
+        }
       }
 
       this.footRig.root.position.copy(this.footPos);
       this.footRig.root.rotation.y = this.footYaw;
-      this.footRig.root.visible = false;
+      this.footRig.root.visible = this.isParachuting;
+      this.parachuteRig.visible = this.isParachuting;
+      this.carRig.root.visible = this.hasParkedCar;
 
-      if (!this.exploreMode && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
+      if (!this.exploreMode && !this.isParachuting && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = this.eqWeapon.fireInterval / rateMult;
         this.ammo--;
         const spreadX = (Math.random() - 0.5) * this.eqWeapon.spread;
@@ -1972,7 +2355,7 @@ export class CombatEngine {
             this.playerHp = this.playerMaxHp;
             this.ammo = this.maxAmmo;
             this.refreshGearStats(true);
-            this.dropCrateAt(def.x + 36, def.z + 36, def.tier >= 3);
+            this.dropCrateAt(def.x + 36, def.z + 36, Math.random() < this.goldCrateChance);
             this.lastEvent = allThree
               ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR · Crate Dropped!`
               : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · Supply Crate Dropped!`;
@@ -2141,6 +2524,7 @@ export class CombatEngine {
           lc.respawnTimer -= clampedDt;
           if (lc.respawnTimer <= 0) {
             lc.active = true;
+            this.applyCrateRarityMaterials(lc, Math.random() < this.goldCrateChance);
             lc.group.visible = true;
           }
         }
@@ -2148,31 +2532,33 @@ export class CombatEngine {
       }
       lc.group.visible = true;
       lc.crate.rotation.y = elapsed * 0.9;
-      lc.crate.position.y = Math.sin(elapsed * 2.4 + lc.x * 0.05) * 0.65;
-      const pulse = 1 + Math.sin(elapsed * 3.1) * 0.14;
+      lc.crate.position.y = Math.sin(elapsed * 2.4 + lc.x * 0.05) * (lc.indoor ? 0.25 : 0.65);
+      const basePulse = lc.indoor ? 0.52 : 1;
+      const pulse = basePulse * (1 + Math.sin(elapsed * 3.1) * 0.14);
       lc.ring.scale.set(pulse, pulse, 1);
       lootCrateBlips.push({ x: lc.x, z: lc.z, isJackpot: lc.isJackpot });
 
       if (active) {
         const horizDist = Math.hypot(playerPos.x - lc.x, playerPos.z - lc.z);
-        const vertDist = Math.abs(playerPos.y - (lc.y + 3));
-        const collected =
-          this.mode === 'air'
+        const vertDist = Math.abs(playerPos.y - (lc.y + (lc.indoor ? 1.5 : 3)));
+        const collected = lc.indoor
+          ? this.mode !== 'air' && horizDist <= 9.5 && vertDist <= 8
+          : this.mode === 'air'
             ? horizDist <= 62 && vertDist <= 85
             : horizDist <= 18 && vertDist <= 28;
         if (collected) {
           lc.active = false;
           lc.respawnTimer = 90;
           lc.group.visible = false;
-          const isJackpot = lc.isJackpot || Math.random() < 0.14;
+          const isJackpot = lc.isJackpot;
           const credits = 0;
           const xp = 0;
           const bandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
           const ammoRefilled = this.refillAmmoPercent(isJackpot ? 1.0 : 0.6);
           const ammoTxt = ammoRefilled > 0 ? `+${ammoRefilled} Ammo` : 'Ammo Full';
           const label = isJackpot
-            ? `JACKPOT SUPPLY! +${bandages} Bandages · ${ammoTxt}`
-            : `Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt}`;
+            ? `GOLD SUPPLY CRATE! +${bandages} Bandages · ${ammoTxt}`
+            : `Green Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt}`;
           events.lootPickups.push({ credits, xp, bandages, ammoRefilled, isJackpot, label });
           this.lastEvent = label;
           this.lastEventTimer = 3.8;

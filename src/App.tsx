@@ -883,13 +883,13 @@ export default function App() {
 
   const handleBuyLootCrate = useCallback(() => {
     if (careerRef.current.credits < LOOT_CRATE_COST) return;
-    const isJackpot = Math.random() < 0.2;
+    const isJackpot = Math.random() < 0.12;
     const rewardBandages = isJackpot ? 4 : Math.random() < 0.5 ? 2 : 1;
     const ammoAdded = actionsRef.current?.refillAmmoPercent(isJackpot ? 1.0 : 0.75) ?? 0;
     const ammoLabel = ammoAdded > 0 ? `+${ammoAdded} Ammo` : 'Ammo Full';
     const msg = isJackpot
-      ? `JACKPOT SUPPLY! +${rewardBandages} Bandages · ${ammoLabel}`
-      : `Opened Supply Crate: +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''} · ${ammoLabel}`;
+      ? `GOLD SUPPLY CRATE! +${rewardBandages} Bandages · ${ammoLabel}`
+      : `Green Supply Crate: +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''} · ${ammoLabel}`;
 
     applyCareerUpdate((prev) => {
       if (prev.credits < LOOT_CRATE_COST) return { next: prev, xpAdd: 0, crAdd: 0 };
@@ -949,9 +949,14 @@ export default function App() {
   }, []);
 
   const handleModeSwitch = useCallback((mode: PlayMode) => {
+    const res = actionsRef.current?.setMode(mode);
+    if (res && !res.allowed) {
+      if (res.message) showCareerBanner(res.message);
+      return;
+    }
     setSimState((prev) => ({ ...prev, playMode: mode, paused: false }));
-    actionsRef.current?.setMode(mode);
-  }, []);
+    if (res?.message) showCareerBanner(res.message);
+  }, [showCareerBanner]);
 
   const handleTogglePause = useCallback(() => {
     setSimState((prev) => {

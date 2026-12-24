@@ -7,6 +7,8 @@ import {
   isNearAnyAirport,
   setActiveTerrainContinent,
   setBaseFlattenZones,
+  setBuildingCrateSpots,
+  type BuildingCrateSpot,
 } from './worldData';
 import {
   createBuildingFacadeTextures,
@@ -157,6 +159,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   disposables.push(concreteMat, hangarRoofMat, terminalGlassMat);
 
   let towerLightPos = new THREE.Vector3(165, 62, 120);
+  const airportInteriorSpots: BuildingCrateSpot[] = [];
 
   for (const ap of AIRPORTS) {
     const apGroup = new THREE.Group();
@@ -335,6 +338,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       addBoxCollider('world', slx, slz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
       addBoxCollider('world', srx, srz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
       addBoxCollider('world', rfx, rfz, ap.elevation + hh, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar Roof`);
+      airportInteriorSpots.push({ x: rfx, z: rfz, y: ap.elevation + 0.4, kind: 'hangar' });
     }
 
     // Enterable Airport Terminal Concourse & Control Tower
@@ -386,6 +390,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       addBoxCollider('world', tnx, tnz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
       addBoxCollider('world', tsx, tsz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
       addBoxCollider('world', trx, trz, ap.elevation + th, ap.elevation + th + 2.4, 52, 148, apRotY, `${ap.icao} Terminal Roof`);
+      airportInteriorSpots.push({ x: trx, z: trz, y: ap.elevation + 0.45, kind: 'terminal' });
       for (const sx of [-1, 1]) {
         const lx = tLocalX + sx * (tw * 0.5 - wt * 0.5);
         const [p1x, p1z] = toWorldXZ(lx, tLocalZ - (doorW * 0.5 + sideD * 0.5));
@@ -472,6 +477,8 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
   const rebuildCitySkyline = () => {
     clearColliderGroup('city');
+    setBuildingCrateSpots('world', airportInteriorSpots);
+    const lobbySpots: BuildingCrateSpot[] = [];
     let placedBuildings = 0;
     const wt = 1.4;
     const doorW = 6.2;
@@ -539,8 +546,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       lobbyFloor.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyFound.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyGlow.setMatrixAt(placedBuildings, dummy.matrix);
+      lobbySpots.push({ x: bx, z: bz, y: bh + 0.3, kind: 'lobby' });
       placedBuildings++;
     }
+    setBuildingCrateSpots('city', lobbySpots);
     cityMesh.count = placedBuildings;
     cityMesh.instanceMatrix.needsUpdate = true;
     if (cityMesh.instanceColor) cityMesh.instanceColor.needsUpdate = true;

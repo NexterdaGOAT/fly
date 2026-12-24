@@ -474,10 +474,10 @@ export function FlightHud({
             right: 'max(10px, env(safe-area-inset-right))',
           }}
         >
-          <svg viewBox="-5200 -5200 10400 10400" className="w-full h-full">
-            <rect x="-5200" y="-5200" width="10400" height="10400" fill="#0f1d2e" />
-            <circle cx="410" cy="-180" r="3800" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="55" />
-            <circle cx="410" cy="-180" r="2200" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="55" />
+          <svg viewBox="-6200 -6200 12400 12400" className="w-full h-full">
+            <rect x="-6200" y="-6200" width="12400" height="12400" fill="#0f1d2e" />
+            <circle cx="410" cy="-180" r="4600" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="60" />
+            <circle cx="410" cy="-180" r="2600" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="60" />
 
             {/* Airport runway mark */}
             {AIRPORTS.slice(0, 1).map((ap) => (
@@ -505,18 +505,65 @@ export function FlightHud({
 
             {/* Sector Capture Rings (16-Base Conquest) or Landmark Pins (Explore) */}
             {c.exploreMode ? (
-              c.exploreLandmarks.map((lm) => (
-                <circle
-                  key={lm.name}
-                  cx={lm.x}
-                  cy={lm.z}
-                  r={lm.discovered ? 130 : 200}
-                  fill={lm.discovered ? '#10b981' : '#6ee7b7'}
-                  stroke="#052e23"
-                  strokeWidth="48"
-                  opacity={lm.discovered ? 0.65 : 0.95}
-                />
-              ))
+              <>
+                {c.sectors
+                  .filter((s) => s.isIsland || s.tier >= 4)
+                  .map((s) => {
+                    const rwHdg = s.runwayHeadingDeg ?? 0;
+                    const rwLen = Math.max(540, (s.runwayLength ?? 420) * 1.28);
+                    const rwW = 86;
+                    const rwOff = 240 + s.tier * 28 + 62;
+                    return (
+                      <g key={`exp_rw_${s.id}`} transform={`translate(${s.x}, ${s.z})`}>
+                        {s.isIsland && (
+                          <ellipse
+                            cx={rwOff * 0.25}
+                            cy={0}
+                            rx={450}
+                            ry={Math.max(460, rwLen * 0.72)}
+                            transform={`rotate(${rwHdg})`}
+                            fill="rgba(14,165,233,0.14)"
+                            stroke="rgba(56,189,248,0.5)"
+                            strokeWidth="32"
+                            strokeDasharray="110 70"
+                          />
+                        )}
+                        <g transform={`rotate(${rwHdg})`}>
+                          <rect
+                            x={rwOff - rwW * 0.5}
+                            y={-rwLen * 0.5}
+                            width={rwW}
+                            height={rwLen}
+                            rx={14}
+                            fill="#cbd5e1"
+                            opacity="0.9"
+                          />
+                          <line
+                            x1={rwOff}
+                            y1={-rwLen * 0.42}
+                            x2={rwOff}
+                            y2={rwLen * 0.42}
+                            stroke="#1e293b"
+                            strokeWidth="16"
+                            strokeDasharray="55 42"
+                          />
+                        </g>
+                      </g>
+                    );
+                  })}
+                {c.exploreLandmarks.map((lm) => (
+                  <circle
+                    key={lm.name}
+                    cx={lm.x}
+                    cy={lm.z}
+                    r={lm.discovered ? 130 : 200}
+                    fill={lm.discovered ? '#10b981' : '#6ee7b7'}
+                    stroke="#052e23"
+                    strokeWidth="48"
+                    opacity={lm.discovered ? 0.65 : 0.95}
+                  />
+                ))}
+              </>
             ) : (
               <>
                 {c.sectors.map((s) => {

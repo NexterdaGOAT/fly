@@ -25,7 +25,7 @@ import { buildWorld } from '../sim/worldBuilder';
 import { buildAircraftModel, type AircraftRig, type PlaneVisualStyle } from '../sim/aircraftModels';
 import { FlightPhysics } from '../sim/flightPhysics';
 import { FlightAudioEngine } from '../sim/audioEngine';
-import { CombatEngine } from '../sim/combatEngine';
+import { CombatEngine, type ModeSwitchResult } from '../sim/combatEngine';
 import { CONTINENT_MAP, type ContinentId } from '../sim/continents';
 import type { ArmoryMultipliers } from '../sim/progression';
 import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
@@ -43,7 +43,7 @@ export interface FlightViewportActions {
   unlockAudio: () => void;
   resetWaypoints: () => void;
   setTrim: (trim: number) => void;
-  setMode: (mode: PlayMode) => void;
+  setMode: (mode: PlayMode) => ModeSwitchResult;
   resetBattle: () => void;
   respawnPlayer: (mode: PlayMode) => void;
   loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => void;
@@ -345,10 +345,44 @@ export function FlightViewport({
       setTrim: (trim: number) => {
         physics.trim = THREE.MathUtils.clamp(trim, -1, 1);
       },
-      setMode: (mode: PlayMode) => {
+      setMode: (mode: PlayMode): ModeSwitchResult => {
         audio.unlock();
-        combat.setMode(mode, physics.position, physics.quaternion);
-        aircraftRig.root.visible = mode === 'air';
+        if (phaseRef.current === 'menu') {
+          combat.setMode(mode, physics.position, physics.quaternion);
+          aircraftRig.root.visible = mode === 'air' || combat.hasParkedPlane;
+          return { allowed: true };
+        }
+        const prevMode = combat.mode;
+        const res = combat.tryRequestModeSwitch(mode, physics.position, physics.quaternion, physics.onGround);
+        if (!res.allowed) return res;
+
+        if (mode === 'air') {
+          if (res.boardedParkedPlane) {
+            physics.position.copy(combat.parkedPlanePos);
+            physics.quaternion.setFromEuler(new THREE.Euler(0, combat.parkedPlaneYaw, 0, 'YXZ'));
+            physics.airspeedMps = 0;
+            physics.throttle = 0;
+            physics.gearDown = true;
+            physics.onGround = true;
+            physics.crashed = false;
+            physics.crashReason = null;
+          } else if (res.deployedAtBase) {
+            const px = prevMode === 'car' ? combat.carPos.x : combat.footPos.x;
+            const pz = prevMode === 'car' ? combat.carPos.z : combat.footPos.z;
+            const pyaw = prevMode === 'car' ? combat.carYaw : combat.footYaw;
+            const gy = Math.max(WATER_LEVEL, getSurfaceHeight(px, pz));
+            physics.position.set(px, gy + 2.2, pz);
+            physics.quaternion.setFromEuler(new THREE.Euler(0, pyaw, 0, 'YXZ'));
+            physics.airspeedMps = 0;
+            physics.throttle = 0;
+            physics.gearDown = true;
+            physics.onGround = true;
+            physics.crashed = false;
+            physics.crashReason = null;
+          }
+        }
+        aircraftRig.root.visible = mode === 'air' || combat.hasParkedPlane;
+        return res;
       },
       resetBattle: () => {
         audio.unlock();
@@ -505,8 +539,9 @@ export function FlightViewport({
         audio.unlock();
         const curMode = simRef.current.playMode;
         if (curMode !== 'air') {
-          // Switch back to aircraft and take off cleanly
+          // Respect War Mode aircraft access rules before launching
           modeSwitchRef.current('air');
+          if (combat.mode !== 'air') return;
           const p = combat.getPlayerPosition(physics.position);
           const gy = Math.max(WATER_LEVEL, getSurfaceHeight(p.x, p.z));
           physics.position.set(p.x, gy + 140, p.z + 180);
@@ -650,6 +685,8 @@ export function FlightViewport({
     let orbitDistScale = 1.0;
     let groundAimYaw = 0;
     let groundAimPitch = 0.04;
+    let lastObservedCombatMode: PlayMode = simRef.current.playMode;
+    let lastObservedParachuting = false;
     let mouseYokeX = 0;
     let mouseYokeY = 0;
 
@@ -816,7 +853,18 @@ export function FlightViewport({
       if (sim.playMode !== combat.mode) {
         combat.setMode(sim.playMode, physics.position, physics.quaternion);
       }
-      aircraftRig.root.visible = sim.playMode === 'air';
+      if (combat.mode !== lastObservedCombatMode || (combat.isParachuting && !lastObservedParachuting)) {
+        if (combat.mode === 'foot') {
+          groundAimYaw = combat.footYaw;
+          groundAimPitch = combat.isParachuting ? -0.18 : 0.02;
+        } else if (combat.mode === 'car') {
+          groundAimYaw = combat.carYaw;
+          groundAimPitch = 0.04;
+        }
+        lastObservedCombatMode = combat.mode;
+      }
+      lastObservedParachuting = combat.isParachuting;
+      aircraftRig.root.visible = sim.playMode === 'air' || combat.hasParkedPlane;
       audio.setMuted(sim.muted);
 
       const isActive = curPhase === 'flying' && !sim.paused;
@@ -897,8 +945,13 @@ export function FlightViewport({
       const weatherSpec = WEATHER_PRESETS[sim.weather];
 
       // Update aircraft model & atmosphere anchored on active player unit
-      aircraftRig.root.position.copy(physics.position);
-      aircraftRig.root.quaternion.copy(physics.quaternion);
+      if (sim.playMode === 'air') {
+        aircraftRig.root.position.copy(physics.position);
+        aircraftRig.root.quaternion.copy(physics.quaternion);
+      } else if (combat.hasParkedPlane) {
+        aircraftRig.root.position.copy(combat.parkedPlanePos);
+        aircraftRig.root.quaternion.setFromEuler(new THREE.Euler(0, combat.parkedPlaneYaw, 0, 'YXZ'));
+      }
       const activePlayerPos = combat.getPlayerPosition(physics.position);
 
       atmosphere.update(dt, elapsed, sim.timeOfDay, weatherSpec, activePlayerPos, fog);
@@ -978,6 +1031,24 @@ export function FlightViewport({
         camera.position.copy(_camCurrentPos);
         camera.up.set(0, 1, 0);
         camera.lookAt(_camCurrentLook);
+      } else if (sim.playMode === 'foot' && combat.isParachuting) {
+        // 3rd-person parachute camera so the canopy, soldier, and landing zone are clearly visible
+        const dist = 16.5;
+        const bx = Math.sin(groundAimYaw) * dist;
+        const bz = Math.cos(groundAimYaw) * dist;
+        _camDesired.set(combat.footPos.x + bx, combat.footPos.y + 8.6 - groundAimPitch * 6.5, combat.footPos.z + bz);
+        _camLook.set(combat.footPos.x, combat.footPos.y + 2.6, combat.footPos.z);
+        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        _camDesired.y = Math.max(_camDesired.y, camGround + 2.2);
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-9 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-11 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+        if (Math.abs(camera.fov - 68) > 0.2) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 68, 1 - Math.exp(-8 * dt));
+          camera.updateProjectionMatrix();
+        }
       } else if (sim.playMode === 'foot') {
         // MW3-style First-Person Eye Camera with smooth ADS FOV zoom & sprint head-bob
         const headBob = combat.footSpeed > 1 && combat.footGrounded ? Math.sin(elapsed * 12) * 0.055 : 0;
@@ -1157,7 +1228,7 @@ export function FlightViewport({
       fpsRig.update({
         dt,
         elapsed,
-        visible: isFootMode && curPhase === 'flying',
+        visible: isFootMode && !combat.isParachuting && curPhase === 'flying',
         ads: adsActive,
         moveSpeed: combat.footSpeed,
         firing: firePrimary && combat.ammo > 0 && !combatStep.telemetry.reloading,
