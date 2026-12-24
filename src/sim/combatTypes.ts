@@ -1,4 +1,11 @@
-import { WATER_LEVEL, getTerrainHeight, isNearAnyAirport } from './worldData';
+import {
+  WATER_LEVEL,
+  getActiveTerrainContinent,
+  getTerrainHeightRaw,
+  isNearAnyAirport,
+  setActiveTerrainContinent,
+} from './worldData';
+import type { ContinentId } from './continents';
 
 export type PlayMode = 'air' | 'car' | 'foot';
 export type Faction = 'ally' | 'enemy';
@@ -18,7 +25,60 @@ export interface SectorDef {
   turretDamage: number;
   rewardCredits: number;
   rewardXp: number;
+  isIsland?: boolean;
+  islandElevation?: number;
+  runwayHeadingDeg: number;
+  runwayLength: number;
+  runwayWidth: number;
+  runwayOffsetX: number;
 }
+
+export const HARD_ISLAND_CONTINENTS: readonly ContinentId[] = ['africa', 'asia', 'oceania', 'antarctica'];
+
+interface IslandSlot {
+  x: number;
+  z: number;
+  headingDeg: number;
+  elevation: number;
+  name: string;
+}
+
+// Fortified island airbases placed cleanly inside each of the 4 hard continents' oceans/channels
+const CONTINENT_ISLAND_SLOTS: Partial<Record<ContinentId, IslandSlot[]>> = {
+  africa: [
+    { x: -3300, z: -1450, headingDeg: 10, elevation: 26, name: 'Cape Verde Atoll' },
+    { x: -4250, z: -650, headingDeg: 350, elevation: 28, name: 'Corsair Cay' },
+    { x: -3550, z: 950, headingDeg: 15, elevation: 25, name: 'Dune Isle Airbase' },
+    { x: -4450, z: 1950, headingDeg: 345, elevation: 30, name: 'Goldcoast Reef' },
+    { x: -3450, z: 3250, headingDeg: 25, elevation: 27, name: 'Savanna Key' },
+    { x: -4400, z: 3950, headingDeg: 0, elevation: 32, name: 'Obsidian Atoll' },
+  ],
+  asia: [
+    { x: 3450, z: -2350, headingDeg: 350, elevation: 28, name: 'Lotus Isle' },
+    { x: 4400, z: -1400, headingDeg: 15, elevation: 30, name: 'Pearl Harbor Cay' },
+    { x: 3500, z: -250, headingDeg: 0, elevation: 26, name: 'Jade Shoal' },
+    { x: 4500, z: 850, headingDeg: 340, elevation: 32, name: 'Typhoon Atoll' },
+    { x: 3550, z: 2150, headingDeg: 20, elevation: 29, name: 'Serpent Key' },
+    { x: 4350, z: 3350, headingDeg: 355, elevation: 34, name: 'Dragon Isle Citadel' },
+  ],
+  oceania: [
+    { x: -3350, z: 2750, headingDeg: 85, elevation: 25, name: 'Lagoon Strip' },
+    { x: -2050, z: 3650, headingDeg: 100, elevation: 27, name: 'Coral Cay' },
+    { x: -550, z: 3250, headingDeg: 75, elevation: 24, name: 'Azure Atoll' },
+    { x: 950, z: 3950, headingDeg: 95, elevation: 28, name: 'Manta Key' },
+    { x: 2350, z: 3150, headingDeg: 80, elevation: 26, name: 'Barrier Reef Base' },
+    { x: 3650, z: 3950, headingDeg: 90, elevation: 30, name: 'Pacific Bastion' },
+  ],
+  antarctica: [
+    { x: -2850, z: -2550, headingDeg: 20, elevation: 26, name: 'Drift Ice Base' },
+    { x: -4150, z: -1850, headingDeg: 350, elevation: 28, name: 'Pack Ice Atoll' },
+    { x: -3150, z: -750, headingDeg: 10, elevation: 25, name: 'Aurora Key' },
+    { x: -4350, z: 450, headingDeg: 345, elevation: 30, name: 'Blizzard Reef' },
+    { x: -3200, z: 1700, headingDeg: 25, elevation: 27, name: 'Frostbite Isle' },
+    { x: -4250, z: 2850, headingDeg: 0, elevation: 31, name: 'Polar Outpost' },
+    { x: -2550, z: 3650, headingDeg: 75, elevation: 34, name: 'Glacier Island Core' },
+  ],
+};
 
 const TIER_NAMES = ['Allied HQ', 'Outpost', 'Stronghold', 'Bastion', 'Citadel', 'Fortress'];
 
@@ -41,9 +101,15 @@ const DEFAULT_BASE_NAMES = [
   'Obsidian Fortress',
 ];
 
-function buildTheaterBases(): SectorDef[] {
+function buildTheaterBases(continentId: ContinentId = 'north_america'): SectorDef[] {
+  const prevCont = getActiveTerrainContinent();
+  setActiveTerrainContinent(continentId);
   const hqX = 410;
   const hqZ = -180;
+  const islandSlots = CONTINENT_ISLAND_SLOTS[continentId] ?? [];
+  const totalEnemy = 15;
+  const firstIslandIdx = totalEnemy - islandSlots.length + 1; // e.g. 10..15 (6 islands) or 9..15 (7 islands)
+
   const bases: SectorDef[] = [
     {
       id: 'base_hq',
@@ -59,10 +125,15 @@ function buildTheaterBases(): SectorDef[] {
       turretDamage: 18,
       rewardCredits: 0,
       rewardXp: 0,
+      isIsland: false,
+      runwayHeadingDeg: 0,
+      runwayLength: 480,
+      runwayWidth: 38,
+      runwayOffsetX: 116,
     },
   ];
 
-  // 15 enemy bases arranged in expanding dry-land rings around HQ (harder further out!)
+  // 15 enemy bases arranged across mainland rings + offshore islands on the 4 hard continents
   const ringConfigs: Array<{ count: number; minR: number; maxR: number; tier: number; garrison: number; tCd: number; tDmg: number; cr: number; xp: number }> = [
     { count: 3, minR: 720, maxR: 1180, tier: 1, garrison: 2, tCd: 2.1, tDmg: 4, cr: 75, xp: 95 },
     { count: 3, minR: 1350, maxR: 1920, tier: 2, garrison: 4, tCd: 1.7, tDmg: 6, cr: 110, xp: 140 },
@@ -74,28 +145,63 @@ function buildTheaterBases(): SectorDef[] {
   let idx = 1;
   for (const cfg of ringConfigs) {
     for (let k = 0; k < cfg.count; k++) {
+      if (idx >= firstIslandIdx && islandSlots.length > 0) {
+        const slot = islandSlots[idx - firstIslandIdx];
+        bases.push({
+          id: `base_${idx}`,
+          code: `B${idx}`,
+          name: slot.name,
+          x: slot.x,
+          z: slot.z,
+          radius: 155 + cfg.tier * 6,
+          tier: cfg.tier,
+          tierLabel: `T${cfg.tier} Island ${TIER_NAMES[cfg.tier]}`,
+          garrisonMax: cfg.garrison,
+          turretFireInterval: cfg.tCd,
+          turretDamage: cfg.tDmg,
+          rewardCredits: cfg.cr + 30,
+          rewardXp: cfg.xp + 35,
+          isIsland: true,
+          islandElevation: slot.elevation,
+          runwayHeadingDeg: slot.headingDeg,
+          runwayLength: 430,
+          runwayWidth: 34,
+          runwayOffsetX: 112,
+        });
+        idx++;
+        continue;
+      }
+
       let chosenX = hqX + cfg.minR;
       let chosenZ = hqZ;
       let found = false;
 
-      // Search angles favoring dry land (East, North, South, NE, SE) while checking terrain & spacing
+      // Search angles favoring dry land while checking terrain, airports, city & island moats
       const startAngle = -Math.PI * 0.65 + ((idx * 2.399) % (Math.PI * 2));
       for (let attempt = 0; attempt < 96 && !found; attempt++) {
         const ang = startAngle + (attempt / 96) * Math.PI * 2;
         const r = cfg.minR + ((attempt * 73) % 100) / 100 * (cfg.maxR - cfg.minR);
         const cx = Math.round(hqX + Math.cos(ang) * r);
         const cz = Math.round(hqZ + Math.sin(ang) * r);
-        if (Math.hypot(cx, cz) > 6400) continue;
-        const h = getTerrainHeight(cx, cz);
-        if (h < WATER_LEVEL + 8 || h > 760) continue;
-        if (isNearAnyAirport(cx, cz, 260)) continue;
+        if (Math.hypot(cx, cz) > 6200) continue;
+        const h = getTerrainHeightRaw(cx, cz);
+        if (h < WATER_LEVEL + 10 || h > 320) continue;
+        if (isNearAnyAirport(cx, cz, 750)) continue;
         // Keep away from city skyline center (-1250, -320)
         if (cx > -2150 && cx < -240 && cz > -1320 && cz < 620) continue;
         let tooClose = false;
         for (const existing of bases) {
-          if (Math.hypot(cx - existing.x, cz - existing.z) < 520) {
+          if (Math.hypot(cx - existing.x, cz - existing.z) < 780) {
             tooClose = true;
             break;
+          }
+        }
+        if (!tooClose) {
+          for (const sl of islandSlots) {
+            if (Math.hypot(cx - sl.x, cz - sl.z) < 960) {
+              tooClose = true;
+              break;
+            }
           }
         }
         if (!tooClose) {
@@ -106,13 +212,13 @@ function buildTheaterBases(): SectorDef[] {
       }
 
       if (!found) {
-        // Safe dry-land fallback east/south-east into rolling valley/foothills
         const ang = -0.9 + (idx / 16) * 2.1;
         const r = (cfg.minR + cfg.maxR) * 0.5;
         chosenX = Math.round(Math.max(550, hqX + Math.cos(ang) * r));
         chosenZ = Math.round(hqZ + Math.sin(ang) * r);
       }
 
+      const rwHdg = (idx * 35) % 360;
       bases.push({
         id: `base_${idx}`,
         code: `B${idx}`,
@@ -127,17 +233,30 @@ function buildTheaterBases(): SectorDef[] {
         turretDamage: cfg.tDmg,
         rewardCredits: cfg.cr,
         rewardXp: cfg.xp,
+        isIsland: false,
+        runwayHeadingDeg: rwHdg,
+        runwayLength: 420,
+        runwayWidth: 34,
+        runwayOffsetX: 112,
       });
       idx++;
     }
   }
 
+  setActiveTerrainContinent(prevCont);
   return bases;
 }
 
-export const BATTLE_SECTORS: SectorDef[] = buildTheaterBases();
+export const BATTLE_SECTORS: SectorDef[] = buildTheaterBases('north_america');
 export const TOTAL_BASES = BATTLE_SECTORS.length; // 16 (1 Allied HQ + 15 Enemy Bases)
 export const ENEMY_BASE_COUNT = TOTAL_BASES - 1; // 15
+
+export function applyActiveContinentBases(continentId: ContinentId): SectorDef[] {
+  const next = buildTheaterBases(continentId);
+  BATTLE_SECTORS.length = 0;
+  for (const s of next) BATTLE_SECTORS.push(s);
+  return BATTLE_SECTORS;
+}
 
 export interface SectorState {
   id: string;
@@ -153,6 +272,11 @@ export interface SectorState {
   garrisonAlive: number;
   garrisonMax: number;
   distanceM: number;
+  isIsland?: boolean;
+  runwayHeadingDeg?: number;
+  runwayLength?: number;
+  runwayWidth?: number;
+  runwayOffsetX?: number;
 }
 
 export interface ActiveBaseCapture {
@@ -343,6 +467,11 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
     garrisonAlive: s.garrisonMax,
     garrisonMax: s.garrisonMax,
     distanceM: 0,
+    isIsland: s.isIsland,
+    runwayHeadingDeg: s.runwayHeadingDeg,
+    runwayLength: s.runwayLength,
+    runwayWidth: s.runwayWidth,
+    runwayOffsetX: s.runwayOffsetX,
   })),
   targets: [],
   blips: [],

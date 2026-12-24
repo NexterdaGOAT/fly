@@ -24,7 +24,7 @@ import {
   type ContinentPropsRig,
 } from './worldProps';
 import { addBoxCollider, addCylCollider, clearColliderGroup, getSurfaceHeight, setTerrainHeightGrid } from './collision';
-import { BATTLE_SECTORS } from './combatTypes';
+import { BATTLE_SECTORS, applyActiveContinentBases } from './combatTypes';
 
 export interface WorldHandles {
   group: THREE.Group;
@@ -45,7 +45,23 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const disposables: Array<{ dispose: () => void }> = [];
 
   clearColliderGroup('world');
-  setBaseFlattenZones(BATTLE_SECTORS.map((b) => ({ x: b.x, z: b.z, radius: b.radius })));
+  const syncBaseFlattenZones = () => {
+    setBaseFlattenZones(
+      BATTLE_SECTORS.map((b) => ({
+        x: b.x,
+        z: b.z,
+        radius: b.radius,
+        isIsland: b.isIsland,
+        islandElevation: b.islandElevation,
+        runwayHeadingDeg: b.runwayHeadingDeg,
+        runwayLength: b.runwayLength,
+        runwayWidth: b.runwayWidth,
+        runwayOffsetX: b.runwayOffsetX,
+      }))
+    );
+  };
+  applyActiveContinentBases('north_america');
+  syncBaseFlattenZones();
   setActiveTerrainContinent('north_america');
 
   // 1. Procedural High-Detail Multi-Continent Biome Terrain Mesh
@@ -638,6 +654,8 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const applyContinentTheme = (continent: ContinentDef) => {
     if (continent.id !== loadedContinentId) {
       loadedContinentId = continent.id;
+      applyActiveContinentBases(continent.id);
+      syncBaseFlattenZones();
       rebuildTerrainGeometry(continent.id);
       rebuildCitySkyline();
       const newLhY = Math.max(8, getSurfaceHeight(lhX, lhZ));

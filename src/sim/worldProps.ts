@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { ContinentId } from './continents';
-import { WATER_LEVEL, fbm, getTerrainHeight, isNearAnyAirport } from './worldData';
-import { BATTLE_SECTORS } from './combatTypes';
+import { WATER_LEVEL, fbm, getTerrainHeight, isNearAnyAirport, isNearAnyBaseRunway } from './worldData';
 import { addBoxCollider, clearColliderGroup, getSurfaceHeight } from './collision';
 
 export interface ContinentPropsRig {
@@ -538,12 +537,8 @@ function pseudoRand(seed: number): number {
   return s - Math.floor(s);
 }
 
-function isNearBase(x: number, z: number, margin = 155): boolean {
-  for (let i = 0; i < BATTLE_SECTORS.length; i++) {
-    const b = BATTLE_SECTORS[i];
-    if (Math.hypot(x - b.x, z - b.z) < b.radius + margin) return true;
-  }
-  return false;
+function isNearBase(x: number, z: number, margin = 120): boolean {
+  return isNearAnyBaseRunway(x, z, margin);
 }
 
 function isInCityZone(x: number, z: number): boolean {

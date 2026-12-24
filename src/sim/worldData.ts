@@ -8,7 +8,20 @@ export const MPS_TO_KTS = 1.94384;
 export const METERS_TO_NM = 0.000539957;
 
 let activeTerrainContinent: ContinentId = 'north_america';
-const baseFlattenZones: Array<{ x: number; z: number; radius: number }> = [];
+
+export interface BaseFlattenZone {
+  x: number;
+  z: number;
+  radius: number;
+  isIsland?: boolean;
+  islandElevation?: number;
+  runwayHeadingDeg: number;
+  runwayLength: number;
+  runwayWidth: number;
+  runwayOffsetX: number;
+}
+
+const baseFlattenZones: BaseFlattenZone[] = [];
 
 export function setActiveTerrainContinent(id: ContinentId): void {
   activeTerrainContinent = id;
@@ -18,9 +31,36 @@ export function getActiveTerrainContinent(): ContinentId {
   return activeTerrainContinent;
 }
 
-export function setBaseFlattenZones(zones: Array<{ x: number; z: number; radius: number }>): void {
+export function setBaseFlattenZones(zones: BaseFlattenZone[]): void {
   baseFlattenZones.length = 0;
   for (const z of zones) baseFlattenZones.push(z);
+}
+
+export function getBaseFlattenZones(): readonly BaseFlattenZone[] {
+  return baseFlattenZones;
+}
+
+export function isNearAnyBaseRunway(x: number, z: number, margin = 85): boolean {
+  for (let i = 0; i < baseFlattenZones.length; i++) {
+    const bz = baseFlattenZones[i];
+    const rad = (bz.runwayHeadingDeg * Math.PI) / 180;
+    const dx = x - bz.x;
+    const dz = z - bz.z;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const localX = dx * cos + dz * sin;
+    const localZ = -dx * sin + dz * cos;
+    // Base pad clearance
+    if (Math.hypot(localX, localZ) < Math.max(bz.radius, 125) + margin) return true;
+    // Runway + approach clearway
+    if (
+      Math.abs(localX - bz.runwayOffsetX) <= bz.runwayWidth * 0.5 + margin &&
+      Math.abs(localZ) <= bz.runwayLength * 0.5 + margin + 55
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export const AIRPORTS: AirportDef[] = [
@@ -376,19 +416,6 @@ export function getTerrainHeightRaw(x: number, z: number): number {
 export function getTerrainHeight(x: number, z: number): number {
   let h = getTerrainHeightRaw(x, z);
 
-  // Keep military base compounds dry and level on every continent map
-  for (let i = 0; i < baseFlattenZones.length; i++) {
-    const bz = baseFlattenZones[i];
-    const dist = Math.hypot(x - bz.x, z - bz.z);
-    const inner = bz.radius * 0.65;
-    const outer = bz.radius * 1.45;
-    if (dist < outer) {
-      const blend = 1 - smoothstep(inner, outer, dist);
-      const targetH = Math.max(22, Math.min(480, getTerrainHeightRaw(bz.x, bz.z)));
-      h = h * (1 - blend) + targetH * blend;
-    }
-  }
-
   for (let i = 0; i < AIRPORTS.length; i++) {
     const ap = AIRPORTS[i];
     const rad = (ap.headingDeg * Math.PI) / 180;
@@ -408,6 +435,51 @@ export function getTerrainHeight(x: number, z: number): number {
     if (dist < 620) {
       const blend = 1 - smoothstep(0, 620, dist);
       h = h * (1 - blend) + ap.elevation * blend;
+    }
+  }
+
+  // Keep military base compounds, runways & wide surrounding area dead-flat (final pass so nothing tilts them)
+  for (let i = 0; i < baseFlattenZones.length; i++) {
+    const bz = baseFlattenZones[i];
+    const rad = (bz.runwayHeadingDeg * Math.PI) / 180;
+    const dx = x - bz.x;
+    const dz = z - bz.z;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const localX = dx * cos + dz * sin;
+    const localZ = -dx * sin + dz * cos;
+    const midX = bz.runwayOffsetX * 0.42;
+
+    if (bz.isIsland) {
+      const ex = (localX - midX) / 315;
+      const ez = localZ / 425;
+      const ed = Math.hypot(ex, ez);
+      if (ed < 2.32) {
+        const targetH = bz.islandElevation ?? 28;
+        if (ed <= 0.98) {
+          h = targetH;
+        } else if (ed < 1.48) {
+          const drop = smoothstep(0.98, 1.48, ed);
+          h = targetH * (1 - drop) + -26 * drop;
+        } else if (ed < 1.92) {
+          h = Math.min(h, -26);
+        } else {
+          const outBlend = smoothstep(1.92, 2.32, ed);
+          h = Math.min(h, -26) * (1 - outBlend) + h * outBlend;
+        }
+      }
+      continue;
+    }
+
+    const halfW = Math.max(230, bz.runwayOffsetX * 0.5 + bz.runwayWidth * 0.5 + 165);
+    const halfL = bz.runwayLength * 0.5 + 185;
+    const ox = Math.max(0, Math.abs(localX - midX) - halfW);
+    const oz = Math.max(0, Math.abs(localZ) - halfL);
+    const dist = Math.hypot(ox, oz);
+    if (dist < 310) {
+      const blend = 1 - smoothstep(0, 310, dist);
+      const targetH = Math.round(Math.max(22, Math.min(340, getTerrainHeightRaw(bz.x, bz.z))));
+      h = h * (1 - blend) + targetH * blend;
     }
   }
 
@@ -464,6 +536,21 @@ export function isOnAnyRunway(x: number, z: number): boolean {
     if (
       Math.abs(localX) <= ap.runwayWidth * 0.65 &&
       Math.abs(localZ) <= ap.runwayLength * 0.54
+    ) {
+      return true;
+    }
+  }
+  for (const bz of baseFlattenZones) {
+    const rad = (bz.runwayHeadingDeg * Math.PI) / 180;
+    const dx = x - bz.x;
+    const dz = z - bz.z;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const localX = dx * cos + dz * sin;
+    const localZ = -dx * sin + dz * cos;
+    if (
+      Math.abs(localX - bz.runwayOffsetX) <= bz.runwayWidth * 0.72 &&
+      Math.abs(localZ) <= bz.runwayLength * 0.56
     ) {
       return true;
     }

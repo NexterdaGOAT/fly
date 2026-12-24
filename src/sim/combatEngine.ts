@@ -290,8 +290,15 @@ export class CombatEngine {
       ring.position.set(def.x, groundY + 2.4, def.z);
       this.group.add(ring);
 
-      const baseRig = buildMilitaryBase(def.x, def.z, initialOwner, def.tier, i);
+      const baseRig = buildMilitaryBase(def.x, def.z, initialOwner, def.tier, i, {
+        headingDeg: def.runwayHeadingDeg,
+        length: def.runwayLength,
+        width: def.runwayWidth,
+        offsetX: def.runwayOffsetX,
+        isIsland: def.isIsland,
+      });
       this.group.add(baseRig.group);
+      this.group.add(baseRig.runwayGroup);
 
       this.sectorMeshes.push({
         pillar,
@@ -314,6 +321,11 @@ export class CombatEngine {
           garrisonAlive: def.garrisonMax,
           garrisonMax: def.garrisonMax,
           distanceM: 0,
+          isIsland: def.isIsland,
+          runwayHeadingDeg: def.runwayHeadingDeg,
+          runwayLength: def.runwayLength,
+          runwayWidth: def.runwayWidth,
+          runwayOffsetX: def.runwayOffsetX,
         },
       });
     }
@@ -845,11 +857,20 @@ export class CombatEngine {
       sm.pillar.position.set(def.x, groundY + pillarHeight * 0.5, def.z);
       sm.ring.position.set(def.x, groundY + 2.4, def.z);
       this.group.remove(sm.baseRig.group);
+      this.group.remove(sm.baseRig.runwayGroup);
       sm.baseRig.dispose();
-      const newRig = buildMilitaryBase(def.x, def.z, sm.state.owner, def.tier, i);
+      const newRig = buildMilitaryBase(def.x, def.z, sm.state.owner, def.tier, i, {
+        headingDeg: def.runwayHeadingDeg,
+        length: def.runwayLength,
+        width: def.runwayWidth,
+        offsetX: def.runwayOffsetX,
+        isIsland: def.isIsland,
+      });
       newRig.group.visible = !this.exploreMode;
+      newRig.runwayGroup.visible = true;
       sm.baseRig = newRig;
       this.group.add(newRig.group);
+      this.group.add(newRig.runwayGroup);
     }
   }
 
@@ -881,7 +902,16 @@ export class CombatEngine {
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
+      sm.state.x = def.x;
+      sm.state.z = def.z;
       sm.state.name = i === 0 ? `${continent.name.split(' ')[0]} HQ` : def.name;
+      sm.state.tierLabel = def.tierLabel;
+      sm.state.reward = i === 0 ? BASE_REWARD_LABELS[0] : `${def.tierLabel} · +${def.rewardCredits} CR`;
+      sm.state.isIsland = def.isIsland;
+      sm.state.runwayHeadingDeg = def.runwayHeadingDeg;
+      sm.state.runwayLength = def.runwayLength;
+      sm.state.runwayWidth = def.runwayWidth;
+      sm.state.runwayOffsetX = def.runwayOffsetX;
       sm.state.owner = i === 0 ? 'ally' : 'enemy';
       sm.state.progress = i === 0 ? 1 : -1;
       sm.state.garrisonAlive = i === 0 ? 0 : Math.min(def.garrisonMax + Math.floor((this.warTier - 1) * 1.5), 14);

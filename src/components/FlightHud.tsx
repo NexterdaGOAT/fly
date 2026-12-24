@@ -529,9 +529,46 @@ export function FlightHud({
                       : 'rgba(239,68,68,0.26)';
                   const strokeCol = isAlly ? '#38bdf8' : isCleared ? '#fbbf24' : s.tier >= 4 ? '#fca5a5' : '#ef4444';
                   const rad = s.code === 'HQ' ? 340 : 240 + s.tier * 28;
+                  const rwHdg = s.runwayHeadingDeg ?? 0;
+                  const rwLen = Math.max(540, (s.runwayLength ?? 420) * 1.28);
+                  const rwW = 86;
+                  const rwOff = rad + 62;
                   return (
                     <g key={s.id} transform={`translate(${s.x}, ${s.z})`}>
+                      {s.isIsland && (
+                        <ellipse
+                          cx={rwOff * 0.25}
+                          cy={0}
+                          rx={rad + 210}
+                          ry={Math.max(460, rwLen * 0.72)}
+                          transform={`rotate(${rwHdg})`}
+                          fill="rgba(14,165,233,0.16)"
+                          stroke="rgba(56,189,248,0.62)"
+                          strokeWidth="36"
+                          strokeDasharray="110 70"
+                        />
+                      )}
                       <circle r={rad} fill={fillCol} stroke={strokeCol} strokeWidth={s.tier >= 4 ? '68' : '44'} />
+                      <g transform={`rotate(${rwHdg})`}>
+                        <rect
+                          x={rwOff - rwW * 0.5}
+                          y={-rwLen * 0.5}
+                          width={rwW}
+                          height={rwLen}
+                          rx={14}
+                          fill="#cbd5e1"
+                          opacity="0.92"
+                        />
+                        <line
+                          x1={rwOff}
+                          y1={-rwLen * 0.42}
+                          x2={rwOff}
+                          y2={rwLen * 0.42}
+                          stroke="#1e293b"
+                          strokeWidth="16"
+                          strokeDasharray="55 42"
+                        />
+                      </g>
                       <text
                         x="0"
                         y="75"

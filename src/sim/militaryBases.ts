@@ -2,9 +2,27 @@ import * as THREE from 'three';
 import type { Faction } from './combatTypes';
 import { WATER_LEVEL } from './worldData';
 import { addBoxCollider, addCylCollider, getSurfaceHeight } from './collision';
+import { createRunwayTexture } from './textures';
+
+export interface BaseRunwayOpts {
+  headingDeg: number;
+  length: number;
+  width: number;
+  offsetX: number;
+  isIsland?: boolean;
+}
+
+let cachedBaseRunwayTex: THREE.CanvasTexture | null = null;
+function getBaseRunwayTexture(): THREE.CanvasTexture {
+  if (!cachedBaseRunwayTex) {
+    cachedBaseRunwayTex = createRunwayTexture(4, '36', '18');
+  }
+  return cachedBaseRunwayTex;
+}
 
 export interface MilitaryBaseRig {
   group: THREE.Group;
+  runwayGroup: THREE.Group;
   radarDish: THREE.Group;
   turretPivot: THREE.Group;
   flagMesh: THREE.Mesh;
@@ -23,16 +41,38 @@ export interface MilitaryBaseRig {
  * - Watchtower + glowing faction flag banner
  * - Fuel tanks + illuminated weapon/gear supply crates
  * - Automated anti-air / base defense turret that flips sides when captured!
+ * - Attached tactical asphalt runway with embankment, connecting taxiway & glowing edge/threshold lights!
  */
 export function buildMilitaryBase(
   x: number,
   z: number,
   initialOwner: Faction | 'neutral',
   tier = 0,
-  baseIdx = 0
+  baseIdx = 0,
+  runwayOpts?: BaseRunwayOpts
 ): MilitaryBaseRig {
   const group = new THREE.Group();
-  const groundY = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(x, z));
+  const rwCfg: BaseRunwayOpts = runwayOpts ?? {
+    headingDeg: 0,
+    length: 420,
+    width: 34,
+    offsetX: 112,
+    isIsland: false,
+  };
+  const rwRad = (rwCfg.headingDeg * Math.PI) / 180;
+  const rwCos = Math.cos(rwRad);
+  const rwSin = Math.sin(rwRad);
+  const sampleWorldY = (lx: number, lz: number) =>
+    getSurfaceHeight(x + lx * rwCos - lz * rwSin, z + lx * rwSin + lz * rwCos);
+  const centerY = getSurfaceHeight(x, z);
+  const maxCornerY = Math.max(
+    centerY,
+    sampleWorldY(rwCfg.offsetX, 0),
+    sampleWorldY(rwCfg.offsetX, rwCfg.length * 0.48),
+    sampleWorldY(rwCfg.offsetX, -rwCfg.length * 0.48)
+  );
+  // Keep entire deck firmly grounded on the flat plateau without letting an outer slope lift it into the air
+  const groundY = Math.max(WATER_LEVEL + 0.5, Math.min(maxCornerY, centerY + 0.8)) + 0.14;
   group.position.set(x, groundY, z);
   const bScale = tier >= 4 ? 1.18 : tier >= 2 ? 1.08 : 1;
   group.scale.setScalar(bScale);
@@ -73,22 +113,30 @@ export function buildMilitaryBase(
     return d;
   };
 
-  const concreteMat = track(new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9, metalness: 0.08 }));
+  const concreteMat = track(new THREE.MeshStandardMaterial({ color: 0x7b838e, roughness: 0.9, metalness: 0.05 }));
+  const apronMat = track(new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.92, metalness: 0.04 }));
+  const curbMat = track(new THREE.MeshStandardMaterial({ color: 0x949ca8, roughness: 0.88, metalness: 0.06 }));
   const floorMat = track(new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.94, metalness: 0.06 }));
   const darkMetalMat = track(new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.45, metalness: 0.72 }));
   const camoMat = track(new THREE.MeshStandardMaterial({ color: 0x4b5544, roughness: 0.82, metalness: 0.12 }));
   const crateMat = track(new THREE.MeshStandardMaterial({ color: 0x5c5340, roughness: 0.78, metalness: 0.2 }));
+  const paintYellowMat = track(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  const paintWhiteMat = track(new THREE.MeshBasicMaterial({ color: 0xf1f5f9 }));
 
   const initHex = initialOwner === 'ally' ? 0x38bdf8 : initialOwner === 'enemy' ? 0xef4444 : 0xfbbf24;
   const flagMat = track(new THREE.MeshStandardMaterial({ color: initHex, emissive: initHex, emissiveIntensity: 0.35, side: THREE.DoubleSide }));
   const beaconMat = track(new THREE.MeshBasicMaterial({ color: initHex }));
   const crateGlowMat = track(new THREE.MeshBasicMaterial({ color: initHex, transparent: true, opacity: 0.45 }));
 
-  // Deep concrete base pad so corners never float on slopes
-  const pad = new THREE.Mesh(track(new THREE.CylinderGeometry(52, 57, 6.2, 16)), concreteMat);
-  pad.position.y = -3.0;
+  // Clean square courtyard concrete slab inside the perimeter walls (deeply grounded)
+  const pad = new THREE.Mesh(track(new THREE.BoxGeometry(82, 28, 82)), curbMat);
+  pad.position.y = -14.06;
   pad.receiveShadow = true;
   group.add(pad);
+  const courtyard = new THREE.Mesh(track(new THREE.BoxGeometry(76, 0.24, 76)), apronMat);
+  courtyard.position.y = -0.04;
+  courtyard.receiveShadow = true;
+  group.add(courtyard);
 
   // Enterable Hollow Command Bunker HQ (24 x 9 x 18, open front & back blast doors)
   const bFloor = new THREE.Mesh(track(new THREE.BoxGeometry(24, 0.3, 18)), floorMat);
@@ -222,6 +270,124 @@ export function buildMilitaryBase(
   }
   group.add(turretPivot);
 
+  // Clean Unified Flat Concrete Airbase Deck + Runway, Taxiway, Helipad & Markings
+  const runwayGroup = new THREE.Group();
+  runwayGroup.position.set(x, groundY, z);
+  runwayGroup.rotation.y = -rwRad;
+
+  const deckMinX = -78;
+  const deckMaxX = rwCfg.offsetX + rwCfg.width * 0.5 + 34;
+  const deckW = deckMaxX - deckMinX;
+  const deckCX = (deckMinX + deckMaxX) * 0.5;
+  const deckL = rwCfg.length + 52;
+
+  // Deep 64m retaining concrete terrace under entire compound + runway so zero gaps appear on any hillside
+  const deckSlab = new THREE.Mesh(track(new THREE.BoxGeometry(deckW, 64, deckL)), curbMat);
+  deckSlab.position.set(deckCX, -32.12, 0);
+  deckSlab.receiveShadow = true;
+  runwayGroup.add(deckSlab);
+  // Stepped outer retaining skirt meeting surrounding ground cleanly
+  const skirt = new THREE.Mesh(track(new THREE.BoxGeometry(deckW + 28, 42, deckL + 28)), concreteMat);
+  skirt.position.set(deckCX, -23.6, 0);
+  skirt.receiveShadow = true;
+  runwayGroup.add(skirt);
+
+  // Clean graded turf/gravel shoulder surface inside the concrete curb
+  const shoulderMat = track(
+    new THREE.MeshStandardMaterial({
+      color: rwCfg.isIsland ? 0x6b7c86 : 0x5d6759,
+      roughness: 0.96,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const shoulder = new THREE.Mesh(track(new THREE.PlaneGeometry(deckW - 8, deckL - 8).rotateX(-Math.PI / 2)), shoulderMat);
+  shoulder.position.set(deckCX, -0.09, 0);
+  shoulder.receiveShadow = true;
+  runwayGroup.add(shoulder);
+
+  // Asphalt Runway Surface
+  const rwGeo = track(new THREE.PlaneGeometry(rwCfg.width, rwCfg.length));
+  rwGeo.rotateX(-Math.PI / 2);
+  const rwMat = track(
+    new THREE.MeshStandardMaterial({
+      map: getBaseRunwayTexture(),
+      roughness: 0.86,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const rwMesh = new THREE.Mesh(rwGeo, rwMat);
+  rwMesh.position.set(rwCfg.offsetX, 0.16, 0);
+  rwMesh.receiveShadow = true;
+  runwayGroup.add(rwMesh);
+
+  // Clean paved taxiway apron linking base courtyard smoothly to runway centerline
+  const taxiStart = 38;
+  const taxiEnd = rwCfg.offsetX - rwCfg.width * 0.5 + 1;
+  const taxiLen = Math.max(24, taxiEnd - taxiStart);
+  const taxi = new THREE.Mesh(track(new THREE.BoxGeometry(taxiLen, 0.22, 34)), apronMat);
+  taxi.position.set(taxiStart + taxiLen * 0.5, -0.02, 0);
+  taxi.receiveShadow = true;
+  runwayGroup.add(taxi);
+
+  // Painted yellow taxiway centerline & apron safety stripes
+  const taxiLine = new THREE.Mesh(track(new THREE.PlaneGeometry(taxiLen - 4, 0.75).rotateX(-Math.PI / 2)), paintYellowMat);
+  taxiLine.position.set(taxiStart + taxiLen * 0.5, 0.13, 0);
+  runwayGroup.add(taxiLine);
+
+  // Crisp concrete parking apron & painted 'H' Helipad north of the taxiway beside the compound
+  const heliApron = new THREE.Mesh(track(new THREE.BoxGeometry(46, 0.22, 46)), apronMat);
+  heliApron.position.set(22, -0.02, -76);
+  heliApron.receiveShadow = true;
+  runwayGroup.add(heliApron);
+  const heliRing = new THREE.Mesh(track(new THREE.RingGeometry(13.5, 15.2, 24).rotateX(-Math.PI / 2)), paintWhiteMat);
+  heliRing.position.set(22, 0.13, -76);
+  runwayGroup.add(heliRing);
+  const hBarL = new THREE.Mesh(track(new THREE.PlaneGeometry(2.1, 13).rotateX(-Math.PI / 2)), paintYellowMat);
+  hBarL.position.set(17, 0.13, -76);
+  const hBarR = new THREE.Mesh(track(new THREE.PlaneGeometry(2.1, 13).rotateX(-Math.PI / 2)), paintYellowMat);
+  hBarR.position.set(27, 0.13, -76);
+  const hBarM = new THREE.Mesh(track(new THREE.PlaneGeometry(10, 2.1).rotateX(-Math.PI / 2)), paintYellowMat);
+  hBarM.position.set(22, 0.13, -76);
+  runwayGroup.add(hBarL, hBarR, hBarM);
+
+  // Glowing Runway Edge Lights & Green/Amber Threshold Bars
+  const edgeLightGeo = track(new THREE.BoxGeometry(1.1, 1.35, 1.1));
+  const whiteLightMat = track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+  const amberLightMat = track(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  const greenLightMat = track(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+  const rwSteps = 10;
+  for (let s = 0; s <= rwSteps; s++) {
+    const lz = -rwCfg.length * 0.48 + (s / rwSteps) * (rwCfg.length * 0.96);
+    const lMat = s === 0 || s === rwSteps ? greenLightMat : s === 1 || s === rwSteps - 1 ? amberLightMat : whiteLightMat;
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(edgeLightGeo, lMat);
+      post.position.set(rwCfg.offsetX + side * (rwCfg.width * 0.5 + 2.4), 0.72, lz);
+      runwayGroup.add(post);
+    }
+  }
+  // Faction-tinted runway approach end marker bars
+  const endBarGeo = track(new THREE.BoxGeometry(rwCfg.width + 6, 0.9, 1.8));
+  const endBarMat = track(new THREE.MeshBasicMaterial({ color: initHex }));
+  for (const sz of [-1, 1]) {
+    const bar = new THREE.Mesh(endBarGeo, endBarMat);
+    bar.position.set(rwCfg.offsetX, 0.55, sz * (rwCfg.length * 0.5 + 4.5));
+    runwayGroup.add(bar);
+  }
+
+  // On island bases, add a deep coastal concrete seawall frame anchored into the seafloor
+  if (rwCfg.isIsland) {
+    const seaWallGeo = track(new THREE.BoxGeometry(deckW + 22, 48, deckL + 22));
+    const seaWall = new THREE.Mesh(seaWallGeo, track(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9, metalness: 0.08 })));
+    seaWall.position.set(deckCX, -24.35, 0);
+    runwayGroup.add(seaWall);
+  }
+
   const turretWorldPos = new THREE.Vector3(x - 14 * bScale, groundY + 5.5 * bScale, z + 20 * bScale);
 
   const setOwnerVisual = (owner: Faction | 'neutral') => {
@@ -231,10 +397,12 @@ export function buildMilitaryBase(
     beaconMat.color.setHex(hex);
     crateGlowMat.color.setHex(hex);
     (screen.material as THREE.MeshBasicMaterial).color.setHex(hex);
+    endBarMat.color.setHex(hex);
   };
 
   return {
     group,
+    runwayGroup,
     radarDish,
     turretPivot,
     flagMesh,
