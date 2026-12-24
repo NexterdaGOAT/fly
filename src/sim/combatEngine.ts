@@ -583,6 +583,14 @@ export class CombatEngine {
     return healed;
   }
 
+  public refillAmmoPercent(pct: number): number {
+    const prev = this.ammo;
+    const amount = Math.max(1, Math.round(this.maxAmmo * pct));
+    this.ammo = Math.min(this.maxAmmo, this.ammo + amount);
+    if (pct >= 0.99) this.missileCooldown = 0;
+    return Math.max(0, this.ammo - prev);
+  }
+
   public setLoadout(weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef): void {
     const prevVehicleId = this.eqVehicle.id;
     this.eqWeapon = weapon;
@@ -2127,18 +2135,15 @@ export class CombatEngine {
           lc.respawnTimer = 90;
           lc.group.visible = false;
           const isJackpot = lc.isJackpot || Math.random() < 0.14;
-          const rewardScale = this.armory.rewardMult * this.activeAIProfile.rewardMult;
-          const credits = isJackpot
-            ? Math.round((220 + Math.random() * 80) * rewardScale)
-            : Math.round((45 + Math.random() * 115) * rewardScale);
-          const xp = isJackpot
-            ? Math.round((110 + Math.random() * 50) * rewardScale)
-            : Math.round((35 + Math.random() * 85) * rewardScale);
-          const bandages = isJackpot ? 2 : Math.random() < 0.35 ? 2 : 1;
+          const credits = 0;
+          const xp = 0;
+          const bandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
+          const ammoRefilled = this.refillAmmoPercent(isJackpot ? 1.0 : 0.6);
+          const ammoTxt = ammoRefilled > 0 ? `+${ammoRefilled} Ammo` : 'Ammo Full';
           const label = isJackpot
-            ? `JACKPOT CRATE! +${credits} CR · +${xp} XP · +${bandages} Bandages`
-            : `Loot Crate! +${credits} CR · +${xp} XP · +${bandages} Bandage${bandages > 1 ? 's' : ''}`;
-          events.lootPickups.push({ credits, xp, bandages, isJackpot, label });
+            ? `JACKPOT SUPPLY! +${bandages} Bandages · ${ammoTxt}`
+            : `Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt}`;
+          events.lootPickups.push({ credits, xp, bandages, ammoRefilled, isJackpot, label });
           this.lastEvent = label;
           this.lastEventTimer = 3.8;
         }

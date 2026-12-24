@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ContinentId } from './continents';
-import { WATER_LEVEL, getTerrainHeight } from './worldData';
-import { addBoxCollider, addCylCollider, clearColliderGroup } from './collision';
+import { WATER_LEVEL } from './worldData';
+import { addBoxCollider, addCylCollider, clearColliderGroup, getSurfaceHeight } from './collision';
 
 export interface LandmarkInfo {
   name: string;
@@ -27,21 +27,70 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
   };
   const mat = (color: number, roughness = 0.7, metalness = 0.1) =>
     track(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
-  const groundY = (x: number, z: number) => Math.max(WATER_LEVEL, getTerrainHeight(x, z));
+  const groundY = (x: number, z: number) => Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
 
-  const place = (obj: THREE.Object3D, name: string, x: number, z: number, yOffset = -1.5) => {
+  const place = (obj: THREE.Object3D, name: string, x: number, z: number, yOffset = -0.2) => {
     obj.position.set(x, groundY(x, z) + yOffset, z);
     group.add(obj);
     landmarks.push({ name, x, z });
   };
 
+  /** Builds a hollow enterable monument base chamber with foundation skirt & split wall colliders. */
+  const buildEnterableChamber = (
+    target: THREE.Group,
+    cx: number,
+    cz: number,
+    w: number,
+    h: number,
+    d: number,
+    doorW: number,
+    wallMat: THREE.Material,
+    label: string,
+    yBase = 0
+  ) => {
+    const t = Math.max(1.2, Math.min(w, d) * 0.08);
+    const sideW = Math.max(1.5, (w - doorW) * 0.5);
+    const doorH = Math.min(h - 2, 7.5);
+    const lintelH = Math.max(1, h - doorH);
+    const gy = groundY(cx, cz) + yBase;
+
+    const found = new THREE.Mesh(track(new THREE.BoxGeometry(w + 1, 5.2, d + 1)), wallMat);
+    found.position.y = yBase - 2.6;
+    target.add(found);
+    const sideGeo = track(new THREE.BoxGeometry(t, h, d));
+    const leftW = new THREE.Mesh(sideGeo, wallMat);
+    leftW.position.set(-w * 0.5 + t * 0.5, yBase + h * 0.5, 0);
+    const rightW = new THREE.Mesh(sideGeo, wallMat);
+    rightW.position.set(w * 0.5 - t * 0.5, yBase + h * 0.5, 0);
+    const backW = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, t)), wallMat);
+    backW.position.set(0, yBase + h * 0.5, -d * 0.5 + t * 0.5);
+    const endGeo = track(new THREE.BoxGeometry(sideW, h, t));
+    const fL = new THREE.Mesh(endGeo, wallMat);
+    fL.position.set(-(doorW * 0.5 + sideW * 0.5), yBase + h * 0.5, d * 0.5 - t * 0.5);
+    const fR = new THREE.Mesh(endGeo, wallMat);
+    fR.position.set(doorW * 0.5 + sideW * 0.5, yBase + h * 0.5, d * 0.5 - t * 0.5);
+    const lintel = new THREE.Mesh(track(new THREE.BoxGeometry(doorW + 0.2, lintelH, t)), wallMat);
+    lintel.position.set(0, yBase + doorH + lintelH * 0.5, d * 0.5 - t * 0.5);
+    const roof = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.4, 1.4, d + 0.4)), wallMat);
+    roof.position.set(0, yBase + h + 0.7, 0);
+    const light = new THREE.Mesh(track(new THREE.BoxGeometry(Math.min(w * 0.5, 8), 0.25, Math.min(d * 0.4, 5))), track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 })));
+    light.position.set(0, yBase + h - 0.2, 0);
+    target.add(leftW, rightW, backW, fL, fR, lintel, roof, light);
+
+    addBoxCollider('landmark', cx - (w * 0.5 - t * 0.5), cz, gy - 2, gy + h + 1, t, d, 0, label);
+    addBoxCollider('landmark', cx + (w * 0.5 - t * 0.5), cz, gy - 2, gy + h + 1, t, d, 0, label);
+    addBoxCollider('landmark', cx, cz - (d * 0.5 - t * 0.5), gy - 2, gy + h + 1, w, t, 0, label);
+    addBoxCollider('landmark', cx - (doorW * 0.5 + sideW * 0.5), cz + (d * 0.5 - t * 0.5), gy - 2, gy + h + 1, sideW, t, 0, label);
+    addBoxCollider('landmark', cx + (doorW * 0.5 + sideW * 0.5), cz + (d * 0.5 - t * 0.5), gy - 2, gy + h + 1, sideW, t, 0, label);
+    addBoxCollider('landmark', cx, cz, gy + h - 0.2, gy + h + 1.5, w, d, 0, label);
+  };
+
   if (continentId === 'north_america') {
-    // Statue of Liberty
+    // Statue of Liberty (enterable pedestal base chamber!)
     const sol = new THREE.Group();
     const stone = mat(0xd6d3d1, 0.85);
     const copper = mat(0x5eead4, 0.55, 0.25);
-    const base = new THREE.Mesh(track(new THREE.BoxGeometry(26, 28, 26)), stone);
-    base.position.y = 14;
+    buildEnterableChamber(sol, -780, -420, 26, 26, 26, 6.5, stone, 'Statue of Liberty');
     const ped = new THREE.Mesh(track(new THREE.BoxGeometry(16, 26, 16)), stone);
     ped.position.y = 40;
     const robe = new THREE.Mesh(track(new THREE.ConeGeometry(8, 38, 10)), copper);
@@ -53,9 +102,9 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     arm.rotation.z = -0.35;
     const flame = new THREE.Mesh(track(new THREE.ConeGeometry(2.8, 7, 8)), track(new THREE.MeshBasicMaterial({ color: 0xfde047 })));
     flame.position.set(10.5, 98, 0);
-    sol.add(base, ped, robe, head, arm, flame);
-    place(sol, 'Statue of Liberty', -780, -420);
-    addBoxCollider('landmark', -780, -420, groundY(-780, -420) - 2, groundY(-780, -420) + 96, 26, 26, 0, 'Statue of Liberty');
+    sol.add(ped, robe, head, arm, flame);
+    place(sol, 'Statue of Liberty', -780, -420, 0);
+    addBoxCollider('landmark', -780, -420, groundY(-780, -420) + 27, groundY(-780, -420) + 96, 16, 16, 0, 'Statue of Liberty');
 
     // Golden Gate Bridge
     const ggb = new THREE.Group();
@@ -172,19 +221,20 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     place(col, 'Roman Colosseum', 740, -360);
     addCylCollider('landmark', 740, -360, groundY(740, -360) - 2, groundY(740, -360) + 34, 60, 'Roman Colosseum');
 
-    // Big Ben
+    // Big Ben (enterable tower base!)
     const ben = new THREE.Group();
     const gold = mat(0xd4b483, 0.72);
-    const shaft = new THREE.Mesh(track(new THREE.BoxGeometry(18, 92, 18)), gold);
-    shaft.position.y = 46;
+    buildEnterableChamber(ben, 180, -680, 18, 12, 18, 5.2, gold, 'Big Ben Tower');
+    const shaft = new THREE.Mesh(track(new THREE.BoxGeometry(18, 78, 18)), gold);
+    shaft.position.y = 52;
     const clock = new THREE.Mesh(track(new THREE.BoxGeometry(20, 14, 20)), track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 })));
     clock.position.y = 82;
     const roof = new THREE.Mesh(track(new THREE.ConeGeometry(13.5, 28, 4)), mat(0x1e293b, 0.55));
     roof.position.y = 106;
     roof.rotation.y = Math.PI / 4;
     ben.add(shaft, clock, roof);
-    place(ben, 'Big Ben Tower', 180, -680);
-    addBoxCollider('landmark', 180, -680, groundY(180, -680) - 2, groundY(180, -680) + 118, 20, 20, 0, 'Big Ben Tower');
+    place(ben, 'Big Ben Tower', 180, -680, 0);
+    addBoxCollider('landmark', 180, -680, groundY(180, -680) + 12, groundY(180, -680) + 118, 20, 20, 0, 'Big Ben Tower');
 
     // Leaning Tower of Pisa
     const pisa = new THREE.Mesh(track(new THREE.CylinderGeometry(11, 13, 72, 16)), mat(0xf1f5f9, 0.65));
@@ -222,25 +272,24 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     place(table, 'Table Mountain', 840, -180, 48);
     addBoxCollider('landmark', 840, -180, groundY(840, -180) - 10, groundY(840, -180) + 108, 420, 240, 0, 'Table Mountain');
   } else if (continentId === 'asia') {
-    // Taj Mahal
+    // Taj Mahal (enterable marble mausoleum chamber!)
     const taj = new THREE.Group();
     const white = mat(0xf8fafc, 0.55, 0.08);
-    const plat = new THREE.Mesh(track(new THREE.BoxGeometry(92, 12, 92)), white);
-    plat.position.y = 6;
-    const body = new THREE.Mesh(track(new THREE.BoxGeometry(52, 34, 52)), white);
-    body.position.y = 29;
+    const plat = new THREE.Mesh(track(new THREE.BoxGeometry(92, 5.2, 92)), white);
+    plat.position.y = -2.4;
+    taj.add(plat);
+    buildEnterableChamber(taj, -740, -280, 52, 28, 52, 10, white, 'Taj Mahal');
     const dome = new THREE.Mesh(track(new THREE.SphereGeometry(20, 16, 12)), white);
-    dome.position.y = 54;
-    taj.add(plat, body, dome);
+    dome.position.y = 46;
+    taj.add(dome);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const min = new THREE.Mesh(track(new THREE.CylinderGeometry(2.6, 3.8, 54, 10)), white);
-        min.position.set(sx * 38, 36, sz * 38);
+        min.position.set(sx * 38, 26, sz * 38);
         taj.add(min);
       }
     }
-    place(taj, 'Taj Mahal', -740, -280);
-    addBoxCollider('landmark', -740, -280, groundY(-740, -280) - 2, groundY(-740, -280) + 64, 92, 92, 0, 'Taj Mahal');
+    place(taj, 'Taj Mahal', -740, -280, 0);
 
     // Tokyo Tower / Burj Spire
     const burj = new THREE.Group();
@@ -270,12 +319,11 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     place(wall, 'Great Wall Rampart', 420, 260);
     addBoxCollider('landmark', 420, 260, groundY(420, 260) - 2, groundY(420, 260) + 24, 282, 16, 0, 'Great Wall Rampart');
   } else if (continentId === 'oceania') {
-    // Sydney Opera House
+    // Sydney Opera House (enterable grand foyer!)
     const op = new THREE.Group();
     const shell = mat(0xf8fafc, 0.48, 0.08);
-    const base = new THREE.Mesh(track(new THREE.BoxGeometry(108, 12, 62)), mat(0xd6d3d1, 0.82));
-    base.position.y = 6;
-    op.add(base);
+    const opBaseMat = mat(0xd6d3d1, 0.82);
+    buildEnterableChamber(op, -680, -340, 108, 12, 62, 14, opBaseMat, 'Sydney Opera House');
     for (let i = 0; i < 5; i++) {
       const sail = new THREE.Mesh(track(new THREE.ConeGeometry(22, 52 - i * 4, 8)), shell);
       sail.position.set(-34 + i * 17, 28 - i * 1.5, i % 2 === 0 ? -6 : 6);
@@ -283,8 +331,7 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
       sail.scale.set(0.65, 1, 1.1);
       op.add(sail);
     }
-    place(op, 'Sydney Opera House', -680, -340);
-    addBoxCollider('landmark', -680, -340, groundY(-680, -340) - 2, groundY(-680, -340) + 46, 108, 62, 0, 'Sydney Opera House');
+    place(op, 'Sydney Opera House', -680, -340, 0);
 
     // Sydney Harbour Arch Bridge
     const br = new THREE.Group();
@@ -302,14 +349,25 @@ export function buildContinentLandmarks(continentId: ContinentId): LandmarkRig {
     place(uluru, 'Uluru Monolith', 820, -320, 26);
     addBoxCollider('landmark', 820, -320, groundY(820, -320) - 8, groundY(820, -320) + 60, 240, 120, 0, 'Uluru Monolith');
   } else {
-    // Antarctica: Polar Research Dome, Icebreaker Ship, Glacier Spires, South Pole Obelisk
+    // Antarctica: Enterable Polar Research Dome with open airlock doorway
     const dome = new THREE.Group();
-    const dMesh = new THREE.Mesh(track(new THREE.SphereGeometry(42, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)), mat(0xe2e8f0, 0.4, 0.35));
-    const band = new THREE.Mesh(track(new THREE.CylinderGeometry(42.5, 42.5, 5, 16)), mat(0xf97316, 0.5));
-    band.position.y = 4;
-    dome.add(dMesh, band);
-    place(dome, 'Polar Research Dome', -580, -320);
-    addCylCollider('landmark', -580, -320, groundY(-580, -320) - 2, groundY(-580, -320) + 42, 42, 'Polar Research Dome');
+    const domeShellMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.35, side: THREE.DoubleSide }));
+    const dMesh = new THREE.Mesh(track(new THREE.SphereGeometry(42, 18, 12, Math.PI * 0.12, Math.PI * 1.76, 0, Math.PI * 0.5)), domeShellMat);
+    const band = new THREE.Mesh(track(new THREE.CylinderGeometry(42.5, 42.5, 5, 18, 1, true, Math.PI * 0.12, Math.PI * 1.76)), mat(0xf97316, 0.5));
+    band.position.y = 2.5;
+    const dFloor = new THREE.Mesh(track(new THREE.CylinderGeometry(42.8, 44.5, 5.2, 18)), mat(0x475569, 0.85));
+    dFloor.position.y = -2.5;
+    const dLight = new THREE.Mesh(track(new THREE.SphereGeometry(3.2, 10, 8)), track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 })));
+    dLight.position.y = 32;
+    dome.add(dMesh, band, dFloor, dLight);
+    place(dome, 'Polar Research Dome', -580, -320, 0);
+    {
+      const dy = groundY(-580, -320);
+      for (let s = 1; s < 10; s++) {
+        const ang = (s / 10) * Math.PI * 2;
+        addBoxCollider('landmark', -580 + Math.cos(ang) * 40.5, -320 + Math.sin(ang) * 40.5, dy - 2, dy + 32, 3.6, 22, -ang, 'Polar Research Dome');
+      }
+    }
 
     // South Pole Obelisk
     const ob = new THREE.Group();

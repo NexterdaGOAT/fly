@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ContinentId } from './continents';
 import { WATER_LEVEL, fbm, getTerrainHeight, isNearAnyAirport } from './worldData';
 import { BATTLE_SECTORS } from './combatTypes';
-import { addBoxCollider, clearColliderGroup } from './collision';
+import { addBoxCollider, clearColliderGroup, getSurfaceHeight } from './collision';
 
 export interface ContinentPropsRig {
   group: THREE.Group;
@@ -319,6 +319,40 @@ export function getContinentSlopeRockColors(continentId: ContinentId): { rock: T
   };
 }
 
+function createTrunkGeometry(shape: BiomePalette['primaryTreeShape'] | BiomePalette['secondaryTreeShape']): THREE.BufferGeometry {
+  // Extend every trunk solidly INSIDE its foliage crown so zero leaves ever float
+  let h = 10.5;
+  let rTop = 0.55;
+  let rBot = 1.05;
+  if (shape === 'pine') {
+    h = 9.2;
+    rTop = 0.52;
+    rBot = 1.05;
+  } else if (shape === 'canopy') {
+    h = 10.0;
+    rTop = 0.62;
+    rBot = 1.18;
+  } else if (shape === 'sakura') {
+    h = 10.2;
+    rTop = 0.58;
+    rBot = 1.12;
+  } else if (shape === 'acacia') {
+    // Acacia crown is at y=11.2 (bottom 9.8); extend trunk up to 11.4 so it anchors cleanly inside!
+    h = 11.4;
+    rTop = 0.52;
+    rBot = 1.0;
+  } else if (shape === 'palm') {
+    // Palm crown is at y=14.2 (bottom 12.87); extend trunk up to 14.3 so fronds sit directly on trunk!
+    h = 14.3;
+    rTop = 0.48;
+    rBot = 0.92;
+  }
+  const g = new THREE.CylinderGeometry(rTop, rBot, h + 1.8, 6);
+  // Start 1.8m below origin so trunks never float on slopes
+  g.translate(0, (h - 1.8) * 0.5, 0);
+  return g;
+}
+
 function createTreeGeometry(shape: BiomePalette['primaryTreeShape'] | BiomePalette['secondaryTreeShape']): THREE.BufferGeometry {
   if (shape === 'pine') {
     const g = new THREE.ConeGeometry(5.5, 18, 6);
@@ -348,10 +382,155 @@ function createTreeGeometry(shape: BiomePalette['primaryTreeShape'] | BiomePalet
     g.translate(0, 14.2, 0);
     return g;
   }
-  // ice crystal spire
-  const g = new THREE.ConeGeometry(4.8, 22, 5);
-  g.translate(0, 10, 0);
+  // ice crystal spire (embedded slightly below origin)
+  const g = new THREE.ConeGeometry(4.8, 24, 5);
+  g.translate(0, 9.5, 0);
   return g;
+}
+
+/**
+ * Adds rotated hollow perimeter wall colliders for an enterable rectangular building
+ * with an open front doorway (and optional back doorway for drive-through barns).
+ */
+function addHollowRoomColliders(
+  cx: number,
+  cz: number,
+  baseY: number,
+  height: number,
+  width: number,
+  depth: number,
+  wallT: number,
+  doorW: number,
+  rotY: number,
+  passThrough: boolean,
+  label: string
+): void {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const toWorld = (lx: number, lz: number): [number, number] => [
+    cx + lx * cos + lz * sin,
+    cz - lx * sin + lz * cos,
+  ];
+  const minY = baseY - 2;
+  const maxY = baseY + height;
+  // Left & Right walls
+  for (const sx of [-1, 1]) {
+    const [wx, wz] = toWorld(sx * (width * 0.5 - wallT * 0.5), 0);
+    addBoxCollider('props', wx, wz, minY, maxY, wallT, depth, rotY, label);
+  }
+  // Front wall (+Z) split around open doorway
+  const sideW = Math.max(0.8, (width - doorW) * 0.5);
+  for (const sx of [-1, 1]) {
+    const [wx, wz] = toWorld(sx * (doorW * 0.5 + sideW * 0.5), depth * 0.5 - wallT * 0.5);
+    addBoxCollider('props', wx, wz, minY, maxY, sideW, wallT, rotY, label);
+  }
+  // Back wall (-Z): split if passThrough, else solid
+  if (passThrough) {
+    for (const sx of [-1, 1]) {
+      const [wx, wz] = toWorld(sx * (doorW * 0.5 + sideW * 0.5), -depth * 0.5 + wallT * 0.5);
+      addBoxCollider('props', wx, wz, minY, maxY, sideW, wallT, rotY, label);
+    }
+  } else {
+    const [bx, bz] = toWorld(0, -depth * 0.5 + wallT * 0.5);
+    addBoxCollider('props', bx, bz, minY, maxY, width, wallT, rotY, label);
+  }
+}
+
+function makeRoomInstancedParts(
+  w: number,
+  h: number,
+  d: number,
+  t: number,
+  doorW: number,
+  doorH: number,
+  passThrough: boolean,
+  wallMat: THREE.Material,
+  floorMat: THREE.Material,
+  foundMat: THREE.Material,
+  glowMat: THREE.Material,
+  count: number,
+  track: <T extends { dispose: () => void }>(o: T) => T
+) {
+  const sideGeo = track(new THREE.BoxGeometry(t, h, d));
+  sideGeo.translate(0, h * 0.5, 0);
+  const sidePanelW = Math.max(0.6, (w - doorW) * 0.5);
+  const endPanelGeo = track(new THREE.BoxGeometry(sidePanelW, h, t));
+  endPanelGeo.translate(0, h * 0.5, 0);
+  const lintelH = Math.max(0.4, h - doorH);
+  const lintelGeo = track(new THREE.BoxGeometry(doorW + 0.1, lintelH, t));
+  lintelGeo.translate(0, doorH + lintelH * 0.5, 0);
+  const solidBackGeo = track(new THREE.BoxGeometry(w, h, t));
+  solidBackGeo.translate(0, h * 0.5, 0);
+  const floorGeo = track(new THREE.BoxGeometry(w - t * 0.4, 0.25, d - t * 0.4));
+  floorGeo.translate(0, 0.125, 0);
+  // Deep foundation skirt extending 4.5m below terrain so corners never float on slopes
+  const foundGeo = track(new THREE.BoxGeometry(w + 0.25, 4.6, d + 0.25));
+  foundGeo.translate(0, -2.3, 0);
+  const glowGeo = track(new THREE.BoxGeometry(Math.min(w * 0.55, 5.2), 0.18, Math.min(d * 0.45, 3.2)));
+  glowGeo.translate(0, h - 0.15, 0);
+
+  const leftM = new THREE.InstancedMesh(sideGeo, wallMat, count);
+  const rightM = new THREE.InstancedMesh(sideGeo, wallMat, count);
+  const frontL = new THREE.InstancedMesh(endPanelGeo, wallMat, count);
+  const frontR = new THREE.InstancedMesh(endPanelGeo, wallMat, count);
+  const frontTop = new THREE.InstancedMesh(lintelGeo, wallMat, count);
+  const backSolid = passThrough ? null : new THREE.InstancedMesh(solidBackGeo, wallMat, count);
+  const backL = passThrough ? new THREE.InstancedMesh(endPanelGeo, wallMat, count) : null;
+  const backR = passThrough ? new THREE.InstancedMesh(endPanelGeo, wallMat, count) : null;
+  const backTop = passThrough ? new THREE.InstancedMesh(lintelGeo, wallMat, count) : null;
+  const floorM = new THREE.InstancedMesh(floorGeo, floorMat, count);
+  const foundM = new THREE.InstancedMesh(foundGeo, foundMat, count);
+  const glowM = new THREE.InstancedMesh(glowGeo, glowMat, count);
+
+  const allMeshes: THREE.InstancedMesh[] = [leftM, rightM, frontL, frontR, frontTop, floorM, foundM, glowM];
+  if (backSolid) allMeshes.push(backSolid);
+  if (backL && backR && backTop) allMeshes.push(backL, backR, backTop);
+
+  const off = new THREE.Matrix4();
+  const baseMat = new THREE.Matrix4();
+  const putPart = (mesh: THREE.InstancedMesh, idx: number, lx: number, lz: number, parentMat: THREE.Matrix4) => {
+    off.makeTranslation(lx, 0, lz);
+    baseMat.copy(parentMat).multiply(off);
+    mesh.setMatrixAt(idx, baseMat);
+  };
+
+  const wallMeshes: THREE.InstancedMesh[] = passThrough
+    ? [leftM, rightM, frontL, frontR, frontTop, backL!, backR!, backTop!]
+    : [leftM, rightM, frontL, frontR, frontTop, backSolid!];
+
+  return {
+    allMeshes,
+    wallMeshes,
+    setInstance(idx: number, parentMat: THREE.Matrix4, color?: THREE.Color) {
+      putPart(leftM, idx, -w * 0.5 + t * 0.5, 0, parentMat);
+      putPart(rightM, idx, w * 0.5 - t * 0.5, 0, parentMat);
+      putPart(frontL, idx, -(doorW * 0.5 + sidePanelW * 0.5), d * 0.5 - t * 0.5, parentMat);
+      putPart(frontR, idx, doorW * 0.5 + sidePanelW * 0.5, d * 0.5 - t * 0.5, parentMat);
+      putPart(frontTop, idx, 0, d * 0.5 - t * 0.5, parentMat);
+      if (backSolid) {
+        putPart(backSolid, idx, 0, -d * 0.5 + t * 0.5, parentMat);
+      } else {
+        putPart(backL!, idx, -(doorW * 0.5 + sidePanelW * 0.5), -d * 0.5 + t * 0.5, parentMat);
+        putPart(backR!, idx, doorW * 0.5 + sidePanelW * 0.5, -d * 0.5 + t * 0.5, parentMat);
+        putPart(backTop!, idx, 0, -d * 0.5 + t * 0.5, parentMat);
+      }
+      floorM.setMatrixAt(idx, parentMat);
+      foundM.setMatrixAt(idx, parentMat);
+      glowM.setMatrixAt(idx, parentMat);
+      if (color) {
+        for (const wm of this.wallMeshes) wm.setColorAt(idx, color);
+      }
+    },
+    finalize(placed: number, hasColors: boolean) {
+      for (const m of allMeshes) {
+        m.count = placed;
+        m.instanceMatrix.needsUpdate = true;
+        if (hasColors && m.instanceColor && this.wallMeshes.includes(m)) {
+          m.instanceColor.needsUpdate = true;
+        }
+      }
+    },
+  };
 }
 
 function pseudoRand(seed: number): number {
@@ -403,14 +582,14 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
                 : 15100;
 
   // ------------------------------------------------------------------
-  // 1. TWO-SPECIES CONTINENT FORESTS (InstancedMesh, low draw calls)
+  // 1. TWO-SPECIES CONTINENT FORESTS (Trunks matched to exact crown height!)
   // ------------------------------------------------------------------
   const totalTrees = Math.round(pal.treeCount * scaleFactor);
   const primaryCap = Math.round(totalTrees * 0.65);
   const secondaryCap = totalTrees - primaryCap;
 
-  const trunkGeo = track(new THREE.CylinderGeometry(0.62, 1.12, pal.primaryTreeShape === 'palm' ? 13 : 7.5, 5));
-  trunkGeo.translate(0, pal.primaryTreeShape === 'palm' ? 6.5 : 3.75, 0);
+  const primTrunkGeo = track(createTrunkGeometry(pal.primaryTreeShape));
+  const secTrunkGeo = track(createTrunkGeometry(pal.secondaryTreeShape));
   const trunkMat = track(new THREE.MeshStandardMaterial({ color: pal.trunkHex, roughness: 0.94 }));
 
   const primGeo = track(createTreeGeometry(pal.primaryTreeShape));
@@ -426,9 +605,9 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     })
   );
 
-  const primTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, primaryCap);
+  const primTrunks = new THREE.InstancedMesh(primTrunkGeo, trunkMat, primaryCap);
   const primCrowns = new THREE.InstancedMesh(primGeo, primMat, primaryCap);
-  const secTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, secondaryCap);
+  const secTrunks = new THREE.InstancedMesh(secTrunkGeo, trunkMat, secondaryCap);
   const secCrowns = new THREE.InstancedMesh(secGeo, secMat, secondaryCap);
 
   let pCount = 0;
@@ -443,7 +622,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const tz = (fz - 0.5) * 14200;
 
     if (isNearAnyAirport(tx, tz, 190) || isInCityZone(tx, tz) || isNearBase(tx, tz, 90)) continue;
-    const h = getTerrainHeight(tx, tz);
+    const h = getSurfaceHeight(tx, tz);
     if (h < 10 || h > maxAlt) continue;
 
     // Oasis/water clustering for desert palms & savanna acacia
@@ -453,7 +632,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
 
     const useSecondary = sCount < secondaryCap && (pCount >= primaryCap || fr > 0.63);
     const sc = 0.82 + fr * 0.68;
-    dummy.position.set(tx, h - 0.7, tz);
+    dummy.position.set(tx, h, tz);
     dummy.rotation.set(0, fx * Math.PI * 2, 0);
     dummy.scale.set(sc, sc * (0.9 + fz * 0.35), sc);
     dummy.updateMatrix();
@@ -485,30 +664,27 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
   group.add(primTrunks, primCrowns, secCrowns);
   if (pal.secondaryTreeShape !== 'ice') group.add(secTrunks);
 
+  const stoneFoundMat = track(new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.96 }));
+  const woodFloorMat = track(new THREE.MeshStandardMaterial({ color: 0x4b3826, roughness: 0.92 }));
+  const warmGlowMat = track(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+
   // ------------------------------------------------------------------
-  // 2. LOG CABINS (Timber walls, pitched shingle roof, chimney & warm glowing window!)
+  // 2. ENTERABLE LOG CABINS (Hollow timber walls, open doorway, deep foundation, roof & chimney!)
   // ------------------------------------------------------------------
   const cabinCap = Math.round(pal.cabinCount * scaleFactor);
-  const cabBodyGeo = track(new THREE.BoxGeometry(10.5, 5.2, 8.2));
-  cabBodyGeo.translate(0, 2.6, 0);
+  const cabBodyMat = track(new THREE.MeshStandardMaterial({ color: pal.cabinWallHex, roughness: 0.92 }));
+  const cabRoofMat = track(new THREE.MeshStandardMaterial({ color: pal.cabinRoofHex, roughness: 0.85, side: THREE.DoubleSide }));
+  const cabChimMat = track(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.95 }));
   const cabRoofGeo = track(new THREE.ConeGeometry(8.2, 4.4, 4));
   cabRoofGeo.rotateY(Math.PI / 4);
   cabRoofGeo.scale(1.12, 1, 0.92);
-  cabRoofGeo.translate(0, 7.1, 0);
+  cabRoofGeo.translate(0, 7.2, 0);
   const cabChimGeo = track(new THREE.BoxGeometry(1.4, 5.2, 1.4));
   cabChimGeo.translate(3.4, 6.4, -1.8);
-  const cabWinGeo = track(new THREE.BoxGeometry(2.6, 1.6, 8.5));
-  cabWinGeo.translate(0, 2.8, 0);
 
-  const cabBodyMat = track(new THREE.MeshStandardMaterial({ color: pal.cabinWallHex, roughness: 0.92 }));
-  const cabRoofMat = track(new THREE.MeshStandardMaterial({ color: pal.cabinRoofHex, roughness: 0.85 }));
-  const cabChimMat = track(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.95 }));
-  const cabWinMat = track(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
-
-  const cabBodies = new THREE.InstancedMesh(cabBodyGeo, cabBodyMat, cabinCap);
+  const cabRoom = makeRoomInstancedParts(10.5, 5.2, 8.2, 0.65, 2.6, 3.6, false, cabBodyMat, woodFloorMat, stoneFoundMat, warmGlowMat, cabinCap, track);
   const cabRoofs = new THREE.InstancedMesh(cabRoofGeo, cabRoofMat, cabinCap);
   const cabChims = new THREE.InstancedMesh(cabChimGeo, cabChimMat, cabinCap);
-  const cabWins = new THREE.InstancedMesh(cabWinGeo, cabWinMat, cabinCap);
 
   let cPlaced = 0;
   for (let i = 0; i < cabinCap * 18 && cPlaced < cabinCap; i++) {
@@ -518,42 +694,35 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const cx = (fx - 0.5) * 9800;
     const cz = (fz - 0.5) * 9800;
     if (isNearAnyAirport(cx, cz, 260) || isInCityZone(cx, cz) || isNearBase(cx, cz, 120)) continue;
-    const h = getTerrainHeight(cx, cz);
+    const h = getSurfaceHeight(cx, cz);
     if (h < 12 || h > 420) continue;
-    // Slight slope check so cabins sit neatly on flat-ish ground
-    const hx = getTerrainHeight(cx + 8, cz);
-    const hz = getTerrainHeight(cx, cz + 8);
-    if (Math.abs(hx - h) > 5.5 || Math.abs(hz - h) > 5.5) continue;
+    const hx = getSurfaceHeight(cx + 8, cz);
+    const hz = getSurfaceHeight(cx, cz + 8);
+    if (Math.abs(hx - h) > 6.0 || Math.abs(hz - h) > 6.0) continue;
 
-    const sc = 0.88 + fr * 0.42;
+    const sc = 0.92 + fr * 0.42;
     const rotY = fx * Math.PI * 2;
-    dummy.position.set(cx, h - 0.6, cz);
+    dummy.position.set(cx, h, cz);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.setScalar(sc);
     dummy.updateMatrix();
-    cabBodies.setMatrixAt(cPlaced, dummy.matrix);
+    cabRoom.setInstance(cPlaced, dummy.matrix);
     cabRoofs.setMatrixAt(cPlaced, dummy.matrix);
     cabChims.setMatrixAt(cPlaced, dummy.matrix);
-    cabWins.setMatrixAt(cPlaced, dummy.matrix);
-    addBoxCollider('props', cx, cz, h - 1, h + 7 * sc, 10.5 * sc, 8.2 * sc, rotY, 'Log Cabin');
+    addHollowRoomColliders(cx, cz, h, 5.4 * sc, 10.5 * sc, 8.2 * sc, 0.65 * sc, 2.6 * sc, rotY, false, 'Log Cabin');
     cPlaced++;
   }
-  cabBodies.count = cPlaced;
+  cabRoom.finalize(cPlaced, false);
   cabRoofs.count = cPlaced;
   cabChims.count = cPlaced;
-  cabWins.count = cPlaced;
-  cabBodies.instanceMatrix.needsUpdate = true;
   cabRoofs.instanceMatrix.needsUpdate = true;
   cabChims.instanceMatrix.needsUpdate = true;
-  cabWins.instanceMatrix.needsUpdate = true;
-  group.add(cabBodies, cabRoofs, cabChims, cabWins);
+  group.add(...cabRoom.allMeshes, cabRoofs, cabChims);
 
   // ------------------------------------------------------------------
-  // 3. VILLAGE HOUSES (Clustered neighborhoods with regional roofs & colors!)
+  // 3. ENTERABLE VILLAGE HOUSES (Hollow regional homes with open doorway & interior light!)
   // ------------------------------------------------------------------
   const houseCap = Math.round(pal.houseCount * scaleFactor);
-  const hBodyGeo = track(new THREE.BoxGeometry(12.5, 6.8, 10.5));
-  hBodyGeo.translate(0, 3.4, 0);
   const hRoofGeo = track(
     pal.hasPagodaRoofs
       ? new THREE.ConeGeometry(10.8, 5.2, 4)
@@ -561,25 +730,21 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
   );
   hRoofGeo.rotateY(Math.PI / 4);
   hRoofGeo.scale(1.12, 1, 0.96);
-  hRoofGeo.translate(0, 9.0, 0);
-  const hWinGeo = track(new THREE.BoxGeometry(12.8, 1.8, 3.6));
-  hWinGeo.translate(0, 3.8, 0);
+  hRoofGeo.translate(0, 9.2, 0);
 
   const hBodyMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }));
-  const hRoofMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 }));
-  const hWinMat = track(new THREE.MeshBasicMaterial({ color: 0xbfdbfe }));
+  const hRoofMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, side: THREE.DoubleSide }));
+  const hFloorMat = track(new THREE.MeshStandardMaterial({ color: 0x6b6358, roughness: 0.9 }));
 
-  const hBodies = new THREE.InstancedMesh(hBodyGeo, hBodyMat, houseCap);
+  const hRoom = makeRoomInstancedParts(12.5, 6.8, 10.5, 0.7, 3.0, 4.0, false, hBodyMat, hFloorMat, stoneFoundMat, warmGlowMat, houseCap, track);
   const hRoofs = new THREE.InstancedMesh(hRoofGeo, hRoofMat, houseCap);
-  const hWins = new THREE.InstancedMesh(hWinGeo, hWinMat, houseCap);
 
-  // Create 5–7 small village centers per continent so houses form realistic towns!
   const villageCenters: Array<{ x: number; z: number }> = [];
   for (let v = 0; v < 24 && villageCenters.length < 7; v++) {
     const vx = (pseudoRand(seedBase + 4000 + v * 5) - 0.5) * 7600;
     const vz = (pseudoRand(seedBase + 4000 + v * 5 + 1) - 0.5) * 7600;
     if (isNearAnyAirport(vx, vz, 420) || isInCityZone(vx, vz) || isNearBase(vx, vz, 200)) continue;
-    const vh = getTerrainHeight(vx, vz);
+    const vh = getSurfaceHeight(vx, vz);
     if (vh < 14 || vh > 240) continue;
     villageCenters.push({ x: vx, z: vz });
   }
@@ -595,51 +760,43 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const hx = vc.x + Math.cos(ang) * dist;
     const hz = vc.z + Math.sin(ang) * dist;
     if (isNearAnyAirport(hx, hz, 280) || isInCityZone(hx, hz) || isNearBase(hx, hz, 125)) continue;
-    const h = getTerrainHeight(hx, hz);
+    const h = getSurfaceHeight(hx, hz);
     if (h < 10 || h > 280) continue;
 
-    const sc = 0.85 + pseudoRand(seedBase + 5500 + i) * 0.48;
+    const sc = 0.9 + pseudoRand(seedBase + 5500 + i) * 0.45;
     const rotY = Math.round(pseudoRand(seedBase + 5700 + i) * 4) * (Math.PI / 2);
-    dummy.position.set(hx, h - 0.7, hz);
+    dummy.position.set(hx, h, hz);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.setScalar(sc);
     dummy.updateMatrix();
-    hBodies.setMatrixAt(hPlaced, dummy.matrix);
+    hRoom.setInstance(hPlaced, dummy.matrix, tmpCol.setHex(pal.houseWallColors[i % pal.houseWallColors.length]));
     hRoofs.setMatrixAt(hPlaced, dummy.matrix);
-    hWins.setMatrixAt(hPlaced, dummy.matrix);
-    hBodies.setColorAt(hPlaced, tmpCol.setHex(pal.houseWallColors[i % pal.houseWallColors.length]));
     hRoofs.setColorAt(hPlaced, tmpCol.setHex(pal.houseRoofColors[i % pal.houseRoofColors.length]));
-    addBoxCollider('props', hx, hz, h - 1, h + 9 * sc, 12.5 * sc, 10.5 * sc, rotY, 'House');
+    addHollowRoomColliders(hx, hz, h, 7.0 * sc, 12.5 * sc, 10.5 * sc, 0.7 * sc, 3.0 * sc, rotY, false, 'House');
     hPlaced++;
   }
-  hBodies.count = hPlaced;
+  hRoom.finalize(hPlaced, true);
   hRoofs.count = hPlaced;
-  hWins.count = hPlaced;
-  hBodies.instanceMatrix.needsUpdate = true;
   hRoofs.instanceMatrix.needsUpdate = true;
-  hWins.instanceMatrix.needsUpdate = true;
-  if (hBodies.instanceColor) hBodies.instanceColor.needsUpdate = true;
   if (hRoofs.instanceColor) hRoofs.instanceColor.needsUpdate = true;
-  group.add(hBodies, hRoofs, hWins);
+  group.add(...hRoom.allMeshes, hRoofs);
 
   // ------------------------------------------------------------------
-  // 4. BARNS & SILOS (Real-world farms across countryside!)
+  // 4. ENTERABLE DRIVE-THROUGH BARNS & SILOS (Open front & back bays!)
   // ------------------------------------------------------------------
   const barnCap = Math.round(pal.barnCount * scaleFactor);
-  const bBodyGeo = track(new THREE.BoxGeometry(20, 10.5, 14));
-  bBodyGeo.translate(0, 5.25, 0);
   const bRoofGeo = track(new THREE.CylinderGeometry(9.6, 9.6, 21, 6, 1, false, 0, Math.PI));
   bRoofGeo.rotateZ(Math.PI / 2);
   bRoofGeo.scale(1, 0.62, 0.8);
   bRoofGeo.translate(0, 10.4, 0);
-  const siloGeo = track(new THREE.CylinderGeometry(3.2, 3.2, 16, 10));
-  siloGeo.translate(12.2, 8, -3);
+  const siloGeo = track(new THREE.CylinderGeometry(3.2, 3.2, 20.5, 10));
+  siloGeo.translate(12.2, 6.2, -3);
 
   const bBodyMat = track(new THREE.MeshStandardMaterial({ color: pal.barnWallHex, roughness: 0.9 }));
-  const bRoofMat = track(new THREE.MeshStandardMaterial({ color: pal.barnRoofHex, roughness: 0.72, metalness: 0.25 }));
+  const bRoofMat = track(new THREE.MeshStandardMaterial({ color: pal.barnRoofHex, roughness: 0.72, metalness: 0.25, side: THREE.DoubleSide }));
   const siloMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45, metalness: 0.55 }));
 
-  const bBodies = new THREE.InstancedMesh(bBodyGeo, bBodyMat, barnCap);
+  const bRoom = makeRoomInstancedParts(20, 10.5, 14, 0.9, 6.8, 7.2, true, bBodyMat, woodFloorMat, stoneFoundMat, warmGlowMat, barnCap, track);
   const bRoofs = new THREE.InstancedMesh(bRoofGeo, bRoofMat, barnCap);
   const silos = new THREE.InstancedMesh(siloGeo, siloMat, barnCap);
 
@@ -650,27 +807,26 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const bx = (fx - 0.5) * 9200;
     const bz = (fz - 0.5) * 9200;
     if (isNearAnyAirport(bx, bz, 360) || isInCityZone(bx, bz) || isNearBase(bx, bz, 160)) continue;
-    const h = getTerrainHeight(bx, bz);
+    const h = getSurfaceHeight(bx, bz);
     if (h < 12 || h > 210) continue;
 
     const rotY = fx * Math.PI * 2;
-    dummy.position.set(bx, h - 0.8, bz);
+    dummy.position.set(bx, h, bz);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
-    bBodies.setMatrixAt(bPlaced, dummy.matrix);
+    bRoom.setInstance(bPlaced, dummy.matrix);
     bRoofs.setMatrixAt(bPlaced, dummy.matrix);
     silos.setMatrixAt(bPlaced, dummy.matrix);
-    addBoxCollider('props', bx, bz, h - 1, h + 13, 20, 14, rotY, 'Barn');
+    addHollowRoomColliders(bx, bz, h, 10.8, 20, 14, 0.9, 6.8, rotY, true, 'Barn');
     bPlaced++;
   }
-  bBodies.count = bPlaced;
+  bRoom.finalize(bPlaced, false);
   bRoofs.count = bPlaced;
   silos.count = bPlaced;
-  bBodies.instanceMatrix.needsUpdate = true;
   bRoofs.instanceMatrix.needsUpdate = true;
   silos.instanceMatrix.needsUpdate = true;
-  group.add(bBodies, bRoofs, silos);
+  group.add(...bRoom.allMeshes, bRoofs, silos);
 
   // ------------------------------------------------------------------
   // 5. ROCK BOULDERS & OUTCROPS
@@ -694,10 +850,10 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const rx = (fx - 0.5) * 14500;
     const rz = (fz - 0.5) * 14500;
     if (isNearAnyAirport(rx, rz, 280) || isInCityZone(rx, rz) || isNearBase(rx, rz, 120)) continue;
-    const h = getTerrainHeight(rx, rz);
+    const h = getSurfaceHeight(rx, rz);
     if (h < 6) continue;
     const sc = 0.75 + fr * 2.1;
-    dummy.position.set(rx, h - sc * 1.4, rz);
+    dummy.position.set(rx, h - sc * 1.6, rz);
     dummy.rotation.set(fx * 0.4, fz * Math.PI * 2, fr * 0.35);
     dummy.scale.set(sc, sc * (0.65 + fr * 0.6), sc);
     dummy.updateMatrix();
@@ -709,12 +865,12 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
   group.add(rocks);
 
   // ------------------------------------------------------------------
-  // 6. SPECIAL REAL-WORLD FEATURES: WINDMILLS, POLAR DOMES, ICEBERGS
+  // 6. SPECIAL REAL-WORLD FEATURES: WINDMILLS, ENTERABLE POLAR DOMES, ICEBERGS
   // ------------------------------------------------------------------
   if (pal.hasWindmills) {
     const poleMat = track(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.3 }));
     const bladeMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 }));
-    const poleGeo = track(new THREE.CylinderGeometry(0.9, 2.0, 34, 8));
+    const poleGeo = track(new THREE.CylinderGeometry(0.9, 2.0, 38, 8));
     const bladeGeo = track(new THREE.BoxGeometry(1.4, 18, 0.35));
     bladeGeo.translate(0, 9, 0);
 
@@ -724,12 +880,12 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
       const wx = vc.x + (pseudoRand(seedBase + 11000 + i * 2) - 0.5) * 900;
       const wz = vc.z + (pseudoRand(seedBase + 11000 + i * 2 + 1) - 0.5) * 900;
       if (isNearAnyAirport(wx, wz, 420) || isInCityZone(wx, wz) || isNearBase(wx, wz, 180)) continue;
-      const h = getTerrainHeight(wx, wz);
+      const h = getSurfaceHeight(wx, wz);
       if (h < 16 || h > 360) continue;
 
       const wm = new THREE.Group();
       const pole = new THREE.Mesh(poleGeo, poleMat);
-      pole.position.y = 17;
+      pole.position.y = 15;
       const rotor = new THREE.Group();
       rotor.position.set(0, 33.5, 1.8);
       for (let b = 0; b < 3; b++) {
@@ -738,7 +894,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
         rotor.add(bl);
       }
       wm.add(pole, rotor);
-      wm.position.set(wx, h - 1, wz);
+      wm.position.set(wx, h, wz);
       group.add(wm);
       windmillBlades.push(rotor);
       wmCount++;
@@ -746,27 +902,42 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
   }
 
   if (pal.hasPolarDomes) {
-    const domeGeo = track(new THREE.SphereGeometry(12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2));
-    const domeMat = track(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35, metalness: 0.2 }));
+    // Open-airlock hollow geodesic domes grounded with deep foundation pads
+    const domeGeo = track(new THREE.SphereGeometry(12, 12, 8, Math.PI * 0.14, Math.PI * 1.72, 0, Math.PI / 2));
+    const domeMat = track(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide }));
+    const domeFloorGeo = track(new THREE.CylinderGeometry(12.2, 13.0, 4.2, 14));
+    const domeLightMat = track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    const domeLightGeo = track(new THREE.SphereGeometry(1.2, 8, 8));
     const domeCap = isSoftwareGl ? 10 : 16;
-    const domes = new THREE.InstancedMesh(domeGeo, domeMat, domeCap);
     let dPlaced = 0;
     for (let i = 0; i < domeCap * 10 && dPlaced < domeCap; i++) {
       const dx = (pseudoRand(seedBase + 13000 + i * 2) - 0.5) * 7600;
       const dz = (pseudoRand(seedBase + 13000 + i * 2 + 1) - 0.5) * 7600;
       if (isNearAnyAirport(dx, dz, 320) || isNearBase(dx, dz, 140)) continue;
-      const h = getTerrainHeight(dx, dz);
+      const h = getSurfaceHeight(dx, dz);
       if (h < 18 || h > 220) continue;
-      dummy.position.set(dx, h - 0.6, dz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(0.85 + pseudoRand(seedBase + 13500 + i) * 0.55);
-      dummy.updateMatrix();
-      domes.setMatrixAt(dPlaced, dummy.matrix);
+      const sc = 0.85 + pseudoRand(seedBase + 13500 + i) * 0.55;
+      const dg = new THREE.Group();
+      const shell = new THREE.Mesh(domeGeo, domeMat);
+      const pad = new THREE.Mesh(domeFloorGeo, stoneFoundMat);
+      pad.position.y = -2.0;
+      const coreLight = new THREE.Mesh(domeLightGeo, domeLightMat);
+      coreLight.position.y = 8.2;
+      dg.add(shell, pad, coreLight);
+      dg.position.set(dx, h, dz);
+      dg.scale.setScalar(sc);
+      group.add(dg);
+      // Segmented wall colliders leaving the airlock opening facing +X clear
+      const segCount = 6;
+      const r = 11.4 * sc;
+      for (let s = 1; s < segCount; s++) {
+        const ang = (s / segCount) * Math.PI * 2;
+        const wx = dx + Math.cos(ang) * r;
+        const wz = dz + Math.sin(ang) * r;
+        addBoxCollider('props', wx, wz, h - 1, h + 9 * sc, 2.2 * sc, 8.5 * sc, -ang, 'Polar Dome');
+      }
       dPlaced++;
     }
-    domes.count = dPlaced;
-    domes.instanceMatrix.needsUpdate = true;
-    group.add(domes);
   }
 
   if (pal.hasIcebergs) {

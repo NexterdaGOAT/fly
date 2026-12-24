@@ -1,6 +1,6 @@
 import { WATER_LEVEL, getTerrainHeight } from './worldData';
 
-export type ColliderGroup = 'world' | 'landmark' | 'base' | 'props';
+export type ColliderGroup = 'world' | 'city' | 'landmark' | 'base' | 'props';
 
 interface ColliderBase {
   group: ColliderGroup;

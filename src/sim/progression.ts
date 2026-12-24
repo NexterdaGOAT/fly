@@ -6,10 +6,10 @@ export type LiveryId = 'azure' | 'desert' | 'arctic' | 'obsidian' | 'solar';
 
 export const MAX_BANDAGES = 10;
 export const BANDAGE_HEAL_PCT = 0.4;
-export const BANDAGE_COST = 40;
-export const MEDKIT_PACK_COST = 100;
+export const BANDAGE_COST = 180;
+export const MEDKIT_PACK_COST = 460;
 export const MEDKIT_PACK_COUNT = 3;
-export const LOOT_CRATE_COST = 180;
+export const LOOT_CRATE_COST = 780;
 
 export interface UpgradeDef {
   key: UpgradeKey;
@@ -27,8 +27,8 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     name: 'Weapons',
     desc: 'Boosts cannon, autocannon, rifle, and missile damage.',
     maxLevel: 5,
-    baseCost: 120,
-    costStep: 140,
+    baseCost: 540,
+    costStep: 620,
     perLevelLabel: '+12% Dmg',
   },
   {
@@ -36,8 +36,8 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     name: 'Armor Plating',
     desc: 'Increases max HP across air, armored car, and infantry.',
     maxLevel: 5,
-    baseCost: 110,
-    costStep: 130,
+    baseCost: 480,
+    costStep: 580,
     perLevelLabel: '+20 Max HP',
   },
   {
@@ -45,8 +45,8 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     name: 'Engines & Mobility',
     desc: 'Boosts car speed, sprint pace, and weapon fire rate.',
     maxLevel: 5,
-    baseCost: 120,
-    costStep: 140,
+    baseCost: 520,
+    costStep: 620,
     perLevelLabel: '+7% Speed/ROF',
   },
   {
@@ -54,8 +54,8 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     name: 'Radar & Lock',
     desc: 'Extends missile lock range and cuts secondary reload.',
     maxLevel: 5,
-    baseCost: 130,
-    costStep: 150,
+    baseCost: 580,
+    costStep: 680,
     perLevelLabel: '+12% Range / -8% Reload',
   },
   {
@@ -63,8 +63,8 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     name: 'Logistics',
     desc: 'Stronger base repairs and higher XP & Credit payouts.',
     maxLevel: 5,
-    baseCost: 140,
-    costStep: 160,
+    baseCost: 620,
+    costStep: 720,
     perLevelLabel: '+15% Rewards & Repair',
   },
 ];
@@ -80,10 +80,10 @@ export interface LiveryDef {
 
 export const LIVERIES: LiveryDef[] = [
   { id: 'azure', name: 'Azure Squadron', cost: 0, accentHex: 0x0284c7, swatch: '#38bdf8', unlockNote: 'Default' },
-  { id: 'desert', name: 'Desert Viper', cost: 220, accentHex: 0xd97706, swatch: '#f59e0b', unlockNote: '220 CR' },
-  { id: 'arctic', name: 'Arctic Ghost', cost: 350, accentHex: 0xcbd5e1, swatch: '#e2e8f0', unlockNote: '350 CR' },
-  { id: 'obsidian', name: 'Obsidian Night', cost: 520, accentHex: 0x334155, swatch: '#64748b', unlockNote: '520 CR' },
-  { id: 'solar', name: 'Solar Vanguard', cost: 800, accentHex: 0xeab308, swatch: '#fde047', unlockNote: '800 CR' },
+  { id: 'desert', name: 'Desert Viper', cost: 980, accentHex: 0xd97706, swatch: '#f59e0b', unlockNote: '980 CR' },
+  { id: 'arctic', name: 'Arctic Ghost', cost: 1580, accentHex: 0xcbd5e1, swatch: '#e2e8f0', unlockNote: '1,580 CR' },
+  { id: 'obsidian', name: 'Obsidian Night', cost: 2400, accentHex: 0x334155, swatch: '#64748b', unlockNote: '2,400 CR' },
+  { id: 'solar', name: 'Solar Vanguard', cost: 3800, accentHex: 0xeab308, swatch: '#fde047', unlockNote: '3,800 CR' },
 ];
 
 export interface RankInfo {

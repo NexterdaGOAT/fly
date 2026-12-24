@@ -23,7 +23,7 @@ import {
   writeContinentBiomeColor,
   type ContinentPropsRig,
 } from './worldProps';
-import { addBoxCollider, addCylCollider, clearColliderGroup, setTerrainHeightGrid } from './collision';
+import { addBoxCollider, addCylCollider, clearColliderGroup, getSurfaceHeight, setTerrainHeightGrid } from './collision';
 import { BATTLE_SECTORS } from './combatTypes';
 
 export interface WorldHandles {
@@ -265,18 +265,36 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       nightLightSprites.push(green);
     }
 
-    // Hangars (composite body + arched roof)
+    // Enterable Open-Bay Hangars (hollow left/right/back walls, arched roof, floor & open front facing apron!)
     const hangarCount = ap.hasCity ? 4 : 2;
+    const hFloorMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92, metalness: 0.08 });
+    const hGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+    disposables.push(hFloorMat, hGlowMat);
     for (let h = 0; h < hangarCount; h++) {
       const hg = new THREE.Group();
       const hw = 34;
       const hl = 28;
       const hh = 10;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hl), concreteMat);
-      body.position.y = hh * 0.5;
-      body.castShadow = !isSoftwareGl;
-      body.receiveShadow = true;
-      hg.add(body);
+      const wt = 1.1;
+
+      const hFloor = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.3, hl), hFloorMat);
+      hFloor.position.y = 0.15;
+      hFloor.receiveShadow = true;
+      const hFound = new THREE.Mesh(new THREE.BoxGeometry(hw + 0.4, 4.6, hl + 0.4), concreteMat);
+      hFound.position.y = -2.3;
+      const backW = new THREE.Mesh(new THREE.BoxGeometry(wt, hh, hl), concreteMat);
+      backW.position.set(hw * 0.5 - wt * 0.5, hh * 0.5, 0);
+      backW.castShadow = !isSoftwareGl;
+      backW.receiveShadow = true;
+      const sideGeo = new THREE.BoxGeometry(hw, hh, wt);
+      const sideL = new THREE.Mesh(sideGeo, concreteMat);
+      sideL.position.set(0, hh * 0.5, -hl * 0.5 + wt * 0.5);
+      sideL.castShadow = !isSoftwareGl;
+      const sideR = new THREE.Mesh(sideGeo, concreteMat);
+      sideR.position.set(0, hh * 0.5, hl * 0.5 - wt * 0.5);
+      sideR.castShadow = !isSoftwareGl;
+      const ceilLight = new THREE.Mesh(new THREE.BoxGeometry(16, 0.25, 2.2), hGlowMat);
+      ceilLight.position.set(0, hh - 0.15, 0);
 
       const roof = new THREE.Mesh(
         new THREE.CylinderGeometry(hl * 0.52, hl * 0.52, hw + 1.5, 12, 1, false, 0, Math.PI),
@@ -286,41 +304,79 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       roof.rotation.y = Math.PI;
       roof.scale.set(0.32, 1, 1);
       roof.position.y = hh;
-      hg.add(roof);
-
-      const door = new THREE.Mesh(
-        new THREE.BoxGeometry(0.6, hh * 0.78, hl * 0.76),
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.5 })
-      );
-      door.position.set(-hw * 0.5 - 0.1, hh * 0.39, 0);
-      hg.add(door);
+      hg.add(hFloor, hFound, backW, sideL, sideR, ceilLight, roof);
 
       const hLocalX = ap.runwayWidth * 0.5 + apronW * 0.8 + 18;
       const hLocalZ = -160 + h * 72;
       hg.position.set(hLocalX, 0, hLocalZ);
       apGroup.add(hg);
-      const [hwx, hwz] = toWorldXZ(hLocalX, hLocalZ);
-      addBoxCollider('world', hwx, hwz, ap.elevation, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar`);
+      // 3-wall hollow collider leaving front (-X) bay wide open!
+      const [bwx, bwz] = toWorldXZ(hLocalX + hw * 0.5 - wt * 0.5, hLocalZ);
+      const [slx, slz] = toWorldXZ(hLocalX, hLocalZ - hl * 0.5 + wt * 0.5);
+      const [srx, srz] = toWorldXZ(hLocalX, hLocalZ + hl * 0.5 - wt * 0.5);
+      const [rfx, rfz] = toWorldXZ(hLocalX, hLocalZ);
+      addBoxCollider('world', bwx, bwz, ap.elevation - 1, ap.elevation + hh, wt, hl, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('world', slx, slz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('world', srx, srz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('world', rfx, rfz, ap.elevation + hh, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar Roof`);
     }
 
-    // Terminal building & Control Tower
+    // Enterable Airport Terminal Concourse & Control Tower
     if (ap.hasTower) {
       const term = new THREE.Group();
-      const base = new THREE.Mesh(new THREE.BoxGeometry(44, 14, 140), concreteMat);
-      base.position.y = 7;
-      term.add(base);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(45.5, 7, 134), terminalGlassMat);
-      glass.position.y = 8.5;
-      term.add(glass);
-      const overhang = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 148), hangarRoofMat);
-      overhang.position.y = 15;
-      term.add(overhang);
+      const tw = 44;
+      const th = 14;
+      const td = 140;
+      const wt = 1.6;
+      const doorW = 14;
+      const sideD = (td - doorW) * 0.5;
       const tLocalX = ap.runwayWidth * 0.5 + 135;
       const tLocalZ = -320;
+
+      const tFloor = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.35, td), hFloorMat);
+      tFloor.position.y = 0.18;
+      const tFound = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.6, 5.0, td + 0.6), concreteMat);
+      tFound.position.y = -2.5;
+      const endGeo = new THREE.BoxGeometry(tw, th, wt);
+      const tNorth = new THREE.Mesh(endGeo, concreteMat);
+      tNorth.position.set(0, th * 0.5, -td * 0.5 + wt * 0.5);
+      const tSouth = new THREE.Mesh(endGeo, concreteMat);
+      tSouth.position.set(0, th * 0.5, td * 0.5 - wt * 0.5);
+      const glassPanelGeo = new THREE.BoxGeometry(wt, th, sideD);
+      const lintelGeo = new THREE.BoxGeometry(wt, th - 6.5, doorW);
+      for (const sx of [-1, 1]) {
+        const wx = sx * (tw * 0.5 - wt * 0.5);
+        const p1 = new THREE.Mesh(glassPanelGeo, terminalGlassMat);
+        p1.position.set(wx, th * 0.5, -(doorW * 0.5 + sideD * 0.5));
+        const p2 = new THREE.Mesh(glassPanelGeo, terminalGlassMat);
+        p2.position.set(wx, th * 0.5, doorW * 0.5 + sideD * 0.5);
+        const lint = new THREE.Mesh(lintelGeo, concreteMat);
+        lint.position.set(wx, 6.5 + (th - 6.5) * 0.5, 0);
+        term.add(p1, p2, lint);
+      }
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(6, 1.4, 34), hangarRoofMat);
+      desk.position.set(8, 0.7, 0);
+      const tLight = new THREE.Mesh(new THREE.BoxGeometry(6, 0.25, 92), hGlowMat);
+      tLight.position.set(0, th - 0.2, 0);
+      const overhang = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 148), hangarRoofMat);
+      overhang.position.y = 15;
+      term.add(tFloor, tFound, tNorth, tSouth, desk, tLight, overhang);
       term.position.set(tLocalX, 0, tLocalZ);
       apGroup.add(term);
-      const [twx, twz] = toWorldXZ(tLocalX, tLocalZ);
-      addBoxCollider('world', twx, twz, ap.elevation, ap.elevation + 16.5, 50, 146, apRotY, `${ap.icao} Terminal`);
+
+      const [tnx, tnz] = toWorldXZ(tLocalX, tLocalZ - td * 0.5 + wt * 0.5);
+      const [tsx, tsz] = toWorldXZ(tLocalX, tLocalZ + td * 0.5 - wt * 0.5);
+      const [trx, trz] = toWorldXZ(tLocalX, tLocalZ);
+      addBoxCollider('world', tnx, tnz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
+      addBoxCollider('world', tsx, tsz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
+      addBoxCollider('world', trx, trz, ap.elevation + th, ap.elevation + th + 2.4, 52, 148, apRotY, `${ap.icao} Terminal Roof`);
+      for (const sx of [-1, 1]) {
+        const lx = tLocalX + sx * (tw * 0.5 - wt * 0.5);
+        const [p1x, p1z] = toWorldXZ(lx, tLocalZ - (doorW * 0.5 + sideD * 0.5));
+        const [p2x, p2z] = toWorldXZ(lx, tLocalZ + (doorW * 0.5 + sideD * 0.5));
+        addBoxCollider('world', p1x, p1z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
+        addBoxCollider('world', p2x, p2z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
+      }
 
       // Air Traffic Control Tower
       const tower = new THREE.Group();
@@ -367,67 +423,139 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     group.add(apGroup);
   }
 
-  // 4. Coastal City Skyline near KSLV Bay
-  const cityCount = isSoftwareGl ? 140 : 240;
-  const cityGeo = new THREE.BoxGeometry(1, 1, 1);
-  cityGeo.translate(0, 0.5, 0); // pivot at bottom-center
-  const cityMesh = new THREE.InstancedMesh(cityGeo, cityEmissiveMat, cityCount);
+  // 4. Enterable Coastal City Skyline (ground-floor lobbies open on street side, upper towers above 7m!)
+  const cityCount = isSoftwareGl ? 110 : 185;
+  const lobbyH = 7.0;
+  const cityUpperGeo = new THREE.BoxGeometry(1, 1, 1);
+  cityUpperGeo.translate(0, 0.5, 0);
+  const lobbyWallGeo = new THREE.BoxGeometry(1, lobbyH, 1);
+  lobbyWallGeo.translate(0, lobbyH * 0.5, 0);
+  const lobbyFloorGeo = new THREE.BoxGeometry(1, 0.3, 1);
+  lobbyFloorGeo.translate(0, 0.15, 0);
+  const lobbyFoundGeo = new THREE.BoxGeometry(1, 5.2, 1);
+  lobbyFoundGeo.translate(0, -2.6, 0);
+  const lobbyGlowGeo = new THREE.BoxGeometry(0.55, 0.22, 0.55);
+  lobbyGlowGeo.translate(0, lobbyH - 0.15, 0);
+
+  const lobbyWallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.25 });
+  const lobbyFloorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.1 });
+  const lobbyGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+  const cityMesh = new THREE.InstancedMesh(cityUpperGeo, cityEmissiveMat, cityCount);
+  const lobbyLeft = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
+  const lobbyRight = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
+  const lobbyBack = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
+  const lobbyFrontL = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
+  const lobbyFrontR = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
+  const lobbyFloor = new THREE.InstancedMesh(lobbyFloorGeo, lobbyFloorMat, cityCount);
+  const lobbyFound = new THREE.InstancedMesh(lobbyFoundGeo, concreteMat, cityCount);
+  const lobbyGlow = new THREE.InstancedMesh(lobbyGlowGeo, lobbyGlowMat, cityCount);
+  const lobbyParts = [lobbyLeft, lobbyRight, lobbyBack, lobbyFrontL, lobbyFrontR, lobbyFloor, lobbyFound, lobbyGlow];
+
   const dummy = new THREE.Object3D();
   const cTint = new THREE.Color();
-  let placedBuildings = 0;
 
-  for (let i = 0; i < cityCount * 3 && placedBuildings < cityCount; i++) {
-    const bx = -1650 + Math.sin(i * 12.9898) * 620 + ((i * 73) % 850);
-    const bz = -680 + Math.cos(i * 78.233) * 900 + ((i * 41) % 700);
-    const bh = getTerrainHeight(bx, bz);
-    if (bh < 5 || bh > 65 || isNearAnyAirport(bx, bz, 300)) continue;
-    let hitsBase = false;
-    for (let bi = 0; bi < BATTLE_SECTORS.length; bi++) {
-      if (Math.hypot(bx - BATTLE_SECTORS[bi].x, bz - BATTLE_SECTORS[bi].z) < 130) {
-        hitsBase = true;
-        break;
+  const rebuildCitySkyline = () => {
+    clearColliderGroup('city');
+    let placedBuildings = 0;
+    const wt = 1.4;
+    const doorW = 6.2;
+
+    for (let i = 0; i < cityCount * 4 && placedBuildings < cityCount; i++) {
+      const bx = -1650 + Math.sin(i * 12.9898) * 620 + ((i * 73) % 850);
+      const bz = -680 + Math.cos(i * 78.233) * 900 + ((i * 41) % 700);
+      const bh = getSurfaceHeight(bx, bz);
+      if (bh < 6 || bh > 95 || isNearAnyAirport(bx, bz, 300)) continue;
+      let hitsBase = false;
+      for (let bi = 0; bi < BATTLE_SECTORS.length; bi++) {
+        if (Math.hypot(bx - BATTLE_SECTORS[bi].x, bz - BATTLE_SECTORS[bi].z) < 130) {
+          hitsBase = true;
+          break;
+        }
       }
+      if (hitsBase) continue;
+
+      const w = 22 + ((i * 19) % 34);
+      const d = 22 + ((i * 23) % 32);
+      const distCenter = Math.hypot(bx + 1250, bz + 260);
+      const tallBonus = Math.max(0, 1 - distCenter / 900);
+      const h = Math.max(24, 18 + Math.pow(((i * 37) % 100) / 100, 2) * (155 * tallBonus + 48));
+      const rotY = ((i * 17) % 4) * (Math.PI / 2);
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const toW = (lx: number, lz: number): [number, number] => [
+        bx + lx * cos + lz * sin,
+        bz - lx * sin + lz * cos,
+      ];
+
+      // Upper skyscraper tower sits cleanly on top of the enterable 7m lobby
+      dummy.position.set(bx, bh + lobbyH, bz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(w, h - lobbyH, d);
+      dummy.updateMatrix();
+      cityMesh.setMatrixAt(placedBuildings, dummy.matrix);
+      addBoxCollider('city', bx, bz, bh + lobbyH - 0.1, bh + h, w, d, rotY, 'Skyscraper');
+
+      const tone = 0.72 + ((i * 13) % 28) * 0.01;
+      cTint.setRGB(tone, tone * 1.02, tone * 1.06);
+      cityMesh.setColorAt(placedBuildings, cTint);
+
+      // Ground-floor hollow lobby walls with deep foundation skirt & open front doorway (+Z)
+      const putWall = (mesh: THREE.InstancedMesh, lx: number, lz: number, sw: number, sd: number) => {
+        const [wx, wz] = toW(lx, lz);
+        dummy.position.set(wx, bh, wz);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(sw, 1, sd);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(placedBuildings, dummy.matrix);
+        addBoxCollider('city', wx, wz, bh - 2, bh + lobbyH, sw, sd, rotY, 'Lobby Wall');
+      };
+      const sideW = Math.max(2, (w - doorW) * 0.5);
+      putWall(lobbyLeft, -w * 0.5 + wt * 0.5, 0, wt, d);
+      putWall(lobbyRight, w * 0.5 - wt * 0.5, 0, wt, d);
+      putWall(lobbyBack, 0, -d * 0.5 + wt * 0.5, w, wt);
+      putWall(lobbyFrontL, -(doorW * 0.5 + sideW * 0.5), d * 0.5 - wt * 0.5, sideW, wt);
+      putWall(lobbyFrontR, doorW * 0.5 + sideW * 0.5, d * 0.5 - wt * 0.5, sideW, wt);
+
+      dummy.position.set(bx, bh, bz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(w, 1, d);
+      dummy.updateMatrix();
+      lobbyFloor.setMatrixAt(placedBuildings, dummy.matrix);
+      lobbyFound.setMatrixAt(placedBuildings, dummy.matrix);
+      lobbyGlow.setMatrixAt(placedBuildings, dummy.matrix);
+      placedBuildings++;
     }
-    if (hitsBase) continue;
+    cityMesh.count = placedBuildings;
+    cityMesh.instanceMatrix.needsUpdate = true;
+    if (cityMesh.instanceColor) cityMesh.instanceColor.needsUpdate = true;
+    cityMesh.computeBoundingSphere();
+    for (const lp of lobbyParts) {
+      lp.count = placedBuildings;
+      lp.instanceMatrix.needsUpdate = true;
+      lp.computeBoundingSphere();
+    }
+  };
 
-    const w = 22 + ((i * 19) % 34);
-    const d = 22 + ((i * 23) % 32);
-    const distCenter = Math.hypot(bx + 1250, bz + 260);
-    const tallBonus = Math.max(0, 1 - distCenter / 900);
-    const h = 18 + Math.pow(((i * 37) % 100) / 100, 2) * (155 * tallBonus + 48);
-    const rotY = ((i * 17) % 4) * (Math.PI / 2);
-
-    dummy.position.set(bx, bh - 1.5, bz);
-    dummy.rotation.set(0, rotY, 0);
-    dummy.scale.set(w, h, d);
-    dummy.updateMatrix();
-    cityMesh.setMatrixAt(placedBuildings, dummy.matrix);
-    addBoxCollider('world', bx, bz, bh - 2, bh - 1.5 + h, w, d, rotY, 'Skyscraper');
-
-    const tone = 0.72 + ((i * 13) % 28) * 0.01;
-    cTint.setRGB(tone, tone * 1.02, tone * 1.06);
-    cityMesh.setColorAt(placedBuildings, cTint);
-    placedBuildings++;
-  }
-  cityMesh.count = placedBuildings;
-  cityMesh.instanceMatrix.needsUpdate = true;
-  if (cityMesh.instanceColor) cityMesh.instanceColor.needsUpdate = true;
-  cityMesh.computeBoundingSphere();
-  group.add(cityMesh);
-  disposables.push(cityGeo);
+  rebuildCitySkyline();
+  group.add(cityMesh, ...lobbyParts);
+  disposables.push(cityUpperGeo, lobbyWallGeo, lobbyFloorGeo, lobbyFoundGeo, lobbyGlowGeo, lobbyWallMat, lobbyFloorMat, lobbyGlowMat);
 
   // 5. Continent-specific Forests, Log Cabins, Houses, Barns, Windmills, Rocks & Icebergs
   let activePropsRig: ContinentPropsRig = buildContinentProps('north_america', isSoftwareGl);
   group.add(activePropsRig.group);
 
-  // 6. Scenic Coastal Lighthouse on Emerald Bay point
+  // 6. Enterable Scenic Coastal Lighthouse on Emerald Bay point (hollow lower shaft + doorway)
   const lhX = -4350;
   const lhZ = -3550;
-  const lhY = Math.max(8, getTerrainHeight(lhX, lhZ));
   const lighthouse = new THREE.Group();
-  const lhBase = new THREE.Mesh(new THREE.CylinderGeometry(5, 7, 28, 12), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 }));
+  const lhWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7, side: THREE.DoubleSide });
+  const lhBase = new THREE.Mesh(new THREE.CylinderGeometry(5, 7, 28, 12, 1, true, Math.PI * 0.14, Math.PI * 1.72), lhWhiteMat);
   lhBase.position.y = 14;
-  const lhStripe = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.2, 6, 12), new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }));
+  const lhFloor = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.2, 5.2, 12), concreteMat);
+  lhFloor.position.y = -2.5;
+  const lhCoreLight = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 26, 8), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+  lhCoreLight.position.y = 13;
+  const lhStripe = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.2, 6, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, side: THREE.DoubleSide }));
   lhStripe.position.y = 18;
   const lhCap = new THREE.Mesh(new THREE.ConeGeometry(6, 6, 12), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 }));
   lhCap.position.y = 33;
@@ -437,10 +565,14 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   lhLight.position.y = 29;
   lhLight.scale.set(22, 22, 1);
   nightLightSprites.push(lhLight);
-  lighthouse.add(lhBase, lhStripe, lhCap, lhLight);
-  lighthouse.position.set(lhX, lhY - 2, lhZ);
+  lighthouse.add(lhBase, lhFloor, lhCoreLight, lhStripe, lhCap, lhLight);
+  const lhY = Math.max(8, getSurfaceHeight(lhX, lhZ));
+  lighthouse.position.set(lhX, lhY, lhZ);
   group.add(lighthouse);
-  addCylCollider('world', lhX, lhZ, lhY - 2, lhY + 34, 7.2, 'Coastal Lighthouse');
+  for (let s = 1; s < 6; s++) {
+    const ang = (s / 6) * Math.PI * 2;
+    addBoxCollider('city', lhX + Math.cos(ang) * 6.4, lhZ + Math.sin(ang) * 6.4, lhY - 2, lhY + 30, 1.5, 5.8, -ang, 'Coastal Lighthouse');
+  }
 
   // 7. 3D Glowing Aviation Waypoint Gates
   const waypointGroup = new THREE.Group();
@@ -507,7 +639,13 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     if (continent.id !== loadedContinentId) {
       loadedContinentId = continent.id;
       rebuildTerrainGeometry(continent.id);
-      lighthouse.position.y = Math.max(8, getTerrainHeight(lhX, lhZ)) - 2;
+      rebuildCitySkyline();
+      const newLhY = Math.max(8, getSurfaceHeight(lhX, lhZ));
+      lighthouse.position.y = newLhY;
+      for (let s = 1; s < 6; s++) {
+        const ang = (s / 6) * Math.PI * 2;
+        addBoxCollider('city', lhX + Math.cos(ang) * 6.4, lhZ + Math.sin(ang) * 6.4, newLhY - 2, newLhY + 30, 1.5, 5.8, -ang, 'Coastal Lighthouse');
+      }
     }
     terrainMat.color.set('#ffffff');
     cityEmissiveMat.color.setHex(getContinentCityTint(continent.id));

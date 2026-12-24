@@ -333,7 +333,7 @@ export function ControlDock({
             {activeTab === 'world' && (
               <>
                 <div className="flex items-center gap-2">
-                  <Sun className="w-3.5 h-3.5 text-amber-300" />
+                  <Sun className={`w-3.5 h-3.5 shrink-0 ${state.timeOfDay >= 6 && state.timeOfDay < 19 ? 'text-amber-300' : 'text-sky-300'}`} />
                   <input
                     type="range"
                     min={0}
@@ -342,8 +342,21 @@ export function ControlDock({
                     value={state.timeOfDay}
                     onChange={(e) => onChangeState({ timeOfDay: Number(e.target.value) })}
                     className="sim-slider w-24"
+                    aria-label="Time of day"
                   />
-                  <span className="font-mono-num text-[11px] text-slate-200 w-10">{formatTime(state.timeOfDay)}</span>
+                  <span className="font-mono-num text-[11px] text-slate-200 w-10 tabular-nums">{formatTime(state.timeOfDay)}</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeState({ autoDayNight: !state.autoDayNight })}
+                    className={`px-2 py-1 rounded border text-[11px] cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      state.autoDayNight
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                        : 'border-white/15 text-slate-300 hover:text-white'
+                    }`}
+                    title="Toggle 10-minute automatic day and night cycle"
+                  >
+                    {state.autoDayNight ? 'Auto 10m' : 'Hold'}
+                  </button>
                 </div>
                 <div className="flex items-center gap-1">
                   {(Object.keys(WEATHER_PRESETS) as WeatherPreset[]).map((w) => (

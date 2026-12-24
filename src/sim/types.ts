@@ -246,6 +246,7 @@ export interface SimControlState {
   camera: CameraMode;
   weather: WeatherPreset;
   timeOfDay: number; // 0..24 hours
+  autoDayNight: boolean; // automatic 10-minute 24h day/night cycle
   muted: boolean;
   paused: boolean;
   hudVisible: boolean;

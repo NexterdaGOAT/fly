@@ -288,6 +288,7 @@ function loadInitialState(): SimControlState {
             typeof parsed.timeOfDay === 'number' && Number.isFinite(parsed.timeOfDay)
               ? parsed.timeOfDay
               : 10.2,
+          autoDayNight: parsed.autoDayNight !== false,
           muted: Boolean(parsed.muted),
           paused: false,
           hudVisible: parsed.hudVisible !== false,
@@ -306,6 +307,7 @@ function loadInitialState(): SimControlState {
     camera: 'chase',
     weather: 'fair',
     timeOfDay: 10.2,
+    autoDayNight: true,
     muted: false,
     paused: false,
     hudVisible: true,
@@ -376,6 +378,19 @@ export default function App() {
       // ignore storage errors
     }
   }, [simState]);
+
+  // Smooth 10-minute automatic day & night cycle (24h / 600s = 0.04 hr/s = +0.02 hr every 0.5s)
+  useEffect(() => {
+    if (phase !== 'flying' || simState.paused || !simState.autoDayNight) return;
+    const id = window.setInterval(() => {
+      setSimState((prev) => {
+        if (!prev.autoDayNight || prev.paused) return prev;
+        const nextHour = (prev.timeOfDay + 0.02) % 24;
+        return { ...prev, timeOfDay: nextHour };
+      });
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [phase, simState.paused, simState.autoDayNight]);
 
   useEffect(() => {
     try {
@@ -803,12 +818,8 @@ export default function App() {
   const handleLootPickups = useCallback(
     (events: LootPickupEvent[]) => {
       if (events.length === 0) return;
-      let totalCr = 0;
-      let totalXp = 0;
       let totalBandages = 0;
       for (const ev of events) {
-        totalCr += ev.credits;
-        totalXp += ev.xp;
         totalBandages += ev.bandages;
       }
       applyCareerUpdate((prev) => ({
@@ -816,8 +827,8 @@ export default function App() {
           ...prev,
           bandages: Math.min(MAX_BANDAGES, prev.bandages + totalBandages),
         },
-        xpAdd: totalXp,
-        crAdd: totalCr,
+        xpAdd: 0,
+        crAdd: 0,
       }));
       showCareerBanner(events[events.length - 1].label);
     },
@@ -872,17 +883,13 @@ export default function App() {
 
   const handleBuyLootCrate = useCallback(() => {
     if (careerRef.current.credits < LOOT_CRATE_COST) return;
-    const isJackpot = Math.random() < 0.18;
-    const rewardCr = isJackpot
-      ? Math.round(280 + Math.random() * 140)
-      : Math.round(90 + Math.random() * 155);
-    const rewardXp = isJackpot
-      ? Math.round(160 + Math.random() * 90)
-      : Math.round(65 + Math.random() * 95);
-    const rewardBandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
+    const isJackpot = Math.random() < 0.2;
+    const rewardBandages = isJackpot ? 4 : Math.random() < 0.5 ? 2 : 1;
+    const ammoAdded = actionsRef.current?.refillAmmoPercent(isJackpot ? 1.0 : 0.75) ?? 0;
+    const ammoLabel = ammoAdded > 0 ? `+${ammoAdded} Ammo` : 'Ammo Full';
     const msg = isJackpot
-      ? `JACKPOT! +${rewardCr} CR · +${rewardXp} XP · +${rewardBandages} Bandages`
-      : `Opened Crate: +${rewardCr} CR · +${rewardXp} XP · +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''}`;
+      ? `JACKPOT SUPPLY! +${rewardBandages} Bandages · ${ammoLabel}`
+      : `Opened Supply Crate: +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''} · ${ammoLabel}`;
 
     applyCareerUpdate((prev) => {
       if (prev.credits < LOOT_CRATE_COST) return { next: prev, xpAdd: 0, crAdd: 0 };
@@ -892,8 +899,8 @@ export default function App() {
           credits: prev.credits - LOOT_CRATE_COST,
           bandages: Math.min(MAX_BANDAGES, prev.bandages + rewardBandages),
         },
-        xpAdd: rewardXp,
-        crAdd: rewardCr,
+        xpAdd: 0,
+        crAdd: 0,
       };
     });
     setLastCrateReward(msg);

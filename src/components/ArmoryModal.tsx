@@ -46,6 +46,38 @@ interface ArmoryModalProps {
   onClose: () => void;
 }
 
+const PLANE_CLASSES = ['All', 'Prop', 'Fighter', 'Strike', 'Stealth', 'Bomber', 'Heavy'] as const;
+const VEHICLE_CLASSES = ['All', 'Recon', 'Assault', 'APC', 'Tank', 'AA', 'Artillery'] as const;
+const WEAPON_CLASSES = ['All', 'Rifle', 'SMG', 'Shotgun', 'LMG', 'Marksman', 'Launcher', 'Rail'] as const;
+
+const PLANE_CLASS_ROLE: Record<string, string> = {
+  Prop: 'Light Support',
+  Fighter: 'Air Superiority',
+  Strike: 'Ground Attack',
+  Stealth: 'Low-Observable',
+  Bomber: 'Heavy Payload',
+  Heavy: 'Gunship / Transport',
+};
+
+const VEHICLE_CLASS_ROLE: Record<string, string> = {
+  Recon: 'Fast Scout',
+  Assault: 'Multi-Role IFV',
+  APC: 'Armored Carrier',
+  Tank: 'Main Battle Armor',
+  AA: 'Anti-Air Defense',
+  Artillery: 'Long-Range Siege',
+};
+
+const WEAPON_CLASS_ROLE: Record<string, string> = {
+  Rifle: 'Balanced Range',
+  SMG: 'Rapid Close-Quarters',
+  Shotgun: 'Breaching Spread',
+  LMG: 'Sustained Suppression',
+  Marksman: 'Precision Long-Range',
+  Launcher: 'Splash Explosive',
+  Rail: 'Hyper-Velocity',
+};
+
 export function ArmoryModal({
   career,
   initialTab = 'planes',
@@ -67,11 +99,18 @@ export function ArmoryModal({
   onClose,
 }: ArmoryModalProps) {
   const [tab, setTab] = useState<HQTab>(initialTab);
+  const [planeClass, setPlaneClass] = useState<string>('All');
+  const [vehicleClass, setVehicleClass] = useState<string>('All');
+  const [weaponClass, setWeaponClass] = useState<string>('All');
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
   const rank = getRankInfo(career.xp);
+  const filteredPlanes = planeClass === 'All' ? PLANE_CATALOG : PLANE_CATALOG.filter((p) => p.category === planeClass);
+  const filteredVehicles = vehicleClass === 'All' ? VEHICLE_CATALOG : VEHICLE_CATALOG.filter((v) => v.category === vehicleClass);
+  const filteredWeapons = weaponClass === 'All' ? WEAPON_CATALOG : WEAPON_CATALOG.filter((w) => w.category === weaponClass);
+  const medkitSavings = BANDAGE_COST * MEDKIT_PACK_COUNT - MEDKIT_PACK_COST;
 
   const tabs: Array<{ id: HQTab; label: string; icon: typeof Wrench }> = [
     { id: 'planes', label: `Aircraft (${career.ownedPlanes.length}/${PLANE_CATALOG.length})`, icon: Plane },
@@ -177,50 +216,68 @@ export function ArmoryModal({
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto flex-1">
           {tab === 'planes' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {PLANE_CATALOG.map((p) => {
-                const owned = career.ownedPlanes.includes(p.id);
-                const active = career.activePlaneId === p.id;
-                const canAfford = career.credits >= p.cost;
-                return (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
+                {PLANE_CLASSES.map((cls) => (
                   <button
-                    key={p.id}
+                    key={cls}
                     type="button"
-                    disabled={!owned && !canAfford}
-                    onClick={() => onSelectOrBuyPlane(p.id)}
-                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
-                      active
-                        ? 'border-sky-400 bg-sky-500/18 text-white'
-                        : owned
-                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
-                          : canAfford
-                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/[0.03] text-slate-400'
+                    onClick={() => setPlaneClass(cls)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      planeClass === cls ? 'bg-sky-500/25 text-white' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      {renderSwatchTriplet(p.hullHex, p.secondaryHex, p.liveryHex)}
-                      <span className="text-[11px] text-slate-400 ml-auto">{p.category}</span>
-                      {active ? (
-                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      ) : !owned ? (
-                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
-                      ) : null}
-                    </div>
-                    <div className="font-display font-semibold text-sm text-white leading-tight">{p.name}</div>
-                    <div className="font-mono-num text-[10px] text-slate-300">
-                      HP {120 + p.hpBonus} · SPD {Math.round(p.speedMult * 100)}% · MSL {Math.round(p.missileDmgMult * 100)}%
-                    </div>
-                    <div
-                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
-                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                    {cls}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {filteredPlanes.map((p) => {
+                  const owned = career.ownedPlanes.includes(p.id);
+                  const active = career.activePlaneId === p.id;
+                  const canAfford = career.credits >= p.cost;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={!owned && !canAfford}
+                      onClick={() => onSelectOrBuyPlane(p.id)}
+                      className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                        active
+                          ? 'border-sky-400 bg-sky-500/18 text-white'
+                          : owned
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                            : canAfford
+                              ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                              : 'border-white/10 bg-white/[0.03] text-slate-400'
                       }`}
                     >
-                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${p.cost} CR` : `${p.cost} CR`}
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="flex items-center justify-between gap-2">
+                        {renderSwatchTriplet(p.hullHex, p.secondaryHex, p.liveryHex)}
+                        {active ? (
+                          <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        ) : !owned ? (
+                          <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                        ) : null}
+                      </div>
+                      <div className="font-display font-semibold text-sm text-white leading-tight">{p.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {p.category} · {PLANE_CLASS_ROLE[p.category] ?? 'Aircraft'}
+                      </div>
+                      <div className="font-mono-num text-[10px] text-slate-300 tabular-nums">
+                        HP {120 + p.hpBonus} · SPD {Math.round(p.speedMult * 100)}% · MSL {Math.round(p.missileDmgMult * 100)}%
+                      </div>
+                      <div
+                        className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold tabular-nums ${
+                          active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${p.cost.toLocaleString()} CR` : `${p.cost.toLocaleString()} CR`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -299,7 +356,7 @@ export function ArmoryModal({
                   </div>
                   <h3 className="font-display font-semibold text-base text-white">Medkit Pack (×{MEDKIT_PACK_COUNT})</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Bundle discount for three field bandages (saves 20 CR). Refills up to {MAX_BANDAGES} max.
+                    Bundle discount for three field bandages (saves {medkitSavings} CR). Refills up to {MAX_BANDAGES} max.
                   </p>
                   <button
                     type="button"
@@ -320,11 +377,11 @@ export function ArmoryModal({
                 <div className="rounded-xl border border-amber-400/45 bg-amber-500/10 p-4 flex flex-col gap-2">
                   <div className="flex items-center justify-between">
                     <Package className="w-5 h-5 text-amber-300" />
-                    <span className="font-mono-num text-[11px] text-amber-300">Random Drop</span>
+                    <span className="font-mono-num text-[11px] text-amber-300">Supplies Only</span>
                   </div>
-                  <h3 className="font-display font-semibold text-base text-white">Tactical Loot Crate</h3>
+                  <h3 className="font-display font-semibold text-base text-white">Tactical Supply Crate</h3>
                   <p className="text-xs text-slate-200 leading-relaxed">
-                    Opens immediately! Grants randomized Credits (up to 420 CR jackpot), bonus XP, and 1–3 Bandages.
+                    Grants 1–4 Field Bandages and refills active weapon, tank, or aircraft ammo (up to full + missile reset). No Credits drop from crates.
                   </p>
                   <button
                     type="button"
@@ -342,104 +399,140 @@ export function ArmoryModal({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-300">
-                <strong className="text-white">Field Supply Tip:</strong> Glowing green and gold Loot Crates also spawn near enemy bases and drop on newly captured pads (shown as diamonds on your radar). Return to HQ or any secured base to open the Shop during battle.
+                <strong className="text-white">Field Supply Tip:</strong> Glowing supply crates spawn near enemy bases and drop on captured pads (shown as diamonds on your radar). Crates drop bandages and ammo refills only — earn Credits from combat and captures.
               </div>
             </div>
           )}
 
           {tab === 'vehicles' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {VEHICLE_CATALOG.map((v) => {
-                const owned = career.ownedVehicles.includes(v.id);
-                const active = career.activeVehicleId === v.id;
-                const canAfford = career.credits >= v.cost;
-                return (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
+                {VEHICLE_CLASSES.map((cls) => (
                   <button
-                    key={v.id}
+                    key={cls}
                     type="button"
-                    disabled={!owned && !canAfford}
-                    onClick={() => onSelectOrBuyVehicle(v.id)}
-                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
-                      active
-                        ? 'border-sky-400 bg-sky-500/18 text-white'
-                        : owned
-                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
-                          : canAfford
-                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/[0.03] text-slate-400'
+                    onClick={() => setVehicleClass(cls)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      vehicleClass === cls ? 'bg-sky-500/25 text-white' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      {renderSwatchTriplet(v.paintHex, v.secondaryHex, v.accentHex)}
-                      <span className="text-[11px] text-slate-400 ml-auto">{v.category}</span>
-                      {active ? (
-                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      ) : !owned ? (
-                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
-                      ) : null}
-                    </div>
-                    <div className="font-display font-semibold text-sm text-white leading-tight">{v.name}</div>
-                    <div className="font-mono-num text-[10px] text-slate-300">
-                      HP {160 + v.hpBonus} · SPD {Math.round(v.speedMult * 100)}% · SHL {Math.round(v.shellDmgMult * 100)}%
-                    </div>
-                    <div
-                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
-                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                    {cls}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {filteredVehicles.map((v) => {
+                  const owned = career.ownedVehicles.includes(v.id);
+                  const active = career.activeVehicleId === v.id;
+                  const canAfford = career.credits >= v.cost;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      disabled={!owned && !canAfford}
+                      onClick={() => onSelectOrBuyVehicle(v.id)}
+                      className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                        active
+                          ? 'border-sky-400 bg-sky-500/18 text-white'
+                          : owned
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                            : canAfford
+                              ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                              : 'border-white/10 bg-white/[0.03] text-slate-400'
                       }`}
                     >
-                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${v.cost} CR` : `${v.cost} CR`}
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="flex items-center justify-between gap-2">
+                        {renderSwatchTriplet(v.paintHex, v.secondaryHex, v.accentHex)}
+                        {active ? (
+                          <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        ) : !owned ? (
+                          <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                        ) : null}
+                      </div>
+                      <div className="font-display font-semibold text-sm text-white leading-tight">{v.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {v.category} · {VEHICLE_CLASS_ROLE[v.category] ?? 'Armor'}
+                      </div>
+                      <div className="font-mono-num text-[10px] text-slate-300 tabular-nums">
+                        HP {160 + v.hpBonus} · SPD {Math.round(v.speedMult * 100)}% · SHL {Math.round(v.shellDmgMult * 100)}%
+                      </div>
+                      <div
+                        className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold tabular-nums ${
+                          active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${v.cost.toLocaleString()} CR` : `${v.cost.toLocaleString()} CR`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {tab === 'weapons' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {WEAPON_CATALOG.map((w) => {
-                const owned = career.ownedWeapons.includes(w.id);
-                const active = career.activeWeaponId === w.id;
-                const canAfford = career.credits >= w.cost;
-                return (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
+                {WEAPON_CLASSES.map((cls) => (
                   <button
-                    key={w.id}
+                    key={cls}
                     type="button"
-                    disabled={!owned && !canAfford}
-                    onClick={() => onSelectOrBuyWeapon(w.id)}
-                    className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
-                      active
-                        ? 'border-sky-400 bg-sky-500/18 text-white'
-                        : owned
-                          ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
-                          : canAfford
-                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
-                            : 'border-white/10 bg-white/[0.03] text-slate-400'
+                    onClick={() => setWeaponClass(cls)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      weaponClass === cls ? 'bg-sky-500/25 text-white' : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      {renderSwatchTriplet(w.bodyHex, 0x111827, w.accentHex)}
-                      <span className="text-[11px] text-slate-400 ml-auto">{w.category}</span>
-                      {active ? (
-                        <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      ) : !owned ? (
-                        <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
-                      ) : null}
-                    </div>
-                    <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
-                    <div className="font-mono-num text-[10px] text-slate-300">
-                      DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
-                    </div>
-                    <div
-                      className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold ${
-                        active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                    {cls}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {filteredWeapons.map((w) => {
+                  const owned = career.ownedWeapons.includes(w.id);
+                  const active = career.activeWeaponId === w.id;
+                  const canAfford = career.credits >= w.cost;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      disabled={!owned && !canAfford}
+                      onClick={() => onSelectOrBuyWeapon(w.id)}
+                      className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
+                        active
+                          ? 'border-sky-400 bg-sky-500/18 text-white'
+                          : owned
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:border-white/35'
+                            : canAfford
+                              ? 'border-amber-400/50 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20'
+                              : 'border-white/10 bg-white/[0.03] text-slate-400'
                       }`}
                     >
-                      {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${w.cost} CR` : `${w.cost} CR`}
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="flex items-center justify-between gap-2">
+                        {renderSwatchTriplet(w.bodyHex, 0x111827, w.accentHex)}
+                        {active ? (
+                          <Check className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        ) : !owned ? (
+                          <Lock className={`w-3 h-3 shrink-0 ${canAfford ? 'text-amber-300' : 'text-slate-500'}`} />
+                        ) : null}
+                      </div>
+                      <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {w.category} · {WEAPON_CLASS_ROLE[w.category] ?? 'Weapon'}
+                      </div>
+                      <div className="font-mono-num text-[10px] text-slate-300 tabular-nums">
+                        DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
+                      </div>
+                      <div
+                        className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold tabular-nums ${
+                          active ? 'text-sky-300' : owned ? 'text-emerald-300' : canAfford ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {active ? 'Equipped' : owned ? 'Equip' : canAfford ? `Buy · ${w.cost.toLocaleString()} CR` : `${w.cost.toLocaleString()} CR`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

@@ -62,6 +62,7 @@ export interface FlightViewportActions {
   teleportTo: (x: number, z: number) => void;
   triggerReload: () => void;
   healPlayerPercent: (pct: number) => number;
+  refillAmmoPercent: (pct: number) => number;
   landOrTakeoff: () => void;
   flyToNextLandmark: () => void;
 }
@@ -496,6 +497,9 @@ export function FlightViewport({
         const healed = combat.healPlayerPercent(pct);
         if (healed > 0) audio.playMedalChime();
         return healed;
+      },
+      refillAmmoPercent: (pct: number) => {
+        return combat.refillAmmoPercent(pct);
       },
       landOrTakeoff: () => {
         audio.unlock();

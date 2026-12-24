@@ -226,6 +226,7 @@ export interface LootPickupEvent {
   credits: number;
   xp: number;
   bandages: number;
+  ammoRefilled: number;
   isJackpot: boolean;
   label: string;
 }

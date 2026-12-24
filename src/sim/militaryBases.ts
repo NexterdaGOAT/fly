@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Faction } from './combatTypes';
-import { WATER_LEVEL, getTerrainHeight } from './worldData';
-import { addBoxCollider, addCylCollider } from './collision';
+import { WATER_LEVEL } from './worldData';
+import { addBoxCollider, addCylCollider, getSurfaceHeight } from './collision';
 
 export interface MilitaryBaseRig {
   group: THREE.Group;
@@ -18,7 +18,7 @@ export interface MilitaryBaseRig {
 
 /**
  * Builds a fortified 3D Military Base compound grounded flush on terrain:
- * - Command bunker HQ with rotating radar dish
+ * - Hollow enterable Command Bunker HQ with front & back blast doorways, interior console & light
  * - Reinforced perimeter walls with wide gates
  * - Watchtower + glowing faction flag banner
  * - Fuel tanks + illuminated weapon/gear supply crates
@@ -32,17 +32,31 @@ export function buildMilitaryBase(
   baseIdx = 0
 ): MilitaryBaseRig {
   const group = new THREE.Group();
-  const groundY = Math.max(WATER_LEVEL + 0.2, getTerrainHeight(x, z));
+  const groundY = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(x, z));
   group.position.set(x, groundY, z);
   const bScale = tier >= 4 ? 1.18 : tier >= 2 ? 1.08 : 1;
   group.scale.setScalar(bScale);
 
-  // Register solid compound colliders (open N/S/E/W gates let tanks & soldiers drive straight in!)
-  addBoxCollider('base', x, z, groundY - 1, groundY + 11 * bScale, 25.5 * bScale, 19.5 * bScale, 0, 'Command Bunker', baseIdx);
-  addCylCollider('base', x - 22 * bScale, z - 16 * bScale, groundY - 1, groundY + 22 * bScale, 4.4 * bScale, 'Watchtower', baseIdx);
-  addBoxCollider('base', x + 22 * bScale, z - 10.5 * bScale, groundY - 1, groundY + 8.5 * bScale, 12.5 * bScale, 19.5 * bScale, 0, 'Fuel Tanks', baseIdx);
-  addBoxCollider('base', x + 22.4 * bScale, z + 18.2 * bScale, groundY - 1, groundY + 3.4 * bScale, 11.2 * bScale, 6.2 * bScale, 0, 'Supply Crates', baseIdx);
-  addCylCollider('base', x - 14 * bScale, z + 20 * bScale, groundY - 1, groundY + 5.8 * bScale, 4.2 * bScale, 'Defense Turret', baseIdx);
+  // Hollow Command Bunker colliders (24 x 18, wall thickness 1.2, open 6m front & back doorways along ±Z)
+  const wT = 1.2 * bScale;
+  const bunkerMaxY = groundY + 10.6 * bScale;
+  const wallMinY = groundY - 2;
+  // Left & Right side walls
+  addBoxCollider('base', x - 11.4 * bScale, z, wallMinY, bunkerMaxY, wT, 18 * bScale, 0, 'Bunker Wall', baseIdx);
+  addBoxCollider('base', x + 11.4 * bScale, z, wallMinY, bunkerMaxY, wT, 18 * bScale, 0, 'Bunker Wall', baseIdx);
+  // Front & Back split walls (leaving 6m central doorway gap x in [-3, +3])
+  for (const sz of [-1, 1]) {
+    const wz = z + sz * 8.4 * bScale;
+    addBoxCollider('base', x - 7.5 * bScale, wz, wallMinY, bunkerMaxY, 9 * bScale, wT, 0, 'Bunker Wall', baseIdx);
+    addBoxCollider('base', x + 7.5 * bScale, wz, wallMinY, bunkerMaxY, 9 * bScale, wT, 0, 'Bunker Wall', baseIdx);
+  }
+  // Roof ceiling slab so planes/soldiers above stand on roof
+  addBoxCollider('base', x, z, groundY + 8.8 * bScale, groundY + 10.8 * bScale, 26 * bScale, 20 * bScale, 0, 'Bunker Roof', baseIdx);
+  // Watchtower, fuel tanks, crates, turret, perimeter walls
+  addCylCollider('base', x - 22 * bScale, z - 16 * bScale, wallMinY, groundY + 22 * bScale, 4.4 * bScale, 'Watchtower', baseIdx);
+  addBoxCollider('base', x + 22 * bScale, z - 10.5 * bScale, wallMinY, groundY + 8.5 * bScale, 12.5 * bScale, 19.5 * bScale, 0, 'Fuel Tanks', baseIdx);
+  addBoxCollider('base', x + 22.4 * bScale, z + 18.2 * bScale, wallMinY, groundY + 3.4 * bScale, 11.2 * bScale, 6.2 * bScale, 0, 'Supply Crates', baseIdx);
+  addCylCollider('base', x - 14 * bScale, z + 20 * bScale, wallMinY, groundY + 5.8 * bScale, 4.2 * bScale, 'Defense Turret', baseIdx);
   const wallCorners: Array<[number, number, number]> = [
     [28, 28, Math.PI / 4],
     [-28, 28, -Math.PI / 4],
@@ -50,7 +64,7 @@ export function buildMilitaryBase(
     [-28, -28, Math.PI / 4],
   ];
   for (const [cx, cz, ry] of wallCorners) {
-    addBoxCollider('base', x + cx * bScale, z + cz * bScale, groundY - 1, groundY + 4.8 * bScale, 26 * bScale, 2.8 * bScale, ry, 'Base Wall', baseIdx);
+    addBoxCollider('base', x + cx * bScale, z + cz * bScale, wallMinY, groundY + 4.8 * bScale, 26 * bScale, 2.8 * bScale, ry, 'Base Wall', baseIdx);
   }
 
   const disposables: Array<{ dispose: () => void }> = [];
@@ -60,6 +74,7 @@ export function buildMilitaryBase(
   };
 
   const concreteMat = track(new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9, metalness: 0.08 }));
+  const floorMat = track(new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.94, metalness: 0.06 }));
   const darkMetalMat = track(new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.45, metalness: 0.72 }));
   const camoMat = track(new THREE.MeshStandardMaterial({ color: 0x4b5544, roughness: 0.82, metalness: 0.12 }));
   const crateMat = track(new THREE.MeshStandardMaterial({ color: 0x5c5340, roughness: 0.78, metalness: 0.2 }));
@@ -69,21 +84,56 @@ export function buildMilitaryBase(
   const beaconMat = track(new THREE.MeshBasicMaterial({ color: initHex }));
   const crateGlowMat = track(new THREE.MeshBasicMaterial({ color: initHex, transparent: true, opacity: 0.45 }));
 
-  // Concrete base pad
-  const pad = new THREE.Mesh(track(new THREE.CylinderGeometry(52, 56, 1.2, 16)), concreteMat);
-  pad.position.y = -0.4;
+  // Deep concrete base pad so corners never float on slopes
+  const pad = new THREE.Mesh(track(new THREE.CylinderGeometry(52, 57, 6.2, 16)), concreteMat);
+  pad.position.y = -3.0;
   pad.receiveShadow = true;
   group.add(pad);
 
-  // Command Bunker HQ
-  const bunker = new THREE.Mesh(track(new THREE.BoxGeometry(24, 9, 18)), concreteMat);
-  bunker.position.set(0, 4.5, 0);
-  bunker.castShadow = true;
-  bunker.receiveShadow = true;
-  group.add(bunker);
+  // Enterable Hollow Command Bunker HQ (24 x 9 x 18, open front & back blast doors)
+  const bFloor = new THREE.Mesh(track(new THREE.BoxGeometry(24, 0.3, 18)), floorMat);
+  bFloor.position.set(0, 0.15, 0);
+  bFloor.receiveShadow = true;
+  group.add(bFloor);
+
+  const sideGeo = track(new THREE.BoxGeometry(1.2, 9, 18));
+  const leftWall = new THREE.Mesh(sideGeo, concreteMat);
+  leftWall.position.set(-11.4, 4.5, 0);
+  leftWall.castShadow = true;
+  leftWall.receiveShadow = true;
+  const rightWall = new THREE.Mesh(sideGeo, concreteMat);
+  rightWall.position.set(11.4, 4.5, 0);
+  rightWall.castShadow = true;
+  rightWall.receiveShadow = true;
+  group.add(leftWall, rightWall);
+
+  const endPanelGeo = track(new THREE.BoxGeometry(9, 9, 1.2));
+  const lintelGeo = track(new THREE.BoxGeometry(6.2, 3.6, 1.2));
+  for (const sz of [-1, 1]) {
+    const wz = sz * 8.4;
+    const pL = new THREE.Mesh(endPanelGeo, concreteMat);
+    pL.position.set(-7.5, 4.5, wz);
+    pL.castShadow = true;
+    const pR = new THREE.Mesh(endPanelGeo, concreteMat);
+    pR.position.set(7.5, 4.5, wz);
+    pR.castShadow = true;
+    const lintel = new THREE.Mesh(lintelGeo, concreteMat);
+    lintel.position.set(0, 7.2, wz);
+    group.add(pL, pR, lintel);
+  }
+
+  // Interior tactical desk + warm ceiling strip light
+  const desk = new THREE.Mesh(track(new THREE.BoxGeometry(5.5, 1.15, 2.2)), darkMetalMat);
+  desk.position.set(-6.5, 0.65, 0);
+  const screen = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.9, 0.25)), track(new THREE.MeshBasicMaterial({ color: initHex })));
+  screen.position.set(-6.5, 1.65, -0.6);
+  const ceilLight = new THREE.Mesh(track(new THREE.BoxGeometry(10, 0.22, 1.4)), track(new THREE.MeshBasicMaterial({ color: 0xfef3c7 })));
+  ceilLight.position.set(0, 8.75, 0);
+  group.add(desk, screen, ceilLight);
 
   const bunkerRoof = new THREE.Mesh(track(new THREE.BoxGeometry(26, 1.5, 20)), camoMat);
   bunkerRoof.position.set(0, 9.6, 0);
+  bunkerRoof.castShadow = true;
   group.add(bunkerRoof);
 
   // Rotating Radar Dish on Bunker Roof
@@ -180,6 +230,7 @@ export function buildMilitaryBase(
     flagMat.emissive.setHex(hex);
     beaconMat.color.setHex(hex);
     crateGlowMat.color.setHex(hex);
+    (screen.material as THREE.MeshBasicMaterial).color.setHex(hex);
   };
 
   return {
