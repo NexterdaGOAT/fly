@@ -710,6 +710,22 @@ export function FlightHud({
               <span className="text-slate-300">{Math.round(t.throttle * 100)}%</span>
             </>
           )}
+          {!c.exploreMode && (isAir || c.mode === 'car') && (
+            <>
+              <span className="text-white/20">|</span>
+              <span
+                className={
+                  (isAir ? c.planeFuel : c.tankFuel) > 35
+                    ? 'text-cyan-300'
+                    : (isAir ? c.planeFuel : c.tankFuel) > 15
+                      ? 'text-amber-300'
+                      : 'text-red-400 animate-pulse font-bold'
+                }
+              >
+                F {isAir ? c.planeFuel : c.tankFuel}%
+              </span>
+            </>
+          )}
           {!c.exploreMode && (
             <>
               <span className="text-white/20">|</span>
@@ -826,6 +842,30 @@ export function FlightHud({
             </div>
           </>
         )}
+
+        {!c.exploreMode && (isAir || c.mode === 'car') && (() => {
+          const fuelVal = isAir ? c.planeFuel : c.tankFuel;
+          const low = fuelVal <= 20;
+          const barCls = fuelVal > 35 ? 'bg-cyan-400' : fuelVal > 15 ? 'bg-amber-400' : 'bg-red-500 animate-pulse';
+          const txtCls = fuelVal > 35 ? 'text-cyan-200' : fuelVal > 15 ? 'text-amber-300' : 'text-red-400 animate-pulse';
+          return (
+            <>
+              <div className="h-10 w-px bg-white/10" />
+              <div className="w-16">
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Fuel</span>
+                  <span className={`font-mono-num font-semibold ${txtCls}`}>{fuelVal}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                  <div className={`h-full transition-all ${barCls}`} style={{ width: `${fuelVal}%` }} />
+                </div>
+                <div className={`font-mono-num text-[9px] mt-1 ${low ? 'text-red-300 font-semibold' : 'text-slate-400'}`}>
+                  {fuelVal <= 0 ? 'EMPTY' : low ? 'LOW FUEL' : 'FUEL OK'}
+                </div>
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {/* Subtle Foot-Mode Controls Hint (no-drag mouselook) */}

@@ -381,7 +381,7 @@ export function ArmoryModal({
                   </div>
                   <h3 className="font-display font-semibold text-base text-white">Tactical Supply Crate</h3>
                   <p className="text-xs text-slate-200 leading-relaxed">
-                    Mostly green crates (1–2 bandages + ammo), with a low 12% chance for a rare gold crate (4 bandages + full ammo & missile reset). No Credits drop.
+                    Mostly green crates (1–2 bandages, ammo & +35% fuel), with a low 12% chance for a rare gold crate (4 bandages, full ammo, missile reset & full fuel). No Credits drop.
                   </p>
                   <button
                     type="button"
@@ -399,7 +399,7 @@ export function ArmoryModal({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-300">
-                <strong className="text-white">Field Supply Tip:</strong> Supply crates spawn inside bunkers, hangars, terminals, cabins, houses, barns, domes, and city lobbies (shown as green or rare gold diamonds on your radar). Walk or drive inside to collect bandages and ammo refills only.
+                <strong className="text-white">Field Supply Tip:</strong> Supply crates spawn inside bunkers, hangars, terminals, cabins, houses, barns, domes, and city lobbies (shown as green or rare gold diamonds on your radar). Walk or drive inside to collect bandages, ammo, and fuel for your planes and tanks.
               </div>
             </div>
           )}

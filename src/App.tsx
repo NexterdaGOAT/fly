@@ -886,10 +886,12 @@ export default function App() {
     const isJackpot = Math.random() < 0.12;
     const rewardBandages = isJackpot ? 4 : Math.random() < 0.5 ? 2 : 1;
     const ammoAdded = actionsRef.current?.refillAmmoPercent(isJackpot ? 1.0 : 0.75) ?? 0;
+    const fuelAdded = actionsRef.current?.refillFuelPercent(isJackpot ? 1.0 : 0.35) ?? 0;
     const ammoLabel = ammoAdded > 0 ? `+${ammoAdded} Ammo` : 'Ammo Full';
+    const fuelLabel = fuelAdded > 0 ? `+${fuelAdded}% Fuel` : 'Fuel Full';
     const msg = isJackpot
-      ? `GOLD SUPPLY CRATE! +${rewardBandages} Bandages · ${ammoLabel}`
-      : `Green Supply Crate: +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''} · ${ammoLabel}`;
+      ? `GOLD SUPPLY CRATE! +${rewardBandages} Bandages · ${ammoLabel} · ${fuelLabel}`
+      : `Green Supply Crate: +${rewardBandages} Bandage${rewardBandages > 1 ? 's' : ''} · ${ammoLabel} · ${fuelLabel}`;
 
     applyCareerUpdate((prev) => {
       if (prev.credits < LOOT_CRATE_COST) return { next: prev, xpAdd: 0, crAdd: 0 };

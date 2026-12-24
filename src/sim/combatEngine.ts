@@ -134,6 +134,8 @@ export class CombatEngine {
   public playerMaxHp = 100;
   public ammo = 60;
   public maxAmmo = 60;
+  public planeFuel = 100;
+  public tankFuel = 100;
   public kills = 0;
   public allyScore = 1;
   public enemyScore = ENEMY_BASE_COUNT;
@@ -756,6 +758,46 @@ export class CombatEngine {
     return Math.max(0, this.ammo - prev);
   }
 
+  public refillFuelPercent(pct: number): number {
+    const amount = Math.max(1, Math.round(100 * pct));
+    const prevPlane = this.planeFuel;
+    const prevTank = this.tankFuel;
+    this.planeFuel = Math.min(100, this.planeFuel + amount);
+    this.tankFuel = Math.min(100, this.tankFuel + amount);
+    const planeGain = Math.round(this.planeFuel - prevPlane);
+    const tankGain = Math.round(this.tankFuel - prevTank);
+    return Math.max(planeGain, tankGain);
+  }
+
+  public consumePlaneFuel(
+    dt: number,
+    actualThrust: number,
+    onGround: boolean,
+    x: number,
+    z: number
+  ): boolean {
+    if (this.exploreMode) {
+      this.planeFuel = 100;
+      return false;
+    }
+    const clampedDt = Math.min(dt, 0.05);
+    if (onGround && this.isInAlliedBaseOrAirport(x, z)) {
+      if (this.planeFuel < 100) {
+        this.planeFuel = Math.min(100, this.planeFuel + 22 * clampedDt);
+      }
+      return false;
+    }
+    if (actualThrust > 0.02 && this.planeFuel > 0) {
+      const burn = (0.08 + actualThrust * 0.56) * clampedDt;
+      this.planeFuel = Math.max(0, this.planeFuel - burn);
+      if (this.planeFuel <= 0) {
+        this.lastEvent = 'OUT OF FUEL! Glide to land or press 3 to parachute!';
+        this.lastEventTimer = 4.2;
+      }
+    }
+    return this.planeFuel <= 0;
+  }
+
   public setLoadout(weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef): void {
     const prevVehicleId = this.eqVehicle.id;
     this.eqWeapon = weapon;
@@ -1092,6 +1134,8 @@ export class CombatEngine {
     this.refreshGearStats(false);
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;
+    this.planeFuel = 100;
+    this.tankFuel = 100;
     this.resetLootCrates();
 
     for (const p of this.projectiles) this.group.remove(p.mesh);
@@ -1113,6 +1157,8 @@ export class CombatEngine {
     this.battleResult = null;
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;
+    this.planeFuel = 100;
+    this.tankFuel = 100;
     this.missileCooldown = 0;
     this.reloading = false;
     this.killFeed = [];
@@ -1375,6 +1421,9 @@ export class CombatEngine {
       this.hasParkedCar = true;
       this.refreshGearStats(false);
       this.ammo = this.maxAmmo;
+      if (!boardedParkedTank) {
+        this.tankFuel = 100;
+      }
       this.carRig.root.visible = true;
       this.carRig.root.position.copy(this.carPos);
       this.footRig.root.visible = false;
@@ -1406,6 +1455,9 @@ export class CombatEngine {
     this.hasParkedPlane = false;
     this.refreshGearStats(false);
     this.ammo = this.maxAmmo;
+    if (!nearParkedPlane) {
+      this.planeFuel = 100;
+    }
     this.carRig.root.visible = this.hasParkedCar;
     this.footRig.root.visible = false;
     const msg = nearParkedPlane ? 'Back in your plane!' : 'Plane ready at base — clear for takeoff!';
@@ -1610,9 +1662,31 @@ export class CombatEngine {
 
     // 1. Update Player Tank / On-Foot FPS Physics with SOLID TERRAIN & BUILDING COLLISION
     if (active && this.mode === 'car') {
+      if (this.exploreMode) {
+        this.tankFuel = 100;
+      } else if (Math.abs(this.carSpeed) < 3 && this.isInAlliedBaseOrAirport(this.carPos.x, this.carPos.z)) {
+        this.tankFuel = Math.min(100, this.tankFuel + 22 * clampedDt);
+      }
+
       const accel = (groundInput.sprint ? 48 : 30) * spdMult;
       if (groundInput.forward !== 0) {
-        this.carSpeed += groundInput.forward * accel * clampedDt;
+        if (this.exploreMode || this.tankFuel > 0) {
+          this.carSpeed += groundInput.forward * accel * clampedDt;
+          if (!this.exploreMode) {
+            const burn = (groundInput.sprint ? 0.92 : 0.45) * clampedDt;
+            this.tankFuel = Math.max(0, this.tankFuel - burn);
+            if (this.tankFuel <= 0) {
+              this.lastEvent = 'Tank out of fuel! Grab a supply crate or refuel at base.';
+              this.lastEventTimer = 4.0;
+            }
+          }
+        } else {
+          this.carSpeed *= Math.pow(0.92, clampedDt * 60);
+          if (this.lastEventTimer <= 0) {
+            this.lastEvent = 'Tank out of fuel! Exit on foot (3) to find a crate.';
+            this.lastEventTimer = 3.5;
+          }
+        }
       } else {
         this.carSpeed *= Math.pow(0.92, clampedDt * 60);
       }
@@ -2559,11 +2633,13 @@ export class CombatEngine {
           const xp = 0;
           const bandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
           const ammoRefilled = this.refillAmmoPercent(isJackpot ? 1.0 : 0.6);
+          const fuelAdded = this.refillFuelPercent(isJackpot ? 1.0 : 0.35);
           const ammoTxt = ammoRefilled > 0 ? `+${ammoRefilled} Ammo` : 'Ammo Full';
+          const fuelTxt = fuelAdded > 0 ? `+${fuelAdded}% Fuel` : 'Fuel Full';
           const label = isJackpot
-            ? `GOLD SUPPLY CRATE! +${bandages} Bandages · ${ammoTxt}`
-            : `Green Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt}`;
-          events.lootPickups.push({ credits, xp, bandages, ammoRefilled, isJackpot, label });
+            ? `GOLD SUPPLY CRATE! +${bandages} Bandages · ${ammoTxt} · ${fuelTxt}`
+            : `Green Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt} · ${fuelTxt}`;
+          events.lootPickups.push({ credits, xp, bandages, ammoRefilled, fuelAdded, isJackpot, label });
           this.lastEvent = label;
           this.lastEventTimer = 3.8;
         }
@@ -2629,6 +2705,8 @@ export class CombatEngine {
         inSecuredBase,
         securedBaseName,
         lootCrateBlips,
+        planeFuel: Math.round(this.planeFuel),
+        tankFuel: Math.round(this.tankFuel),
         penStatus,
         hitCallout: this.hitCallout,
         modules,

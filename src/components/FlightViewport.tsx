@@ -63,6 +63,7 @@ export interface FlightViewportActions {
   triggerReload: () => void;
   healPlayerPercent: (pct: number) => number;
   refillAmmoPercent: (pct: number) => number;
+  refillFuelPercent: (pct: number) => number;
   landOrTakeoff: () => void;
   flyToNextLandmark: () => void;
 }
@@ -400,6 +401,8 @@ export function FlightViewport({
         combat.setMode(mode, physics.position, physics.quaternion);
         combat.playerHp = combat.playerMaxHp;
         combat.ammo = combat.maxAmmo;
+        combat.planeFuel = 100;
+        combat.tankFuel = 100;
         if (mode === 'car' || mode === 'foot') {
           combat.resetGroundPositionsNear(0, -140, 0);
         }
@@ -534,6 +537,9 @@ export function FlightViewport({
       },
       refillAmmoPercent: (pct: number) => {
         return combat.refillAmmoPercent(pct);
+      },
+      refillFuelPercent: (pct: number) => {
+        return combat.refillFuelPercent(pct);
       },
       landOrTakeoff: () => {
         audio.unlock();
@@ -907,6 +913,18 @@ export function FlightViewport({
         if (sim.mouseYoke && !isDragging && pitch === 0 && roll === 0) {
           roll = Math.abs(mouseYokeX) > 0.08 ? mouseYokeX * 0.95 : 0;
           pitch = Math.abs(mouseYokeY) > 0.08 ? mouseYokeY * 0.9 : 0;
+        }
+
+        const outOfFuel = combat.consumePlaneFuel(
+          dt,
+          physics.actualThrust,
+          physics.onGround,
+          physics.position.x,
+          physics.position.z
+        );
+        if (outOfFuel) {
+          physics.throttle = 0;
+          throttleDelta = -1;
         }
 
         const result = physics.step(dt, elapsed, { pitch, roll, yaw, throttleDelta, brake }, sim.weather, exploreModeActive);
