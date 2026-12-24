@@ -980,6 +980,7 @@ export default function App() {
     const prevSave = actions?.getContinentSaveState();
     const def = CONTINENT_MAP[id];
     const nextExplore = explore !== undefined ? explore : exploreMode;
+    const leavingExplore = exploreMode && !nextExplore;
     setExploreMode(nextExplore);
     const mergedProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {
       ...campaignRef.current.continentProgress,
@@ -992,18 +993,23 @@ export default function App() {
       exploreMode: nextExplore,
       continentProgress: mergedProgress,
       playerSnapshot:
-        prev.playerSnapshot && prev.playerSnapshot.continentId === id ? prev.playerSnapshot : null,
+        !leavingExplore && prev.playerSnapshot && prev.playerSnapshot.continentId === id && (!prev.playerSnapshot.exploreMode || nextExplore)
+          ? prev.playerSnapshot
+          : null,
     }));
     setSimState((prev) => ({
       ...prev,
+      playMode: leavingExplore ? 'air' : prev.playMode,
       weather: def.weather,
       timeOfDay: def.timeOfDay,
       paused: false,
     }));
+    if (leavingExplore) setSelectedSpawn('kslv_approach');
     victoryRecordedRef.current = Boolean(nextSaved?.battleResult === 'victory');
     battleModesKilledRef.current.clear();
     actions?.setExploreMode(nextExplore);
     actions?.loadContinent(id, nextSaved);
+    if (leavingExplore) actions?.respawnPlayer('air');
     setCrashReason(null);
     setPhase('flying');
   }, [exploreMode]);
@@ -1044,13 +1050,23 @@ export default function App() {
   );
 
   const handleToggleExplore = useCallback(() => {
-    setExploreMode((prev) => {
-      const next = !prev;
-      setCampaign((c) => ({ ...c, exploreMode: next }));
-      actionsRef.current?.setExploreMode(next);
-      showCareerBanner(next ? 'Explore Mode — Free Roam Landmarks' : 'Combat Mode — Base Raids Active');
-      return next;
-    });
+    const next = !exploreModeRef.current;
+    setExploreMode(next);
+    setCampaign((c) => ({
+      ...c,
+      exploreMode: next,
+      playerSnapshot: !next && c.playerSnapshot?.exploreMode ? null : c.playerSnapshot,
+    }));
+    actionsRef.current?.setExploreMode(next);
+    if (!next) {
+      // Switching from Explore Mode back to War Mode always returns you to your plane at Allied HQ
+      setSimState((prev) => ({ ...prev, playMode: 'air', paused: false }));
+      setSelectedSpawn('kslv_approach');
+      actionsRef.current?.respawnPlayer('air');
+      showCareerBanner('Combat Mode — Returned to your plane at Allied HQ.');
+    } else {
+      showCareerBanner('Explore Mode — Free Roam Landmarks');
+    }
   }, [showCareerBanner]);
 
   const handleLandmarkDiscovered = useCallback(
@@ -1099,12 +1115,23 @@ export default function App() {
     const savedCampaign = campaignRef.current;
     const def = CONTINENT_MAP[savedCampaign.activeContinent];
     const savedCont = savedCampaign.continentProgress[def.id] || null;
-    const savedSnap =
+    const rawSnap =
       savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id
         ? savedCampaign.playerSnapshot
         : null;
-    const targetMode = savedSnap ? savedSnap.mode : simState.playMode;
+    const savedSnap = rawSnap && !rawSnap.exploreMode ? rawSnap : null;
+    const comingFromExplore = savedCampaign.exploreMode || Boolean(rawSnap?.exploreMode) || exploreModeRef.current;
+    const targetMode: PlayMode = savedSnap
+      ? savedSnap.mode
+      : comingFromExplore
+        ? 'air'
+        : simState.playMode;
     setExploreMode(false);
+    setCampaign((prev) => ({
+      ...prev,
+      exploreMode: false,
+      playerSnapshot: savedSnap,
+    }));
     setSimState((prev) => ({
       ...prev,
       playMode: targetMode,
@@ -1120,7 +1147,7 @@ export default function App() {
     if (savedSnap) {
       actionsRef.current?.restorePlayerSnapshot(savedSnap);
     } else {
-      actionsRef.current?.setMode(targetMode);
+      actionsRef.current?.respawnPlayer(targetMode);
     }
     setCrashReason(null);
     victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');

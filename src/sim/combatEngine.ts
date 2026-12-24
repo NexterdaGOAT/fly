@@ -541,6 +541,7 @@ export class CombatEngine {
   }
 
   public setExploreMode(enabled: boolean): void {
+    const leavingExplore = this.exploreMode && !enabled;
     this.exploreMode = enabled;
     for (const u of this.units) {
       const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
@@ -568,6 +569,9 @@ export class CombatEngine {
       this.lastEvent = 'Explore Mode — Peaceful free-roam! Press L to Land or N for next landmark';
       this.lastEventTimer = 4.2;
     } else {
+      if (leavingExplore) {
+        this.resetParkedAndChuteState();
+      }
       this.lastEvent = 'Combat Mode — Capture all 15 enemy bases!';
       this.lastEventTimer = 3.2;
     }
