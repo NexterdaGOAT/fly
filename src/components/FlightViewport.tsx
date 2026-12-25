@@ -31,7 +31,7 @@ import type { ArmoryMultipliers } from '../sim/progression';
 import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
 import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
 import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
-import { WATER_LEVEL } from '../sim/worldData';
+import { AIRPORTS, WATER_LEVEL } from '../sim/worldData';
 import { getSurfaceHeight } from '../sim/collision';
 
 export interface FlightViewportActions {
@@ -59,6 +59,9 @@ export interface FlightViewportActions {
   setTouchInput: (patch: Partial<TouchInputState>) => void;
   setLoadout: (weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef) => void;
   setExploreMode: (enabled: boolean) => void;
+  setCommercialMode: (enabled: boolean) => void;
+  setCommercialDestination: (airportId: string | null) => void;
+  spawnAtAirport: (airportId: string) => void;
   teleportTo: (x: number, z: number) => void;
   triggerReload: () => void;
   healPlayerPercent: (pct: number) => number;
@@ -79,6 +82,7 @@ interface FlightViewportProps {
   onLootPickups?: (events: LootPickupEvent[]) => void;
   onUseBandage?: () => void;
   onLandmarkDiscovered?: (name: string) => void;
+  onCommercialArrival?: (airportId: string, touchdownSpeedFpm: number) => void;
   onCrash: (reason: string) => void;
   onCameraCycle: () => void;
   onModeSwitch: (mode: PlayMode) => void;
@@ -114,6 +118,7 @@ export function FlightViewport({
   onLootPickups,
   onUseBandage,
   onLandmarkDiscovered,
+  onCommercialArrival,
   onCrash,
   onCameraCycle,
   onModeSwitch,
@@ -135,6 +140,7 @@ export function FlightViewport({
   const lootCbRef = useRef(onLootPickups);
   const bandageCbRef = useRef(onUseBandage);
   const landmarkCbRef = useRef(onLandmarkDiscovered);
+  const commercialArrivalCbRef = useRef(onCommercialArrival);
   const crashCbRef = useRef(onCrash);
   const camCycleRef = useRef(onCameraCycle);
   const modeSwitchRef = useRef(onModeSwitch);
@@ -153,6 +159,7 @@ export function FlightViewport({
   lootCbRef.current = onLootPickups;
   bandageCbRef.current = onUseBandage;
   landmarkCbRef.current = onLandmarkDiscovered;
+  commercialArrivalCbRef.current = onCommercialArrival;
   crashCbRef.current = onCrash;
   camCycleRef.current = onCameraCycle;
   modeSwitchRef.current = onModeSwitch;
@@ -290,6 +297,46 @@ export function FlightViewport({
     rebuildExploreBeacons();
     exploreBeaconGroup.visible = false;
     scene.add(exploreBeaconGroup);
+
+    // Commercial Mode Destination Airport Beacon (sky-cyan pillar + pulsing ring over target runway)
+    let commercialModeActive = false;
+    let commercialDestId: string | null = null;
+    let commercialArrived = false;
+    let lastTouchdownFpm = 180;
+    const commBeaconGroup = new THREE.Group();
+    const commBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const commRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const commPillar = new THREE.Mesh(beaconGeo, commBeaconMat);
+    commPillar.scale.set(1.3, 1.5, 1.3);
+    const commRing = new THREE.Mesh(beaconRingGeo, commRingMat);
+    commRing.scale.set(1.35, 1.35, 1);
+    commBeaconGroup.add(commPillar, commRing);
+    commBeaconGroup.visible = false;
+    scene.add(commBeaconGroup);
+    const positionCommBeacon = (airportId: string | null) => {
+      commercialDestId = airportId;
+      commercialArrived = false;
+      const ap = airportId ? AIRPORTS.find((a) => a.id === airportId) : null;
+      if (!ap || !commercialModeActive) {
+        commBeaconGroup.visible = false;
+        return;
+      }
+      const gy = Math.max(WATER_LEVEL, getSurfaceHeight(ap.x, ap.z));
+      commPillar.position.set(ap.x, gy + 255, ap.z);
+      commRing.position.set(ap.x, gy + 26, ap.z);
+      commBeaconGroup.visible = true;
+    };
 
     const physics = new FlightPhysics();
     physics.resetToSpawn(initialSpawnRef.current, activeAircraftId);
@@ -513,8 +560,52 @@ export function FlightViewport({
       },
       setExploreMode: (enabled: boolean) => {
         exploreModeActive = enabled;
+        if (!enabled) {
+          commercialModeActive = false;
+          commBeaconGroup.visible = false;
+        }
         combat.setExploreMode(enabled);
-        exploreBeaconGroup.visible = enabled;
+        exploreBeaconGroup.visible = enabled && !commercialModeActive;
+      },
+      setCommercialMode: (enabled: boolean) => {
+        commercialModeActive = enabled;
+        exploreModeActive = enabled;
+        combat.setCommercialMode(enabled);
+        exploreBeaconGroup.visible = false;
+        if (!enabled) {
+          commBeaconGroup.visible = false;
+        } else {
+          positionCommBeacon(commercialDestId);
+        }
+      },
+      setCommercialDestination: (airportId: string | null) => {
+        positionCommBeacon(airportId);
+      },
+      spawnAtAirport: (airportId: string) => {
+        const ap = AIRPORTS.find((a) => a.id === airportId) || AIRPORTS[0];
+        const apRotY = (-ap.headingDeg * Math.PI) / 180;
+        const apSin = Math.sin(apRotY);
+        const apCos = Math.cos(apRotY);
+        const startOffset = ap.runwayLength * 0.36;
+        const sx = ap.x + startOffset * apSin;
+        const sz = ap.z + startOffset * apCos;
+        const sy = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
+        const spec = AIRCRAFT_SPECS[activeAircraftId];
+        physics.crashed = false;
+        physics.crashReason = null;
+        physics.position.set(sx, sy + spec.gearHeight + 0.08, sz);
+        physics.velocity.set(0, 0, 0);
+        physics.quaternion.setFromEuler(new THREE.Euler(0, apRotY, 0, 'YXZ'));
+        physics.throttle = 0;
+        physics.actualThrust = 0;
+        physics.airspeedMps = 0;
+        physics.onGround = true;
+        physics.gearDown = true;
+        physics.flaps = 1;
+        physics.autopilot = false;
+        combat.setMode('air', physics.position, physics.quaternion);
+        combat.planeFuel = 100;
+        commercialArrived = false;
       },
       teleportTo: (x: number, z: number) => {
         if (simRef.current.playMode === 'air') {
@@ -928,7 +1019,10 @@ export function FlightViewport({
         }
 
         const result = physics.step(dt, elapsed, { pitch, roll, yaw, throttleDelta, brake }, sim.weather, exploreModeActive);
-        if (result.justTouchedDown) audio.playTouchdown(result.touchdownSpeedFpm > 500);
+        if (result.justTouchedDown) {
+          lastTouchdownFpm = result.touchdownSpeedFpm;
+          audio.playTouchdown(result.touchdownSpeedFpm > 500);
+        }
         if (result.passedWaypoint) audio.playWaypointChime();
         if (result.justCrashed && physics.crashReason) {
           audio.playExplosion(true);
@@ -1260,8 +1354,35 @@ export function FlightViewport({
       }
 
       // Explore Mode Landmark Discovery Beacons, auto-discovery & HUD list
-      const isExplore = combatStep.telemetry.exploreMode;
+      const isExplore = combatStep.telemetry.exploreMode && !commercialModeActive;
       exploreBeaconGroup.visible = isExplore;
+
+      // Commercial Mode Destination Airport Beacon & Arrival Payout Check
+      if (commercialModeActive && commercialDestId) {
+        const destAp = AIRPORTS.find((a) => a.id === commercialDestId);
+        if (destAp) {
+          commBeaconGroup.visible = true;
+          const pulse = 1.35 * (1 + Math.sin(elapsed * 3.0) * 0.12);
+          commRing.scale.set(pulse, pulse, 1);
+          const distToDest = Math.hypot(physics.position.x - destAp.x, physics.position.z - destAp.z);
+          if (
+            isActive &&
+            sim.playMode === 'air' &&
+            physics.onGround &&
+            !physics.crashed &&
+            !commercialArrived &&
+            distToDest <= Math.max(340, destAp.runwayLength * 0.56)
+          ) {
+            commercialArrived = true;
+            combat.planeFuel = 100;
+            audio.playMedalChime();
+            commercialArrivalCbRef.current?.(destAp.id, lastTouchdownFpm);
+          }
+        }
+      } else {
+        commBeaconGroup.visible = false;
+      }
+
       let nearestLm: string | null = null;
       let nearestLmDist = Infinity;
       let discoveredCount = 0;
@@ -1336,6 +1457,8 @@ export function FlightViewport({
       beaconRingGeo.dispose();
       beaconMat.dispose();
       beaconRingMat.dispose();
+      commBeaconMat.dispose();
+      commRingMat.dispose();
       envTex?.dispose();
       audio.dispose();
       renderer.dispose();

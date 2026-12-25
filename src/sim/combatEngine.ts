@@ -169,6 +169,7 @@ export class CombatEngine {
   public parkedPlanePos = new THREE.Vector3();
   public parkedPlaneYaw = 0;
   public hasParkedCar = false;
+  public commercialMode = false;
   private parachuteRig: THREE.Group;
   private parachuteCanopy: THREE.Group;
 
@@ -544,9 +545,17 @@ export class CombatEngine {
     this.warTier = Math.max(1, tier);
   }
 
+  public setCommercialMode(enabled: boolean): void {
+    this.commercialMode = enabled;
+    if (enabled) {
+      this.setExploreMode(true);
+    }
+  }
+
   public setExploreMode(enabled: boolean): void {
     const leavingExplore = this.exploreMode && !enabled;
     this.exploreMode = enabled;
+    if (!enabled) this.commercialMode = false;
     for (const u of this.units) {
       const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
       if (obj) obj.visible = !enabled && u.alive;
@@ -799,7 +808,7 @@ export class CombatEngine {
     x: number,
     z: number
   ): boolean {
-    if (this.exploreMode) {
+    if (this.exploreMode && !this.commercialMode) {
       this.planeFuel = 100;
       return false;
     }

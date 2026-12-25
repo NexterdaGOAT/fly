@@ -18,6 +18,13 @@ interface FlightHudProps {
   onUseBandage?: () => void;
   onLandOrTakeoff?: () => void;
   onNextLandmark?: () => void;
+  commercial?: {
+    originId: string;
+    destId: string;
+    payout: number;
+    flightsCompleted: number;
+    planeName: string;
+  } | null;
 }
 
 const COMPASS_LABELS: Record<number, string> = {
@@ -46,6 +53,7 @@ export function FlightHud({
   onUseBandage,
   onLandOrTakeoff,
   onNextLandmark,
+  commercial,
 }: FlightHudProps) {
   const spec = AIRCRAFT_SPECS[aircraftId];
   const isAir = c.mode === 'air';
@@ -74,6 +82,35 @@ export function FlightHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 text-slate-100">
+      {/* Commercial Airline Route Banner */}
+      {commercial && (() => {
+        const origin = AIRPORTS.find((a) => a.id === commercial.originId) || AIRPORTS[0];
+        const dest = AIRPORTS.find((a) => a.id === commercial.destId) || AIRPORTS[1];
+        const dx = dest.x - c.posX;
+        const dz = dest.z - c.posZ;
+        const distM = Math.hypot(dx, dz);
+        const distNm = (distM / 1852).toFixed(1);
+        const bearing = ((Math.round((Math.atan2(dx, -dz) * 180) / Math.PI) % 360) + 360) % 360;
+        const onApproach = distM < 1300;
+        return (
+          <div
+            className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 rounded-xl border border-sky-400/50 px-3.5 py-1.5 flex items-center gap-2.5 text-[11px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm"
+            style={{ background: 'rgba(8, 22, 38, 0.86)' }}
+          >
+            <span className="text-sky-300 font-bold">{origin.icao} → {dest.icao}</span>
+            <span className="hidden sm:inline text-slate-200">{dest.name}</span>
+            <span className="text-white/20">|</span>
+            <span className={onApproach ? 'text-amber-300 font-bold animate-pulse' : 'text-white'}>
+              {onApproach ? `APPROACH ${Math.round(distM)}m` : `${distNm} NM`}
+            </span>
+            <span className="text-white/20">|</span>
+            <span className="text-slate-300">HDG {String(bearing).padStart(3, '0')}°</span>
+            <span className="text-white/20">|</span>
+            <span className="text-emerald-300 font-semibold">+{commercial.payout} CR</span>
+          </div>
+        );
+      })()}
+
       {/* Screen-Space Enemy Target Brackets, Lock-On & War Thunder Ballistic Lead Indicator */}
       {!c.exploreMode && c.targets.map((tgt) => (
         <div key={tgt.id}>
@@ -551,7 +588,21 @@ export function FlightHud({
                       </g>
                     );
                   })}
-                {c.exploreLandmarks.map((lm) => (
+                {commercial && (() => {
+                  const destAp = AIRPORTS.find((a) => a.id === commercial.destId);
+                  if (!destAp) return null;
+                  return (
+                    <circle
+                      cx={destAp.x}
+                      cy={destAp.z}
+                      r={420}
+                      fill="rgba(56,189,248,0.22)"
+                      stroke="#fde047"
+                      strokeWidth="90"
+                    />
+                  );
+                })()}
+                {!commercial && c.exploreLandmarks.map((lm) => (
                   <circle
                     key={lm.name}
                     cx={lm.x}
@@ -892,7 +943,30 @@ export function FlightHud({
         className="absolute bottom-44 sm:bottom-24 right-3 sm:right-4 rounded-lg border border-white/15 px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-end gap-3 sm:gap-4"
         style={{ background: 'rgba(10, 18, 28, 0.8)' }}
       >
-        {c.exploreMode ? (
+        {commercial ? (
+          <div className="flex flex-col gap-1 text-[11px] font-mono-num">
+            <span className="text-sky-300 font-semibold text-[10px]">
+              COMMERCIAL · {commercial.planeName}
+            </span>
+            <span className="text-slate-200 text-[10px]">
+              Flights <strong className="text-white">{commercial.flightsCompleted}</strong> · Pay{' '}
+              <strong className="text-emerald-300">+{commercial.payout} CR</strong>
+            </span>
+            {isAir && (
+              <button
+                type="button"
+                onClick={onToggleAutopilot}
+                className={`pointer-events-auto cursor-pointer px-2 py-0.5 rounded border text-[9px] font-semibold w-fit transition-colors ${
+                  t.autopilot
+                    ? 'border-sky-400 text-sky-100 bg-sky-500/30 shadow-[0_0_10px_rgba(56,189,248,0.28)]'
+                    : 'border-white/20 text-slate-200 bg-white/5 hover:bg-white/10'
+                }`}
+              >
+                {t.autopilot ? 'AUTOPILOT ON (P)' : 'AUTOPILOT (P)'}
+              </button>
+            )}
+          </div>
+        ) : c.exploreMode ? (
           <div className="flex flex-col gap-1 text-[11px] font-mono-num">
             <span className="text-emerald-300 font-semibold text-[10px]">
               {c.mode === 'air' ? 'FREE FLIGHT' : c.mode === 'car' ? 'GROUND ROVER' : 'ON FOOT'}

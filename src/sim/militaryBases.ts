@@ -388,6 +388,145 @@ export function buildMilitaryBase(
     runwayGroup.add(seaWall);
   }
 
+  // Fortified Walkable Military Trench Network along the open west flank of the base deck
+  const dirtMat = track(new THREE.MeshStandardMaterial({ color: 0x544535, roughness: 0.97, metalness: 0.02 }));
+  const sandbagMat = track(new THREE.MeshStandardMaterial({ color: 0x8f8262, roughness: 0.94, metalness: 0.02 }));
+  const timberMat = track(new THREE.MeshStandardMaterial({ color: 0x4a3827, roughness: 0.9, metalness: 0.05 }));
+  const tinRoofMat = track(new THREE.MeshStandardMaterial({ color: 0x475058, roughness: 0.65, metalness: 0.45 }));
+  const wireMat = track(new THREE.MeshStandardMaterial({ color: 0x3f444a, roughness: 0.55, metalness: 0.72 }));
+  const lanternMat = track(new THREE.MeshBasicMaterial({ color: 0xfcd34d }));
+
+  const addTrenchCollider = (lx: number, lz: number, w: number, d: number, maxH: number) => {
+    const wx = x + lx * rwCos - lz * rwSin;
+    const wz = z + lx * rwSin + lz * rwCos;
+    addBoxCollider('base', wx, wz, groundY - 2, groundY + maxH, w, d, -rwRad, 'Trench Wall', baseIdx);
+  };
+
+  const trenchCenterX = -59;
+  const bayHalfW = 2.4;
+  const bermW = 2.8;
+  const bagGeo = track(new THREE.BoxGeometry(1.15, 0.52, 2.1));
+  const postGeo = track(new THREE.BoxGeometry(0.28, 1.9, 0.28));
+  const duckGeo = track(new THREE.BoxGeometry(3.2, 0.14, 1.1));
+  const stakeGeo = track(new THREE.CylinderGeometry(0.08, 0.1, 1.65, 5));
+
+  const buildTrenchBay = (zStart: number, zEnd: number, bayX: number) => {
+    const len = Math.abs(zEnd - zStart);
+    const zMid = (zStart + zEnd) * 0.5;
+
+    // Outer & inner sloped earthen berms leaving a wide walkable interior channel
+    for (const side of [-1, 1]) {
+      const bx = bayX + side * (bayHalfW + bermW * 0.5);
+      const berm = new THREE.Mesh(track(new THREE.BoxGeometry(bermW, 1.45, len)), dirtMat);
+      berm.position.set(bx, 0.62, zMid);
+      berm.castShadow = true;
+      berm.receiveShadow = true;
+      runwayGroup.add(berm);
+
+      // Timber plank retaining siding facing the inside of the trench
+      const wall = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 1.38, len - 0.6)), timberMat);
+      wall.position.set(bayX + side * (bayHalfW + 0.12), 0.64, zMid);
+      wall.receiveShadow = true;
+      runwayGroup.add(wall);
+
+      // Stacked sandbag parapet along outer firing edge (and low cover edge on base side)
+      const bagStep = 2.55;
+      const bagCount = Math.floor(len / bagStep);
+      for (let i = 0; i < bagCount; i++) {
+        const bz = zStart + 1.4 + i * bagStep;
+        // Leave firing notches every 4th outer bag
+        const skipTop = side === -1 && i % 4 === 2;
+        const b1 = new THREE.Mesh(bagGeo, sandbagMat);
+        b1.position.set(bayX + side * (bayHalfW + 0.95), 1.56, bz);
+        b1.castShadow = true;
+        runwayGroup.add(b1);
+        if (!skipTop && side === -1) {
+          const b2 = new THREE.Mesh(bagGeo, sandbagMat);
+          b2.position.set(bayX + side * (bayHalfW + 1.05), 2.02, bz + 0.25);
+          b2.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.08;
+          runwayGroup.add(b2);
+        }
+      }
+
+      // Vertical timber bracing posts along inner channel wall
+      const postCount = Math.floor(len / 6);
+      for (let p = 0; p <= postCount; p++) {
+        const pz = zStart + 0.6 + p * 6;
+        if (pz > zEnd - 0.4) break;
+        const post = new THREE.Mesh(postGeo, timberMat);
+        post.position.set(bayX + side * (bayHalfW + 0.14), 0.9, pz);
+        runwayGroup.add(post);
+      }
+
+      // Solid rotated wall collider (waist-to-chest height cover so players walk freely inside the bay!)
+      addTrenchCollider(bx, zMid, bermW, len, side === -1 ? 2.15 : 1.75);
+    }
+
+    // Wooden duckboard plank walkway lining the trench floor
+    const duckCount = Math.floor(len / 2.2);
+    for (let d = 0; d < duckCount; d++) {
+      const dz = zStart + 1.1 + d * 2.2;
+      const plank = new THREE.Mesh(duckGeo, timberMat);
+      plank.position.set(bayX, 0.02, dz);
+      plank.receiveShadow = true;
+      runwayGroup.add(plank);
+    }
+
+    // Ammunition crates & tactical gear tucked beside firing line
+    for (const cz of [zStart + 7, zEnd - 7]) {
+      const aCrate = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.85, 2.0)), crateMat);
+      aCrate.position.set(bayX - bayHalfW + 0.85, 0.48, cz);
+      runwayGroup.add(aCrate);
+    }
+
+    // Coiled barbed-wire stake barrier running parallel outside the enemy-facing parapet
+    for (let wz = zStart + 1; wz <= zEnd - 1; wz += 6.5) {
+      for (const tilt of [-0.45, 0.45]) {
+        const stake = new THREE.Mesh(stakeGeo, wireMat);
+        stake.position.set(bayX - 8.6, 0.72, wz);
+        stake.rotation.z = tilt;
+        runwayGroup.add(stake);
+      }
+      const strand = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.12, 6.6)), wireMat);
+      strand.position.set(bayX - 8.6, 1.05, wz + 3.2);
+      runwayGroup.add(strand);
+    }
+  };
+
+  // North & South fortified trench bays with a sheltered command entrance gap at center (z = -10..+10)
+  buildTrenchBay(-76, -10, trenchCenterX);
+  buildTrenchBay(10, 76, trenchCenterX);
+
+  // Two covered overhead dugout bunker roofs at the outer ends with warm amber lantern lights
+  for (const dz of [-68, 68]) {
+    const roof = new THREE.Mesh(track(new THREE.BoxGeometry(8.6, 0.42, 13.5)), tinRoofMat);
+    roof.position.set(trenchCenterX, 2.85, dz);
+    roof.castShadow = true;
+    runwayGroup.add(roof);
+    const dirtTop = new THREE.Mesh(track(new THREE.BoxGeometry(8.2, 0.4, 12.8)), sandbagMat);
+    dirtTop.position.set(trenchCenterX, 3.22, dz);
+    runwayGroup.add(dirtTop);
+    const lamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 0.3, 0.45)), lanternMat);
+    lamp.position.set(trenchCenterX, 2.55, dz);
+    runwayGroup.add(lamp);
+  }
+
+  // Forward sandbagged shield wall right across the center entry gap for tactical cover
+  const entryShield = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 1.85, 11.0)), sandbagMat);
+  entryShield.position.set(trenchCenterX - 5.2, 0.88, 0);
+  entryShield.castShadow = true;
+  runwayGroup.add(entryShield);
+  addTrenchCollider(trenchCenterX - 5.2, 0, 2.0, 11.0, 1.9);
+
+  // End sandbag caps on outer flanks of north & south ends (open inner doorways on base side)
+  for (const ez of [-77, 77]) {
+    const cap = new THREE.Mesh(track(new THREE.BoxGeometry(9.6, 1.7, 2.1)), sandbagMat);
+    cap.position.set(trenchCenterX, 0.82, ez);
+    cap.castShadow = true;
+    runwayGroup.add(cap);
+    addTrenchCollider(trenchCenterX, ez, 9.6, 2.1, 1.75);
+  }
+
   const turretWorldPos = new THREE.Vector3(x - 14 * bScale, groundY + 5.5 * bScale, z + 20 * bScale);
 
   const setOwnerVisual = (owner: Faction | 'neutral') => {

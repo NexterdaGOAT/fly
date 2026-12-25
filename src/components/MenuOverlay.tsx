@@ -28,6 +28,9 @@ interface MenuOverlayProps {
   onChangeTime: (h: number) => void;
   onStart: () => void;
   onStartExplore: () => void;
+  commercialUnlocked: boolean;
+  commercialMissingLabel?: string | null;
+  onStartCommercial: () => void;
 }
 
 const TIME_PRESETS = [
@@ -57,6 +60,9 @@ export function MenuOverlay({
   onChangeTime,
   onStart,
   onStartExplore,
+  commercialUnlocked,
+  commercialMissingLabel,
+  onStartCommercial,
 }: MenuOverlayProps) {
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
   const featuredPlanes = [
@@ -228,6 +234,22 @@ export function MenuOverlay({
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 sm:gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onStartCommercial}
+            className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors ${
+              commercialUnlocked
+                ? 'border-sky-400/70 bg-sky-900/65 hover:bg-sky-800/75 text-sky-100'
+                : 'border-amber-400/45 bg-slate-900/80 hover:bg-slate-800/85 text-amber-200/90'
+            }`}
+            title={commercialUnlocked ? 'Fly Commercial Routes for Credits' : commercialMissingLabel || 'Buy Horizon 737 & Turkish Voyager to unlock'}
+          >
+            {commercialUnlocked ? <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" /> : <Lock className="w-4 h-4 text-amber-300" />}
+            <span>Commercial</span>
+            {!commercialUnlocked && (
+              <span className="text-[10px] font-mono-num text-amber-300/90 font-normal ml-0.5">(737+A350)</span>
+            )}
+          </button>
           <button
             type="button"
             onClick={onStartExplore}

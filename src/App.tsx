@@ -29,6 +29,7 @@ import {
   type SavedPlayerSnapshot,
 } from './sim/combatTypes';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from './sim/continents';
+import { AIRPORTS } from './sim/worldData';
 import {
   BANDAGE_COST,
   BANDAGE_HEAL_PCT,
@@ -61,6 +62,23 @@ import type { AtlasLocation } from './sim/worldAtlas';
 const CAMERA_CYCLE: CameraMode[] = ['chase', 'cockpit', 'wing', 'orbit', 'tower'];
 const CAMPAIGN_STORAGE_KEY = 'skyline_world_campaign_v1';
 const CAREER_STORAGE_KEY = 'skyline_career_v2';
+const COMMERCIAL_PLANES = ['p_horizon', 'p_turkish_a350'] as const;
+const COMMERCIAL_CRASH_FINE = 400;
+
+interface CommercialRouteState {
+  originId: string;
+  destId: string;
+  payout: number;
+}
+
+function getNextCommercialRoute(originId: string): CommercialRouteState {
+  const choices = AIRPORTS.filter((a) => a.id !== originId);
+  const dest = choices[Math.floor(Math.random() * choices.length)] || AIRPORTS[1];
+  const origin = AIRPORTS.find((a) => a.id === originId) || AIRPORTS[0];
+  const distM = Math.hypot(dest.x - origin.x, dest.z - origin.z);
+  const basePay = dest.id === 'kmnt' ? 750 : Math.max(550, Math.round(distM / 11));
+  return { originId: origin.id, destId: dest.id, payout: basePay };
+}
 
 interface CampaignState {
   activeContinent: ContinentId;
@@ -325,6 +343,13 @@ export default function App() {
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [armoryTab, setArmoryTab] = useState<HQTab>('planes');
   const [exploreMode, setExploreMode] = useState<boolean>(() => campaign.exploreMode);
+  const [commercialMode, setCommercialMode] = useState(false);
+  const [commercialRoute, setCommercialRoute] = useState<CommercialRouteState>(() => ({
+    originId: 'kslv',
+    destId: 'kbay',
+    payout: 650,
+  }));
+  const [commercialFlights, setCommercialFlights] = useState(0);
   const [phase, setPhase] = useState<FlightPhase>('menu');
   const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
@@ -342,6 +367,10 @@ export default function App() {
   phaseRef.current = phase;
   const exploreModeRef = useRef<boolean>(exploreMode);
   exploreModeRef.current = exploreMode;
+  const commercialModeRef = useRef<boolean>(commercialMode);
+  commercialModeRef.current = commercialMode;
+  const commercialRouteRef = useRef<CommercialRouteState>(commercialRoute);
+  commercialRouteRef.current = commercialRoute;
   const [isTouchDevice, setIsTouchDevice] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -939,9 +968,52 @@ export default function App() {
   const handleCombatTelemetry = useCallback((ct: CombatTelemetry) => setCombat(ct), []);
 
   const handleCrash = useCallback((reason: string) => {
+    if (commercialModeRef.current) {
+      let fine = COMMERCIAL_CRASH_FINE;
+      setCareer((prev) => {
+        fine = Math.min(prev.credits, COMMERCIAL_CRASH_FINE);
+        return { ...prev, credits: prev.credits - fine };
+      });
+      setCrashReason(`${reason} · Lost ${fine} CR penalty for aircraft damage.`);
+      setPhase('crashed');
+      return;
+    }
     setCrashReason(reason);
     setPhase('crashed');
   }, []);
+
+  const handleCommercialArrival = useCallback(
+    (airportId: string, touchdownSpeedFpm: number) => {
+      const route = commercialRouteRef.current;
+      if (!commercialModeRef.current || airportId !== route.destId) return;
+      const dest = AIRPORTS.find((a) => a.id === airportId) || AIRPORTS[1];
+      let bonus = 0;
+      let grade = 'Firm Landing';
+      if (touchdownSpeedFpm <= 240) {
+        bonus = 200;
+        grade = 'Smooth Touchdown';
+      } else if (touchdownSpeedFpm <= 420) {
+        bonus = 100;
+        grade = 'Good Landing';
+      } else if (touchdownSpeedFpm > 650) {
+        bonus = -100;
+        grade = 'Hard Landing';
+      }
+      const totalPay = Math.max(250, route.payout + bonus);
+      setCareer((prev) => ({
+        ...prev,
+        credits: prev.credits + totalPay,
+      }));
+      setCommercialFlights((n) => n + 1);
+      const nextRoute = getNextCommercialRoute(dest.id);
+      const nextDest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[0];
+      setCommercialRoute(nextRoute);
+      actionsRef.current?.setCommercialDestination(nextRoute.destId);
+      actionsRef.current?.playFanfare('medal');
+      showCareerBanner(`Arrived ${dest.icao} ${dest.name}! +${totalPay} CR (${grade}) · Next: ${nextDest.icao}`);
+    },
+    [showCareerBanner]
+  );
 
   const handleCameraCycle = useCallback(() => {
     setSimState((prev) => {
@@ -1052,6 +1124,17 @@ export default function App() {
   );
 
   const handleToggleExplore = useCallback(() => {
+    if (commercialModeRef.current) {
+      setCommercialMode(false);
+      setExploreMode(false);
+      setCampaign((c) => ({ ...c, exploreMode: false }));
+      actionsRef.current?.setCommercialMode(false);
+      actionsRef.current?.setExploreMode(false);
+      setSimState((prev) => ({ ...prev, playMode: 'air', paused: false }));
+      actionsRef.current?.respawnPlayer('air');
+      showCareerBanner('Combat Mode — Returned to Allied HQ.');
+      return;
+    }
     const next = !exploreModeRef.current;
     setExploreMode(next);
     setCampaign((c) => ({
@@ -1122,12 +1205,13 @@ export default function App() {
         ? savedCampaign.playerSnapshot
         : null;
     const savedSnap = rawSnap && !rawSnap.exploreMode ? rawSnap : null;
-    const comingFromExplore = savedCampaign.exploreMode || Boolean(rawSnap?.exploreMode) || exploreModeRef.current;
+    const comingFromExplore = savedCampaign.exploreMode || Boolean(rawSnap?.exploreMode) || exploreModeRef.current || commercialModeRef.current;
     const targetMode: PlayMode = savedSnap
       ? savedSnap.mode
       : comingFromExplore
         ? 'air'
         : simState.playMode;
+    setCommercialMode(false);
     setExploreMode(false);
     setCampaign((prev) => ({
       ...prev,
@@ -1144,6 +1228,7 @@ export default function App() {
     const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(false);
     actionsRef.current?.loadContinent(def.id, savedCont);
     if (savedSnap) {
@@ -1156,11 +1241,56 @@ export default function App() {
     setPhase('flying');
   }, [simState.playMode]);
 
+  const handleStartCommercial = useCallback(() => {
+    actionsRef.current?.unlockAudio();
+    const curCareer = careerRef.current;
+    const ownsHorizon = curCareer.ownedPlanes.includes('p_horizon');
+    const ownsVoyager = curCareer.ownedPlanes.includes('p_turkish_a350');
+    if (!ownsHorizon || !ownsVoyager) {
+      const missing = !ownsHorizon && !ownsVoyager
+        ? 'Horizon 737 and Turkish Voyager'
+        : !ownsHorizon
+          ? 'Horizon 737'
+          : 'Turkish Voyager';
+      setArmoryTab('planes');
+      setArmoryOpen(true);
+      showCareerBanner(`Buy ${missing} in the Armory to unlock Commercial Mode!`);
+      return;
+    }
+    const chosenId = (COMMERCIAL_PLANES as readonly string[]).includes(curCareer.activePlaneId)
+      ? curCareer.activePlaneId
+      : 'p_turkish_a350';
+    const planeDef = PLANE_CATALOG.find((p) => p.id === chosenId) || PLANE_CATALOG[0];
+    setCareer((prev) => {
+      const next = { ...prev, activePlaneId: chosenId };
+      syncLoadout(next);
+      return next;
+    });
+    const nextRoute = getNextCommercialRoute('kslv');
+    const dest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[1];
+    setCommercialRoute(nextRoute);
+    setCommercialMode(true);
+    setExploreMode(false);
+    setSimState((prev) => ({
+      ...prev,
+      aircraft: planeDef.airframe,
+      playMode: 'air',
+      paused: false,
+    }));
+    setCrashReason(null);
+    actionsRef.current?.setCommercialMode(true);
+    actionsRef.current?.setCommercialDestination(nextRoute.destId);
+    actionsRef.current?.spawnAtAirport('kslv');
+    setPhase('flying');
+    showCareerBanner(`Commercial Flight · ${planeDef.name} · KSLV → ${dest.icao} (+${nextRoute.payout} CR)`);
+  }, [showCareerBanner, syncLoadout]);
+
   const handleStartExplore = useCallback(() => {
     actionsRef.current?.unlockAudio();
     const savedCampaign = campaignRef.current;
     const def = CONTINENT_MAP[savedCampaign.activeContinent];
     const savedCont = savedCampaign.continentProgress[def.id] || null;
+    setCommercialMode(false);
     setExploreMode(true);
     setCampaign((prev) => ({ ...prev, exploreMode: true }));
     setSimState((prev) => ({
@@ -1172,6 +1302,7 @@ export default function App() {
     const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(true);
     actionsRef.current?.loadContinent(def.id, savedCont);
     if (savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id) {
@@ -1187,6 +1318,13 @@ export default function App() {
 
   const handleRespawn = useCallback((mode: PlayMode) => {
     setCrashReason(null);
+    if (commercialModeRef.current) {
+      setSimState((prev) => ({ ...prev, playMode: 'air', paused: false }));
+      actionsRef.current?.spawnAtAirport(commercialRouteRef.current.originId);
+      actionsRef.current?.setCommercialDestination(commercialRouteRef.current.destId);
+      setPhase('flying');
+      return;
+    }
     setSimState((prev) => ({ ...prev, playMode: mode, paused: false }));
     actionsRef.current?.respawnPlayer(mode);
     setPhase('flying');
@@ -1243,6 +1381,18 @@ export default function App() {
   const activeDef = CONTINENT_MAP[campaign.activeContinent];
   const nextUnconquered = CONTINENTS.find((c) => !campaign.conquered.includes(c.id));
   const worldDominated = campaign.conquered.length >= CONTINENTS.length;
+  const ownsHorizon = career.ownedPlanes.includes('p_horizon');
+  const ownsVoyager = career.ownedPlanes.includes('p_turkish_a350');
+  const commercialUnlocked = ownsHorizon && ownsVoyager;
+  const commercialMissingLabel = !commercialUnlocked
+    ? !ownsHorizon && !ownsVoyager
+      ? 'Buy Horizon 737 & Turkish Voyager in the Armory to unlock Commercial Mode'
+      : !ownsHorizon
+        ? 'Buy Horizon 737 in the Armory to unlock Commercial Mode'
+        : 'Buy Turkish Voyager in the Armory to unlock Commercial Mode'
+    : null;
+  const activeCommercialPlaneName =
+    PLANE_CATALOG.find((p) => p.id === career.activePlaneId)?.name || 'Turkish Voyager';
   const rank = getRankInfo(career.xp);
   const rankLabel = `Lv.${rank.level} ${rank.title}`;
   const topMission = career.missions[0] || null;
@@ -1266,6 +1416,7 @@ export default function App() {
         onToggleHud={handleToggleHud}
         onToggleMute={handleToggleMute}
         onLandmarkDiscovered={handleLandmarkDiscovered}
+        onCommercialArrival={handleCommercialArrival}
         onActionsReady={handleActionsReady}
       />
 
@@ -1297,6 +1448,9 @@ export default function App() {
           onChangeTime={(timeOfDay) => updateState({ timeOfDay })}
           onStart={handleStart}
           onStartExplore={handleStartExplore}
+          commercialUnlocked={commercialUnlocked}
+          commercialMissingLabel={commercialMissingLabel}
+          onStartCommercial={handleStartCommercial}
         />
       )}
 
@@ -1316,6 +1470,17 @@ export default function App() {
             onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
             onUseBandage={handleUseBandage}
             onLandOrTakeoff={() => actionsRef.current?.landOrTakeoff()}
+            commercial={
+              commercialMode
+                ? {
+                    originId: commercialRoute.originId,
+                    destId: commercialRoute.destId,
+                    payout: commercialRoute.payout,
+                    flightsCompleted: commercialFlights,
+                    planeName: activeCommercialPlaneName,
+                  }
+                : null
+            }
             onNextLandmark={() => actionsRef.current?.flyToNextLandmark()}
           />
 
@@ -1432,19 +1597,60 @@ export default function App() {
                 </>
               )}
             </button>
+            {commercialMode && (
+              <div className="flex items-center gap-1 shrink-0">
+                {([
+                  { id: 'p_horizon', short: '737' },
+                  { id: 'p_turkish_a350', short: 'Voyager' },
+                ] as const).map((p) => {
+                  const active = career.activePlaneId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleSelectOrBuyPlane(p.id)}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                          : 'border-white/15 text-slate-300 hover:text-white'
+                      }`}
+                      style={{ background: active ? undefined : 'rgba(10, 18, 28, 0.8)' }}
+                    >
+                      {p.short}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={handleToggleExplore}
               className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap ${
-                exploreMode
-                  ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
-                  : 'border-white/15 text-slate-300 hover:text-white'
+                commercialMode
+                  ? 'border-sky-400/50 text-sky-200 hover:text-white'
+                  : exploreMode
+                    ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
+                    : 'border-white/15 text-slate-300 hover:text-white'
               }`}
-              style={{ background: exploreMode ? 'rgba(6, 78, 59, 0.78)' : 'rgba(10, 18, 28, 0.8)' }}
-              aria-label={exploreMode ? 'Switch to Combat' : 'Switch to Explore'}
+              style={{
+                background: commercialMode
+                  ? 'rgba(8, 47, 73, 0.82)'
+                  : exploreMode
+                    ? 'rgba(6, 78, 59, 0.78)'
+                    : 'rgba(10, 18, 28, 0.8)',
+              }}
+              aria-label={commercialMode ? 'Exit Commercial to Combat' : exploreMode ? 'Switch to Combat' : 'Switch to Explore'}
             >
-              <Compass className={`w-3.5 h-3.5 ${exploreMode ? 'text-emerald-300' : 'text-slate-400'}`} />
-              {!isTouchDevice && <span className="hidden sm:inline">{exploreMode ? 'Explore' : 'Combat'}</span>}
+              {commercialMode ? (
+                <Plane className="w-3.5 h-3.5 text-sky-300" />
+              ) : (
+                <Compass className={`w-3.5 h-3.5 ${exploreMode ? 'text-emerald-300' : 'text-slate-400'}`} />
+              )}
+              {!isTouchDevice && (
+                <span className="hidden sm:inline">
+                  {commercialMode ? 'Exit' : exploreMode ? 'Explore' : 'Combat'}
+                </span>
+              )}
             </button>
           </div>
 
@@ -1667,30 +1873,58 @@ export default function App() {
             className="rounded-xl border border-red-400/40 px-8 py-6 text-center max-w-md shadow-2xl"
             style={{ background: 'rgba(14, 16, 24, 0.95)' }}
           >
-            <h2 className="font-display text-2xl font-bold text-white">Redeploy</h2>
+            <h2 className="font-display text-2xl font-bold text-white">
+              {commercialMode ? 'Flight Incident' : 'Redeploy'}
+            </h2>
             <p className="text-sm text-red-200 mt-2">{crashReason || 'Unit lost in combat.'}</p>
             <div className="flex flex-wrap items-center justify-center gap-2.5 mt-6">
-              <button
-                type="button"
-                onClick={() => handleRespawn('air')}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-              >
-                <Plane className="w-4 h-4" /> Air
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRespawn('car')}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
-              >
-                <Car className="w-4 h-4" /> Car
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRespawn('foot')}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
-              >
-                <User className="w-4 h-4" /> On Foot
-              </button>
+              {commercialMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleRespawn('air')}
+                    className="flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                  >
+                    <Plane className="w-4 h-4" /> Retry Flight
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCrashReason(null);
+                      setCommercialMode(false);
+                      actionsRef.current?.setCommercialMode(false);
+                      setPhase('menu');
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" /> Menu
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleRespawn('air')}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                  >
+                    <Plane className="w-4 h-4" /> Air
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespawn('car')}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
+                  >
+                    <Car className="w-4 h-4" /> Car
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespawn('foot')}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
+                  >
+                    <User className="w-4 h-4" /> On Foot
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
