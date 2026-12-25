@@ -875,7 +875,7 @@ export function buildAircraftModel(
       };
       gooseImg.src = './assets/aistudio/Wild_goose_18bb6c07.png';
 
-      // Navy "TURKISH AIRLINES" fuselage title (no red underline, matching north star photo)
+      // Navy "TURKISH VOYAGER" fuselage title (no red underline, matching north star livery style)
       const titleCanvas = document.createElement('canvas');
       titleCanvas.width = 512;
       titleCanvas.height = 96;
@@ -883,12 +883,13 @@ export function buildAircraftModel(
       if (tCtx) {
         tCtx.clearRect(0, 0, 512, 96);
         tCtx.fillStyle = '#182b68';
-        tCtx.font = 'italic bold 47px Arial, sans-serif';
+        tCtx.font = 'italic bold 46px Arial, sans-serif';
         tCtx.textAlign = 'center';
         tCtx.textBaseline = 'middle';
-        tCtx.fillText('TURKISH AIRLINES', 256, 52);
+        tCtx.fillText('TURKISH VOYAGER', 256, 52, 488);
       }
       const titleTex = new THREE.CanvasTexture(titleCanvas);
+      titleTex.colorSpace = THREE.SRGBColorSpace;
       titleTex.anisotropy = Math.min(4, anisotropy);
       disposables.push(titleTex);
       const titleMat = track(new THREE.MeshBasicMaterial({ map: titleTex, transparent: true, depthWrite: false }));
