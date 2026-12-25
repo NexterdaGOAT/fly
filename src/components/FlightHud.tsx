@@ -84,58 +84,6 @@ export function FlightHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 text-slate-100">
-      {/* Commercial 3-Airport Route Banner */}
-      {commercial && (() => {
-        const dest = AIRPORTS.find((a) => a.id === commercial.destId) || AIRPORTS[1];
-        const dx = dest.x - c.posX;
-        const dz = dest.z - c.posZ;
-        const distM = Math.hypot(dx, dz);
-        const distNm = (distM / 1852).toFixed(1);
-        const bearing = ((Math.round((Math.atan2(dx, -dz) * 180) / Math.PI) % 360) + 360) % 360;
-        const onApproach = distM < 1300;
-        const orderedStops = [AIRPORTS[0], AIRPORTS[1], AIRPORTS[2]].filter(Boolean);
-        return (
-          <div
-            className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 rounded-xl border border-sky-400/50 px-3 sm:px-3.5 py-1.5 flex items-center gap-2 sm:gap-2.5 text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm max-w-[calc(100vw-24px)] overflow-x-auto"
-            style={{ background: 'rgba(8, 22, 38, 0.88)' }}
-          >
-            <div className="flex items-center gap-1">
-              {orderedStops.map((ap, idx) => {
-                const isDest = ap.id === commercial.destId;
-                const isDone = commercial.visitedIds.includes(ap.id);
-                return (
-                  <div key={ap.id} className="flex items-center gap-1">
-                    {idx > 0 && <span className="text-white/25">→</span>}
-                    <span
-                      className={`px-1.5 py-0.5 rounded font-bold ${
-                        isDest
-                          ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/80'
-                          : isDone
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'text-slate-400'
-                      }`}
-                    >
-                      {ap.icao}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <span className="text-white/20">|</span>
-            <span className="hidden sm:inline text-slate-300">
-              {commercial.legIndex + 1}/3 · {dest.name}
-            </span>
-            <span className={onApproach ? 'text-amber-300 font-bold animate-pulse' : 'text-white'}>
-              {onApproach ? `APP ${Math.round(distM)}m` : `${distNm} NM`}
-            </span>
-            <span className="text-white/20">|</span>
-            <span className="text-slate-300">HDG {String(bearing).padStart(3, '0')}°</span>
-            <span className="text-white/20">|</span>
-            <span className="text-emerald-300 font-semibold">+{commercial.payout} CR</span>
-          </div>
-        );
-      })()}
-
       {/* Screen-Space Enemy Target Brackets, Lock-On & War Thunder Ballistic Lead Indicator */}
       {!c.exploreMode && c.targets.map((tgt) => (
         <div key={tgt.id}>
@@ -185,14 +133,70 @@ export function FlightHud({
         </div>
       ))}
 
-      {/* Top-Center Nation Battle Score & Sector Status + Compass */}
+      {/* Top-Center Nation Battle Score / Commercial 3-Airport Route + Compass */}
       <div
-        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 ${
-          isTouch ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:top-[max(10px,env(safe-area-inset-top))]' : 'top-[max(10px,env(safe-area-inset-top))]'
+        className={`absolute flex flex-col gap-1 ${
+          isTouch && commercial
+            ? 'max-sm:left-2.5 max-sm:right-[98px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
+            : isTouch
+              ? 'left-1/2 -translate-x-1/2 items-center max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:top-[max(10px,env(safe-area-inset-top))]'
+              : 'left-1/2 -translate-x-1/2 items-center top-[max(10px,env(safe-area-inset-top))]'
         }`}
       >
-        {/* Allies vs Enemy Nation Tickets & Sectors A/B/C (or Explore Mode header) */}
-        {c.exploreMode ? (
+        {/* Allies vs Enemy Nation Tickets, Commercial 3-Airport Route, or Explore Mode header */}
+        {commercial ? (() => {
+          const dest = AIRPORTS.find((a) => a.id === commercial.destId) || AIRPORTS[1];
+          const dx = dest.x - c.posX;
+          const dz = dest.z - c.posZ;
+          const distM = Math.hypot(dx, dz);
+          const distNm = (distM / 1852).toFixed(1);
+          const bearing = ((Math.round((Math.atan2(dx, -dz) * 180) / Math.PI) % 360) + 360) % 360;
+          const onApproach = distM < 1300;
+          const orderedStops = [AIRPORTS[0], AIRPORTS[1], AIRPORTS[2]].filter(Boolean);
+          return (
+            <div
+              className="rounded-lg border border-sky-400/50 px-2.5 sm:px-3.5 py-1 sm:py-1.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm max-w-full"
+              style={{ background: 'rgba(8, 22, 38, 0.88)' }}
+            >
+              <div className="flex items-center gap-1">
+                {orderedStops.map((ap, idx) => {
+                  const isDest = ap.id === commercial.destId;
+                  const isDone = commercial.visitedIds.includes(ap.id);
+                  return (
+                    <div key={ap.id} className="flex items-center gap-1">
+                      {idx > 0 && <span className="text-white/25">→</span>}
+                      <span
+                        className={`px-1 sm:px-1.5 py-0.5 rounded font-bold leading-none ${
+                          isDest
+                            ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/80'
+                            : isDone
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {ap.icao}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2 text-[9px] sm:text-[11px]">
+                <span className="text-slate-300 sm:hidden">{commercial.legIndex + 1}/3</span>
+                <span className="hidden sm:inline text-white/20">|</span>
+                <span className="hidden sm:inline text-slate-300">
+                  {commercial.legIndex + 1}/3 · {dest.name}
+                </span>
+                <span className={onApproach ? 'text-amber-300 font-bold animate-pulse' : 'text-white'}>
+                  {onApproach ? `APP ${Math.round(distM)}m` : `${distNm} NM`}
+                </span>
+                <span className="text-white/20">·</span>
+                <span className="text-slate-300">{String(bearing).padStart(3, '0')}°</span>
+                <span className="text-white/20">·</span>
+                <span className="text-emerald-300 font-semibold">+{commercial.payout} CR</span>
+              </div>
+            </div>
+          );
+        })() : c.exploreMode ? (
           <div
             className="flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-emerald-400/45"
             style={{ background: 'rgba(6, 48, 38, 0.84)' }}
@@ -243,7 +247,11 @@ export function FlightHud({
 
         {/* Compact Compass Ribbon */}
         <div
-          className="relative h-6 sm:h-7 w-[min(360px,76vw)] [@media(max-height:520px)]:w-[min(250px,42vw)] overflow-hidden rounded border border-white/10"
+          className={`relative h-6 sm:h-7 overflow-hidden rounded border border-white/10 ${
+            isTouch && commercial
+              ? 'max-sm:w-full sm:w-[min(360px,54vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
+              : 'w-[min(360px,76vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
+          }`}
           style={{ background: 'rgba(10, 18, 28, 0.68)' }}
         >
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-sky-400/90 -translate-x-1/2 z-10" />
@@ -451,7 +459,7 @@ export function FlightHud({
       </div>
 
       {/* Explore Mode Activities Card OR Compact Active Contract Tracker (top-left beneath nav bar) */}
-      {c.exploreMode ? (
+      {c.exploreMode && !commercial ? (
         <div
           className={`pointer-events-auto absolute rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-44 sm:w-56 shadow-lg ${
             isTouch

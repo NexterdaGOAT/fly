@@ -86,6 +86,21 @@ function getNextCommercialRoute(originId: string, visitedIds: string[] = []): Co
   return { originId: origin.id, destId: dest.id, payout: basePay, legIndex, visitedIds };
 }
 
+interface CommercialPendingSwitch {
+  arrivedAirportId: string;
+  arrivedIcao: string;
+  arrivedName: string;
+  totalPay: number;
+  grade: string;
+  circuitBonus: number;
+  visitedCount: number;
+  nextPlaneId: (typeof COMMERCIAL_PLANES)[number];
+  nextPlaneName: string;
+  nextRoute: CommercialRouteState;
+  nextDestIcao: string;
+  nextDestName: string;
+}
+
 interface CampaignState {
   activeContinent: ContinentId;
   conquered: ContinentId[];
@@ -354,6 +369,7 @@ export default function App() {
     getNextCommercialRoute('kslv', [])
   );
   const [commercialFlights, setCommercialFlights] = useState(0);
+  const [commercialPendingSwitch, setCommercialPendingSwitch] = useState<CommercialPendingSwitch | null>(null);
   const [phase, setPhase] = useState<FlightPhase>('menu');
   const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
@@ -796,6 +812,10 @@ export default function App() {
 
   const handleSelectOrBuyPlane = useCallback(
     (id: string) => {
+      if (commercialModeRef.current) {
+        showCareerBanner('Switch planes after you land at the next airport!');
+        return;
+      }
       const item = PLANE_CATALOG.find((p) => p.id === id);
       if (!item) return;
       setCareer((prev) => {
@@ -1021,21 +1041,56 @@ export default function App() {
       setCommercialFlights((n) => n + 1);
       const nextRoute = getNextCommercialRoute(dest.id, completedCircuit ? [] : nextVisited);
       const nextDest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[0];
-      setCommercialRoute(nextRoute);
-      actionsRef.current?.setCommercialDestination(nextRoute.destId);
+      const curPlaneId = careerRef.current.activePlaneId;
+      const nextPlaneId: (typeof COMMERCIAL_PLANES)[number] =
+        curPlaneId === 'p_horizon' ? 'p_turkish_a350' : 'p_horizon';
+      const nextPlaneName =
+        PLANE_CATALOG.find((p) => p.id === nextPlaneId)?.name ||
+        (nextPlaneId === 'p_horizon' ? 'Horizon 737' : 'Turkish Voyager');
+      setSimState((prev) => ({ ...prev, paused: true }));
+      setCommercialPendingSwitch({
+        arrivedAirportId: dest.id,
+        arrivedIcao: dest.icao,
+        arrivedName: dest.name,
+        totalPay,
+        grade,
+        circuitBonus,
+        visitedCount: nextVisited.length,
+        nextPlaneId,
+        nextPlaneName,
+        nextRoute,
+        nextDestIcao: nextDest.icao,
+        nextDestName: nextDest.name,
+      });
       actionsRef.current?.playFanfare('medal');
-      if (completedCircuit) {
-        showCareerBanner(
-          `All 3 Airports Visited! +${totalPay} CR (${grade} +${COMMERCIAL_CIRCUIT_BONUS} CR bonus) · New Loop: ${nextDest.icao}`
-        );
-      } else {
-        showCareerBanner(
-          `Arrived ${dest.icao} (${nextVisited.length}/3)! +${totalPay} CR (${grade}) · Next: ${nextDest.icao}`
-        );
-      }
     },
-    [showCareerBanner]
+    []
   );
+
+  const handleCommercialSwitchAndGo = useCallback(() => {
+    const pending = commercialPendingSwitch;
+    if (!pending) return;
+    const planeDef = PLANE_CATALOG.find((p) => p.id === pending.nextPlaneId) || PLANE_CATALOG[0];
+    const nextCareer: CareerStats = {
+      ...careerRef.current,
+      activePlaneId: pending.nextPlaneId,
+    };
+    syncLoadout(nextCareer);
+    setCareer(nextCareer);
+    setCommercialRoute(pending.nextRoute);
+    setCommercialPendingSwitch(null);
+    setSimState((prev) => ({
+      ...prev,
+      aircraft: planeDef.airframe,
+      playMode: 'air',
+      paused: false,
+    }));
+    actionsRef.current?.setCommercialDestination(pending.nextRoute.destId);
+    actionsRef.current?.spawnAtAirport(pending.arrivedAirportId);
+    showCareerBanner(
+      `Switched to ${pending.nextPlaneName} · ${pending.arrivedIcao} → ${pending.nextDestIcao} (+${pending.nextRoute.payout} CR)`
+    );
+  }, [commercialPendingSwitch, showCareerBanner, syncLoadout]);
 
   const handleCameraCycle = useCallback(() => {
     setSimState((prev) => {
@@ -1147,6 +1202,7 @@ export default function App() {
 
   const handleToggleExplore = useCallback(() => {
     if (commercialModeRef.current) {
+      setCommercialPendingSwitch(null);
       setCommercialMode(false);
       setExploreMode(false);
       setCampaign((c) => ({ ...c, exploreMode: false }));
@@ -1233,6 +1289,7 @@ export default function App() {
       : comingFromExplore
         ? 'air'
         : simState.playMode;
+    setCommercialPendingSwitch(null);
     setCommercialMode(false);
     setExploreMode(false);
     setCampaign((prev) => ({
@@ -1292,6 +1349,7 @@ export default function App() {
     setCareer(nextCareer);
     const nextRoute = getNextCommercialRoute('kslv', []);
     const dest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[1];
+    setCommercialPendingSwitch(null);
     setCommercialRoute(nextRoute);
     setCommercialMode(true);
     setExploreMode(false);
@@ -1315,6 +1373,7 @@ export default function App() {
     const savedCampaign = campaignRef.current;
     const def = CONTINENT_MAP[savedCampaign.activeContinent];
     const savedCont = savedCampaign.continentProgress[def.id] || null;
+    setCommercialPendingSwitch(null);
     setCommercialMode(false);
     setExploreMode(true);
     setCampaign((prev) => ({ ...prev, exploreMode: true }));
@@ -1642,28 +1701,18 @@ export default function App() {
               )}
             </button>
             {commercialMode && (
-              <div className="flex items-center gap-1 shrink-0">
-                {([
-                  { id: 'p_horizon', short: '737' },
-                  { id: 'p_turkish_a350', short: 'Voyager' },
-                ] as const).map((p) => {
-                  const active = career.activePlaneId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleSelectOrBuyPlane(p.id)}
-                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-                          : 'border-white/15 text-slate-300 hover:text-white'
-                      }`}
-                      style={{ background: active ? undefined : 'rgba(10, 18, 28, 0.8)' }}
-                    >
-                      {p.short}
-                    </button>
-                  );
-                })}
+              <div
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-sky-400/35 text-[10px] sm:text-[11px] font-semibold shrink-0 whitespace-nowrap"
+                style={{ background: 'rgba(10, 18, 28, 0.82)' }}
+                title="Switch aircraft automatically when you land at the destination airport"
+              >
+                <span className="text-sky-200">
+                  {career.activePlaneId === 'p_horizon' ? '737' : 'Voyager'}
+                </span>
+                <span className="text-white/30">→</span>
+                <span className="text-slate-400">
+                  {career.activePlaneId === 'p_horizon' ? 'Voyager' : '737'}
+                </span>
               </div>
             )}
             <button
@@ -1796,7 +1845,60 @@ export default function App() {
             </div>
           )}
 
-          {simState.paused && !combat.battleResult && !worldMapOpen && !armoryOpen && (
+          {commercialPendingSwitch && !worldMapOpen && !armoryOpen && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/58 p-4">
+              <div
+                className="rounded-xl border border-sky-400/60 px-6 sm:px-8 py-5 sm:py-6 text-center max-w-sm w-full shadow-2xl"
+                style={{ background: 'rgba(8, 22, 38, 0.96)' }}
+              >
+                <div className="text-[10px] font-mono-num uppercase tracking-widest text-emerald-300">
+                  Arrived {commercialPendingSwitch.arrivedIcao} · Stop {commercialPendingSwitch.visitedCount}/3
+                </div>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
+                  +{commercialPendingSwitch.totalPay} CR
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 mt-1">
+                  {commercialPendingSwitch.arrivedName} · {commercialPendingSwitch.grade}
+                  {commercialPendingSwitch.circuitBonus > 0
+                    ? ` · All 3 Bonus +${commercialPendingSwitch.circuitBonus} CR!`
+                    : ''}
+                </p>
+                <div className="mt-4 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200">
+                  Next flight:{' '}
+                  <strong className="text-sky-300">{commercialPendingSwitch.nextPlaneName}</strong>{' '}
+                  → <strong className="text-white">{commercialPendingSwitch.nextDestIcao}</strong>{' '}
+                  <span className="text-slate-400">({commercialPendingSwitch.nextDestName})</span>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 mt-5">
+                  <button
+                    type="button"
+                    onClick={handleCommercialSwitchAndGo}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
+                  >
+                    <Plane className="w-4 h-4" />
+                    Switch to {commercialPendingSwitch.nextPlaneName} &amp; Go
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCommercialPendingSwitch(null);
+                      setCommercialMode(false);
+                      setExploreMode(false);
+                      actionsRef.current?.setCommercialMode(false);
+                      actionsRef.current?.setExploreMode(false);
+                      setSimState((prev) => ({ ...prev, paused: false }));
+                      setPhase('menu');
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-3 rounded-lg border border-white/20 text-slate-200 hover:text-white text-sm cursor-pointer"
+                  >
+                    <Home className="w-4 h-4" /> Menu
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {simState.paused && !commercialPendingSwitch && !combat.battleResult && !worldMapOpen && !armoryOpen && (
             <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/45">
               <div
                 className="rounded-xl border border-white/15 px-8 py-6 text-center shadow-2xl"
