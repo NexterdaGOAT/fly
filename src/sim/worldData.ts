@@ -437,29 +437,9 @@ export function getTerrainHeightRaw(x: number, z: number): number {
 export function getTerrainHeight(x: number, z: number): number {
   let h = getTerrainHeightRaw(x, z);
 
-  for (let i = 0; i < AIRPORTS.length; i++) {
-    const ap = AIRPORTS[i];
-    const rad = (ap.headingDeg * Math.PI) / 180;
-    const dx = x - ap.x;
-    const dz = z - ap.z;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const localX = dx * cos + dz * sin;
-    const localZ = -dx * sin + dz * cos;
-
-    const halfW = ap.runwayWidth * 0.5 + 240;
-    const halfL = ap.runwayLength * 0.5 + 260;
-
-    const ox = Math.max(0, Math.abs(localX) - halfW);
-    const oz = Math.max(0, Math.abs(localZ) - halfL);
-    const dist = Math.hypot(ox, oz);
-    if (dist < 620) {
-      const blend = 1 - smoothstep(0, 620, dist);
-      h = h * (1 - blend) + ap.elevation * blend;
-    }
-  }
-
-  // Keep military base compounds, runways & wide surrounding area dead-flat (final pass so nothing tilts them)
+  // 1. Keep military base compounds, runways & wide surrounding area dead-flat.
+  // Any base sitting near an international airport (like Allied HQ beside KSLV) locks to that airport's exact elevation
+  // so no hillside or raised base terrace ever cuts across the airport!
   for (let i = 0; i < baseFlattenZones.length; i++) {
     const bz = baseFlattenZones[i];
     const rad = (bz.runwayHeadingDeg * Math.PI) / 180;
@@ -499,8 +479,40 @@ export function getTerrainHeight(x: number, z: number): number {
     const dist = Math.hypot(ox, oz);
     if (dist < 310) {
       const blend = 1 - smoothstep(0, 310, dist);
-      const targetH = Math.round(Math.max(22, Math.min(340, getTerrainHeightRaw(bz.x, bz.z))));
+      let targetH = Math.round(Math.max(22, Math.min(340, getTerrainHeightRaw(bz.x, bz.z))));
+      for (let ai = 0; ai < AIRPORTS.length; ai++) {
+        const ap = AIRPORTS[ai];
+        if (Math.hypot(bz.x - ap.x, bz.z - ap.z) < ap.runwayLength * 0.72 + 450) {
+          targetH = ap.elevation;
+          break;
+        }
+      }
       h = h * (1 - blend) + targetH * blend;
+    }
+  }
+
+  // 2. Final pass: Flatten airport plateaus LAST with generous wide margins covering
+  // runway, approach ends, taxiway apron, hangars, terminal, and control tower cleanly.
+  for (let i = 0; i < AIRPORTS.length; i++) {
+    const ap = AIRPORTS[i];
+    const rad = (ap.headingDeg * Math.PI) / 180;
+    const dx = x - ap.x;
+    const dz = z - ap.z;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const localX = dx * cos + dz * sin;
+    const localZ = -dx * sin + dz * cos;
+
+    // Extra margin on +X (apron/hangars/terminal/tower) and ±Z (approach lighting) so grid triangles stay dead-flat
+    const halfW = ap.runwayWidth * 0.5 + (ap.hasCity ? 410 : 280);
+    const halfL = ap.runwayLength * 0.5 + 340;
+
+    const ox = Math.max(0, Math.abs(localX) - halfW);
+    const oz = Math.max(0, Math.abs(localZ) - halfL);
+    const dist = Math.hypot(ox, oz);
+    if (dist < 720) {
+      const blend = 1 - smoothstep(0, 720, dist);
+      h = h * (1 - blend) + ap.elevation * blend;
     }
   }
 
