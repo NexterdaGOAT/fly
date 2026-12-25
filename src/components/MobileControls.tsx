@@ -30,6 +30,7 @@ interface MobileControlsProps {
   mode: PlayMode;
   missileReady: boolean;
   exploreMode?: boolean;
+  commercialMode?: boolean;
   bandages?: number;
   canHeal?: boolean;
   onChangeInput: (patch: Partial<TouchInputState>) => void;
@@ -43,6 +44,7 @@ export function MobileControls({
   mode,
   missileReady,
   exploreMode = false,
+  commercialMode = false,
   bandages = 0,
   canHeal = false,
   onChangeInput,
@@ -119,34 +121,36 @@ export function MobileControls({
     >
       {/* Left Thumbstick + Quick Air/Car/Foot Mode Pills */}
       <div className="pointer-events-auto flex flex-col items-start gap-2 touch-none">
-        <div
-          className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5"
-          style={{ background: 'rgba(10, 18, 28, 0.76)' }}
-        >
-          {(
-            [
-              { id: 'air', icon: Plane, label: 'Air' },
-              { id: 'car', icon: Car, label: 'Car' },
-              { id: 'foot', icon: User, label: 'Foot' },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = mode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onPointerDown={tapStop(() => onModeSwitch(item.id))}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer touch-none ${
-                  active ? 'bg-sky-500 text-slate-950' : 'text-slate-200 active:bg-white/10'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        {!commercialMode && (
+          <div
+            className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5"
+            style={{ background: 'rgba(10, 18, 28, 0.76)' }}
+          >
+            {(
+              [
+                { id: 'air', icon: Plane, label: 'Air' },
+                { id: 'car', icon: Car, label: 'Car' },
+                { id: 'foot', icon: User, label: 'Foot' },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = mode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onPointerDown={tapStop(() => onModeSwitch(item.id))}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer touch-none ${
+                    active ? 'bg-sky-500 text-slate-950' : 'text-slate-200 active:bg-white/10'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div
           ref={padRef}
@@ -264,7 +268,7 @@ export function MobileControls({
         </div>
 
         {/* Bottom Row: Heal + Secondary (Missile/Shell/RPG) + Primary FIRE */}
-        {!exploreMode && (
+        {!exploreMode && !commercialMode && (
           <div className="flex items-center gap-2">
             {onUseBandage && (
               <button

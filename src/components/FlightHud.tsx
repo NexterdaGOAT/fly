@@ -848,7 +848,7 @@ export function FlightHud({
               </button>
             </>
           )}
-          {!c.exploreMode && (isAir || c.mode === 'car') && (
+          {(!c.exploreMode || Boolean(commercial)) && (isAir || c.mode === 'car') && (
             <>
               <span className="text-white/20">|</span>
               <span
@@ -981,7 +981,7 @@ export function FlightHud({
           </>
         )}
 
-        {!c.exploreMode && (isAir || c.mode === 'car') && (() => {
+        {(!c.exploreMode || Boolean(commercial)) && (isAir || c.mode === 'car') && (() => {
           const fuelVal = isAir ? c.planeFuel : c.tankFuel;
           const low = fuelVal <= 20;
           const barCls = fuelVal > 35 ? 'bg-cyan-400' : fuelVal > 15 ? 'bg-amber-400' : 'bg-red-500 animate-pulse';

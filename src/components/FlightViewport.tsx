@@ -401,6 +401,9 @@ export function FlightViewport({
       },
       setMode: (mode: PlayMode): ModeSwitchResult => {
         audio.unlock();
+        if (commercialModeActive && mode !== 'air') {
+          return { allowed: false, message: 'Commercial Mode is plane-only!' };
+        }
         if (phaseRef.current === 'menu') {
           combat.setMode(mode, physics.position, physics.quaternion);
           aircraftRig.root.visible = mode === 'air' || combat.hasParkedPlane;
@@ -978,10 +981,12 @@ export function FlightViewport({
       // Weapon fire inputs (keyboard / mouse / touch buttons)
       const isFootMode = sim.playMode === 'foot';
       const adsActive = isActive && isFootMode && (pointerSecondaryDown || touch.ads);
-      const firePrimary = isActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
+      const firePrimary =
+        isActive && !commercialModeActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
       // In MW3 Foot mode, Right-Click is ADS! Use V/Q/Mobile RPG button for RPG.
       const fireSecondary =
         isActive &&
+        !commercialModeActive &&
         (isFootMode
           ? keys.has('KeyV') || touch.fireSecondary
           : keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary);

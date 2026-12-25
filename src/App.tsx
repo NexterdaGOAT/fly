@@ -1124,6 +1124,10 @@ export default function App() {
   }, []);
 
   const handleModeSwitch = useCallback((mode: PlayMode) => {
+    if (commercialModeRef.current && mode !== 'air') {
+      showCareerBanner('Commercial Mode is plane-only!');
+      return;
+    }
     const res = actionsRef.current?.setMode(mode);
     if (res && !res.allowed) {
       if (res.message) showCareerBanner(res.message);
@@ -1621,6 +1625,7 @@ export default function App() {
               throttle={telemetry.throttle}
               autopilot={telemetry.autopilot}
               shopLocked={!canOpenShop}
+              commercialMode={commercialMode}
               onChangeState={updateState}
               onSelectOwnedPlane={handleSelectOrBuyPlane}
               onOpenHangar={() => handleOpenArmoryTab('planes')}
@@ -1639,6 +1644,7 @@ export default function App() {
               mode={simState.playMode}
               missileReady={combat.missileReady}
               exploreMode={exploreMode}
+              commercialMode={commercialMode}
               bandages={career.bandages}
               canHeal={career.bandages > 0 && combat.playerHp < combat.playerMaxHp}
               onChangeInput={handleTouchInput}

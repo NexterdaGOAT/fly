@@ -38,6 +38,7 @@ interface ControlDockProps {
   throttle: number;
   autopilot: boolean;
   shopLocked?: boolean;
+  commercialMode?: boolean;
   onChangeState: (patch: Partial<SimControlState>) => void;
   onSelectOwnedPlane: (planeId: string) => void;
   onOpenHangar: () => void;
@@ -65,6 +66,7 @@ export function ControlDock({
   throttle,
   autopilot,
   shopLocked = false,
+  commercialMode = false,
   onChangeState,
   onSelectOwnedPlane,
   onOpenHangar,
@@ -119,26 +121,30 @@ export function ControlDock({
                   state.playMode === 'air' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Plane className="w-3.5 h-3.5" /> Air (1)
+                <Plane className="w-3.5 h-3.5" /> {commercialMode ? 'Air Only' : 'Air (1)'}
               </button>
-              <button
-                type="button"
-                onClick={() => onModeSwitch('car')}
-                className={`px-2.5 py-1 text-xs rounded-md flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                  state.playMode === 'car' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Car className="w-3.5 h-3.5" /> Car (2)
-              </button>
-              <button
-                type="button"
-                onClick={() => onModeSwitch('foot')}
-                className={`px-2.5 py-1 text-xs rounded-md flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                  state.playMode === 'foot' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <User className="w-3.5 h-3.5" /> Foot (3)
-              </button>
+              {!commercialMode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onModeSwitch('car')}
+                    className={`px-2.5 py-1 text-xs rounded-md flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      state.playMode === 'car' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Car className="w-3.5 h-3.5" /> Car (2)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onModeSwitch('foot')}
+                    className={`px-2.5 py-1 text-xs rounded-md flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      state.playMode === 'foot' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <User className="w-3.5 h-3.5" /> Foot (3)
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="h-5 w-px bg-white/10 hidden sm:block" />
