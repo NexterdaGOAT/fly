@@ -125,6 +125,21 @@ interface CampaignState {
   discoveredLandmarks: string[];
   exploreMode: boolean;
   playerSnapshot: SavedPlayerSnapshot | null;
+  commercialCompletedContinents: ContinentId[];
+}
+
+function isContinentUnlockedForCommercial(id: ContinentId, completed: ContinentId[]): boolean {
+  const idx = CONTINENTS.findIndex((c) => c.id === id);
+  return idx <= 0 || completed.includes(CONTINENTS[idx - 1].id);
+}
+
+function getHighestUnlockedCommercialContinent(completed: ContinentId[]): ContinentId {
+  let best: ContinentId = CONTINENTS[0].id;
+  for (let i = 1; i < CONTINENTS.length; i++) {
+    if (completed.includes(CONTINENTS[i - 1].id)) best = CONTINENTS[i].id;
+    else break;
+  }
+  return best;
 }
 
 function loadCampaign(): CampaignState {
@@ -185,6 +200,9 @@ function loadCampaign(): CampaignState {
                 exploreMode: Boolean(rawSnap.exploreMode),
               }
             : null;
+        const commercialCompletedContinents = Array.isArray(parsed.commercialCompletedContinents)
+          ? parsed.commercialCompletedContinents.filter((id): id is ContinentId => validIds.has(id))
+          : [];
         return {
           activeContinent,
           conquered,
@@ -197,6 +215,7 @@ function loadCampaign(): CampaignState {
           discoveredLandmarks,
           exploreMode: Boolean(parsed.exploreMode),
           playerSnapshot,
+          commercialCompletedContinents,
         };
       }
     }
@@ -212,6 +231,7 @@ function loadCampaign(): CampaignState {
     discoveredLandmarks: [],
     exploreMode: false,
     playerSnapshot: null,
+    commercialCompletedContinents: [],
   };
 }
 
@@ -1076,7 +1096,14 @@ export default function App() {
       let nextRoute: CommercialRouteState;
       let nextDest: (typeof AIRPORTS)[number];
       if (completedCircuit) {
-        const curContIdx = CONTINENTS.findIndex((c) => c.id === activeContinentRef.current);
+        const finishedContId = activeContinentRef.current;
+        setCampaign((prev) => ({
+          ...prev,
+          commercialCompletedContinents: prev.commercialCompletedContinents.includes(finishedContId)
+            ? prev.commercialCompletedContinents
+            : [...prev.commercialCompletedContinents, finishedContId],
+        }));
+        const curContIdx = CONTINENTS.findIndex((c) => c.id === finishedContId);
         const nextCont = CONTINENTS[(curContIdx + 1) % CONTINENTS.length];
         advancesToContinentId = nextCont.id;
         advancesToContinentName = nextCont.name;
@@ -1215,6 +1242,16 @@ export default function App() {
   }, []);
 
   const handleSelectContinent = useCallback((id: ContinentId, explore?: boolean) => {
+    if (
+      commercialModeRef.current &&
+      id !== activeContinentRef.current &&
+      !isContinentUnlockedForCommercial(id, campaignRef.current.commercialCompletedContinents)
+    ) {
+      const targetIdx = CONTINENTS.findIndex((c) => c.id === id);
+      const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous';
+      showCareerBanner(`Complete a full ${prevName} lap in Commercial Mode first!`);
+      return;
+    }
     const actions = actionsRef.current;
     const prevId = activeContinentRef.current;
     const prevSave = actions?.getContinentSaveState();
@@ -1261,10 +1298,14 @@ export default function App() {
     }
     setCrashReason(null);
     setPhase('flying');
-  }, [exploreMode]);
+  }, [exploreMode, showCareerBanner]);
 
   const handleDeployLocation = useCallback(
     (loc: AtlasLocation) => {
+      if (commercialModeRef.current) {
+        showCareerBanner('Finish your current Commercial lap to leave this continent!');
+        return;
+      }
       const actions = actionsRef.current;
       const prevId = activeContinentRef.current;
       const prevSave = actions?.getContinentSaveState();
@@ -1445,7 +1486,13 @@ export default function App() {
     const nextCareer: CareerStats = { ...curCareer, activePlaneId: chosenId };
     syncLoadout(nextCareer);
     setCareer(nextCareer);
-    const activeDef = CONTINENT_MAP[activeContinentRef.current];
+    const completedLaps = campaignRef.current.commercialCompletedContinents;
+    const preferredId = activeContinentRef.current;
+    const startContinentId = isContinentUnlockedForCommercial(preferredId, completedLaps)
+      ? preferredId
+      : getHighestUnlockedCommercialContinent(completedLaps);
+    const activeDef = CONTINENT_MAP[startContinentId];
+    activeContinentRef.current = startContinentId;
     const contAps = CONTINENT_AIRPORTS[activeDef.id] || AIRPORTS;
     const nextRoute = getNextCommercialRoute(contAps[0].id, [], contAps);
     const dest = contAps.find((a) => a.id === nextRoute.destId) || contAps[1] || contAps[0];
@@ -1453,7 +1500,7 @@ export default function App() {
     setCommercialRoute(nextRoute);
     setCommercialMode(true);
     setExploreMode(false);
-    setCampaign((prev) => ({ ...prev, exploreMode: false }));
+    setCampaign((prev) => ({ ...prev, activeContinent: startContinentId, exploreMode: false }));
     setSimState((prev) => ({
       ...prev,
       aircraft: planeDef.airframe,
@@ -1562,6 +1609,7 @@ export default function App() {
       discoveredLandmarks: [],
       exploreMode: false,
       playerSnapshot: null,
+      commercialCompletedContinents: [],
     });
     const def = CONTINENT_MAP.north_america;
     setSimState((prev) => ({ ...prev, weather: def.weather, timeOfDay: def.timeOfDay }));
@@ -2094,6 +2142,8 @@ export default function App() {
           warTier={career.warTier}
           worldSweeps={career.worldSweeps}
           exploreMode={exploreMode}
+          commercialMode={commercialMode}
+          commercialCompletedContinents={campaign.commercialCompletedContinents}
           continentProgress={campaign.continentProgress}
           onSelectContinent={(id, explore) => {
             handleSelectContinent(id, explore);

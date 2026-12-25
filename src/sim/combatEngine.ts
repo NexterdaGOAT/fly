@@ -572,7 +572,7 @@ export class CombatEngine {
       sm.baseRig.runwayGroup.visible = !enabled || isOuterRunway;
     }
     for (const lc of this.lootCrates) {
-      lc.group.visible = !enabled && lc.active;
+      lc.group.visible = lc.active && (!enabled || (lc.alwaysGold && !this.commercialMode));
     }
     if (enabled) {
       for (const p of this.projectiles) this.group.remove(p.mesh);
@@ -637,7 +637,7 @@ export class CombatEngine {
 
     root.add(crate, ring, pillar);
     root.position.set(x, gy + (indoor ? 0.12 : 0.4), z);
-    root.visible = !this.exploreMode;
+    root.visible = !this.exploreMode || (alwaysGold && !this.commercialMode);
     this.group.add(root);
 
     return {
@@ -714,24 +714,16 @@ export class CombatEngine {
       }
     }
 
-    // 3. Guaranteed Gold Supply Crates right along the runway centerline of all 4 outer airports
+    // 3. One guaranteed Gold Supply Crate centered on each outer airport runway (Explore & Battle)
     for (let ai = 1; ai < AIRPORTS.length; ai++) {
       const ap = AIRPORTS[ai];
-      const apRotY = (-ap.headingDeg * Math.PI) / 180;
-      const apSin = Math.sin(apRotY);
-      const apCos = Math.cos(apRotY);
-      const offsets = [-ap.runwayLength * 0.28, 0, ap.runwayLength * 0.28];
-      for (const lz of offsets) {
-        const rx = ap.x + lz * apSin;
-        const rz = ap.z + lz * apCos;
-        out.push({
-          x: rx,
-          z: rz,
-          isJackpot: true,
-          alwaysGold: true,
-          indoor: false,
-        });
-      }
+      out.push({
+        x: ap.x,
+        z: ap.z,
+        isJackpot: true,
+        alwaysGold: true,
+        indoor: false,
+      });
     }
 
     return out;
@@ -2685,10 +2677,10 @@ export class CombatEngine {
       }
     }
 
-    // 6. Step In-World Tactical Loot Crates
+    // 6. Step In-World Tactical Loot Crates (hidden from radar map)
     const lootCrateBlips: Array<{ x: number; z: number; isJackpot: boolean }> = [];
     for (const lc of this.lootCrates) {
-      if (this.exploreMode) {
+      if (this.commercialMode || (this.exploreMode && !lc.alwaysGold)) {
         lc.group.visible = false;
         continue;
       }
@@ -2709,7 +2701,6 @@ export class CombatEngine {
       const basePulse = lc.indoor ? 0.52 : 1;
       const pulse = basePulse * (1 + Math.sin(elapsed * 3.1) * 0.14);
       lc.ring.scale.set(pulse, pulse, 1);
-      lootCrateBlips.push({ x: lc.x, z: lc.z, isJackpot: lc.isJackpot });
 
       if (active) {
         const horizDist = Math.hypot(playerPos.x - lc.x, playerPos.z - lc.z);

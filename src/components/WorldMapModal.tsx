@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Compass, Globe, Plane, RotateCcw, Search, Shield, Swords, X } from 'lucide-react';
+import { Check, Compass, Globe, Lock, Plane, RotateCcw, Search, Shield, Swords, X } from 'lucide-react';
 import {
   CAMPAIGN_ROUTES,
   CONTINENTS,
@@ -18,6 +18,8 @@ interface WorldMapModalProps {
   warTier: number;
   worldSweeps: number;
   exploreMode: boolean;
+  commercialMode?: boolean;
+  commercialCompletedContinents?: ContinentId[];
   continentProgress?: Partial<Record<ContinentId, SavedContinentProgress>>;
   onSelectContinent: (id: ContinentId, explore?: boolean) => void;
   onDeployLocation: (loc: AtlasLocation) => void;
@@ -34,6 +36,8 @@ export function WorldMapModal({
   warTier,
   worldSweeps,
   exploreMode,
+  commercialMode = false,
+  commercialCompletedContinents = [],
   continentProgress,
   onSelectContinent,
   onDeployLocation,
@@ -41,6 +45,11 @@ export function WorldMapModal({
   onClose,
   onResetCampaign,
 }: WorldMapModalProps) {
+  const isCommercialUnlocked = (id: ContinentId) => {
+    if (!commercialMode) return true;
+    const idx = CONTINENTS.findIndex((c) => c.id === id);
+    return idx <= 0 || commercialCompletedContinents.includes(CONTINENTS[idx - 1].id);
+  };
   const [view, setView] = useState<'world' | 'atlas'>('world');
   const [filterKind, setFilterKind] = useState<'all' | 'city' | 'base'>('all');
   const [query, setQuery] = useState('');
@@ -163,30 +172,65 @@ export function WorldMapModal({
                 {CONTINENTS.map((c) => {
                   const won = conquered.includes(c.id);
                   const isActive = c.id === activeContinent;
-                  const fill = won
-                    ? 'rgba(14, 165, 233, 0.36)'
-                    : isActive
-                      ? 'rgba(251, 191, 36, 0.28)'
-                      : 'rgba(220, 38, 38, 0.24)';
-                  const stroke = won ? '#38bdf8' : isActive ? '#fbbf24' : '#f87171';
+                  const unlocked = isCommercialUnlocked(c.id);
+                  const lapDone = commercialCompletedContinents.includes(c.id);
+                  const fill = !unlocked
+                    ? 'rgba(30, 41, 59, 0.55)'
+                    : commercialMode && lapDone
+                      ? 'rgba(16, 185, 129, 0.34)'
+                      : won
+                        ? 'rgba(14, 165, 233, 0.36)'
+                        : isActive
+                          ? 'rgba(251, 191, 36, 0.28)'
+                          : 'rgba(220, 38, 38, 0.24)';
+                  const stroke = !unlocked
+                    ? '#475569'
+                    : commercialMode && lapDone
+                      ? '#34d399'
+                      : won
+                        ? '#38bdf8'
+                        : isActive
+                          ? '#fbbf24'
+                          : '#f87171';
 
                   return (
-                    <g key={c.id} onClick={() => onSelectContinent(c.id)} className="cursor-pointer hover:opacity-95">
+                    <g
+                      key={c.id}
+                      onClick={() => {
+                        if (unlocked) onSelectContinent(c.id);
+                      }}
+                      className={unlocked ? 'cursor-pointer hover:opacity-95' : 'cursor-not-allowed opacity-70'}
+                    >
                       <path d={c.mapPath} fill={fill} stroke={stroke} strokeWidth={isActive ? 3.2 : 1.8} strokeLinejoin="round" />
                       <circle cx={c.mapCenter[0]} cy={c.mapCenter[1]} r={isActive ? 7 : 5} fill={stroke} />
-                      <text x={c.mapCenter[0]} y={c.mapCenter[1] - 12} textAnchor="middle" fill="#f8fafc" fontSize="14" fontWeight="600" fontFamily="Outfit, sans-serif">
+                      <text x={c.mapCenter[0]} y={c.mapCenter[1] - 12} textAnchor="middle" fill={unlocked ? '#f8fafc' : '#94a3b8'} fontSize="14" fontWeight="600" fontFamily="Outfit, sans-serif">
                         {c.name}
                       </text>
-                      <text x={c.mapCenter[0]} y={c.mapCenter[1] + 20} textAnchor="middle" fill={won ? '#7dd3fc' : isActive ? '#fde68a' : '#fca5a5'} fontSize="10" fontFamily="JetBrains Mono, monospace">
-                        {(() => {
-                          const saved = continentProgress?.[c.id];
-                          const held = won
-                            ? TOTAL_BASES
-                            : saved
-                              ? saved.sectors.filter((s) => s.owner === 'ally').length
-                              : 1;
-                          return `${held}/${TOTAL_BASES} BASES · ${won ? 'OWNED' : isActive ? 'ACTIVE' : 'ENEMY'}`;
-                        })()}
+                      <text
+                        x={c.mapCenter[0]}
+                        y={c.mapCenter[1] + 20}
+                        textAnchor="middle"
+                        fill={!unlocked ? '#94a3b8' : commercialMode && lapDone ? '#6ee7b7' : won ? '#7dd3fc' : isActive ? '#fde68a' : '#fca5a5'}
+                        fontSize="10"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {commercialMode
+                          ? !unlocked
+                            ? 'FINISH PREV LAP'
+                            : lapDone
+                              ? 'LAP DONE'
+                              : isActive
+                                ? 'FLYING LAP'
+                                : 'READY'
+                          : (() => {
+                              const saved = continentProgress?.[c.id];
+                              const held = won
+                                ? TOTAL_BASES
+                                : saved
+                                  ? saved.sectors.filter((s) => s.owner === 'ally').length
+                                  : 1;
+                              return `${held}/${TOTAL_BASES} BASES · ${won ? 'OWNED' : isActive ? 'ACTIVE' : 'ENEMY'}`;
+                            })()}
                       </text>
                     </g>
                   );
@@ -209,32 +253,61 @@ export function WorldMapModal({
               )}
 
               <div className="flex flex-col gap-1.5">
-                {CONTINENTS.map((c) => {
+                {CONTINENTS.map((c, idx) => {
                   const won = conquered.includes(c.id);
                   const selected = c.id === activeContinent;
+                  const unlocked = isCommercialUnlocked(c.id);
+                  const lapDone = commercialCompletedContinents.includes(c.id);
+                  const prevName = idx > 0 ? CONTINENTS[idx - 1].name : '';
                   return (
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => onSelectContinent(c.id)}
-                      className={`flex items-center justify-between px-3 py-1.5 rounded-lg border text-left cursor-pointer ${
-                        selected ? 'border-sky-400 bg-sky-500/15 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+                      disabled={!unlocked}
+                      onClick={() => {
+                        if (unlocked) onSelectContinent(c.id);
+                      }}
+                      title={!unlocked ? `Complete the ${prevName} lap in Commercial Mode first` : undefined}
+                      className={`flex items-center justify-between px-3 py-1.5 rounded-lg border text-left ${
+                        !unlocked
+                          ? 'border-white/5 bg-white/[0.02] text-slate-500 cursor-not-allowed'
+                          : selected
+                            ? 'border-sky-400 bg-sky-500/15 text-white cursor-pointer'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:text-white cursor-pointer'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        {won ? <Check className="w-3.5 h-3.5 text-sky-400" /> : selected ? <Swords className="w-3.5 h-3.5 text-amber-300" /> : <Shield className="w-3.5 h-3.5 text-red-400" />}
+                        {!unlocked ? (
+                          <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        ) : commercialMode && lapDone ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : won ? (
+                          <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        ) : selected ? (
+                          <Swords className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        ) : (
+                          <Shield className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                        )}
                         <span className="text-xs font-semibold truncate">{c.name}</span>
                       </div>
-                      <span className="font-mono-num text-[10px] text-amber-300/90 ml-2 shrink-0">
-                        {(() => {
-                          const saved = continentProgress?.[c.id];
-                          const held = won
-                            ? TOTAL_BASES
-                            : saved
-                              ? saved.sectors.filter((s) => s.owner === 'ally').length
-                              : 1;
-                          return `T${c.aiProfile.tier} · ${held}/${TOTAL_BASES}`;
-                        })()}
+                      <span className={`font-mono-num text-[10px] ml-2 shrink-0 ${!unlocked ? 'text-slate-500' : commercialMode && lapDone ? 'text-emerald-300' : 'text-amber-300/90'}`}>
+                        {commercialMode
+                          ? !unlocked
+                            ? 'LOCKED'
+                            : lapDone
+                              ? 'LAP DONE'
+                              : selected
+                                ? 'ACTIVE'
+                                : 'OPEN'
+                          : (() => {
+                              const saved = continentProgress?.[c.id];
+                              const held = won
+                                ? TOTAL_BASES
+                                : saved
+                                  ? saved.sectors.filter((s) => s.owner === 'ally').length
+                                  : 1;
+                              return `T${c.aiProfile.tier} · ${held}/${TOTAL_BASES}`;
+                            })()}
                       </span>
                     </button>
                   );

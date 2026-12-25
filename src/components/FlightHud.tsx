@@ -786,21 +786,6 @@ export function FlightHud({
                     fill={b.faction === 'ally' ? '#60a5fa' : '#f87171'}
                   />
                 ))}
-
-                {/* Tactical Loot Crates */}
-                {c.lootCrateBlips.map((lc, i) => (
-                  <g key={`lc_${i}`} transform={`translate(${lc.x}, ${lc.z}) rotate(45)`}>
-                    <rect
-                      x={lc.isJackpot ? -135 : -105}
-                      y={lc.isJackpot ? -135 : -105}
-                      width={lc.isJackpot ? 270 : 210}
-                      height={lc.isJackpot ? 270 : 210}
-                      fill={lc.isJackpot ? '#fbbf24' : '#34d399'}
-                      stroke="#09111c"
-                      strokeWidth="36"
-                    />
-                  </g>
-                ))}
               </>
             )}
 

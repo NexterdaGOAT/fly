@@ -399,7 +399,7 @@ export function ArmoryModal({
               </div>
 
               <div className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-300">
-                <strong className="text-white">Field Supply Tip:</strong> Supply crates spawn inside bunkers, hangars, terminals, cabins, houses, barns, domes, and city lobbies (shown as green or rare gold diamonds on your radar). Walk or drive inside to collect bandages, ammo, and fuel for your planes and tanks.
+                <strong className="text-white">Field Supply Tip:</strong> Supply crates are hidden from the map — check bunkers, hangars, terminals, cabins, houses, barns, domes, city lobbies, and outer airport runways (one gold crate each in Explore &amp; Battle Mode) to collect bandages, ammo, and fuel.
               </div>
             </div>
           )}
