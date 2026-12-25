@@ -32,6 +32,8 @@ interface MenuOverlayProps {
   commercialMissingLabel?: string | null;
   commercialLockBadge?: string | null;
   onStartCommercial: () => void;
+  activeUsername: string | null;
+  onOpenAccount: () => void;
 }
 
 const TIME_PRESETS = [
@@ -65,6 +67,8 @@ export function MenuOverlay({
   commercialMissingLabel,
   commercialLockBadge,
   onStartCommercial,
+  activeUsername,
+  onOpenAccount,
 }: MenuOverlayProps) {
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
   const featuredPlanes = [
@@ -101,7 +105,21 @@ export function MenuOverlay({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+              activeUsername
+                ? 'border-sky-400/60 text-sky-100 hover:bg-sky-500/20'
+                : 'border-white/20 text-slate-200 hover:bg-white/10'
+            }`}
+            style={{ background: 'rgba(10, 18, 28, 0.84)' }}
+            title="Optional username & password login (local profile)"
+          >
+            <User className="w-4 h-4 text-sky-300" />
+            <span>{activeUsername ? `@${activeUsername}` : 'Sign In'}</span>
+          </button>
           <button
             type="button"
             onClick={() => onOpenArmory('planes')}

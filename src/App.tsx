@@ -6,7 +6,16 @@ import { ControlDock } from './components/ControlDock';
 import { MenuOverlay } from './components/MenuOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { ArmoryModal, type HQTab } from './components/ArmoryModal';
+import { AccountModal } from './components/AccountModal';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
+import {
+  createLocalAccount,
+  getActiveLocalUser,
+  getLocalAccountNames,
+  saveLocalAccountData,
+  signInLocalAccount,
+  signOutLocalAccount,
+} from './sim/localAuth';
 import {
   AIRCRAFT_SPECS,
   WEATHER_PRESETS,
@@ -363,6 +372,10 @@ export default function App() {
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [armoryOpen, setArmoryOpen] = useState(false);
   const [armoryTab, setArmoryTab] = useState<HQTab>('planes');
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [activeUsername, setActiveUsername] = useState<string | null>(() => getActiveLocalUser());
+  const activeUsernameRef = useRef<string | null>(activeUsername);
+  activeUsernameRef.current = activeUsername;
   const [exploreMode, setExploreMode] = useState<boolean>(() => campaign.exploreMode);
   const [commercialMode, setCommercialMode] = useState(false);
   const [commercialRoute, setCommercialRoute] = useState<CommercialRouteState>(() =>
@@ -444,10 +457,19 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(campaign));
+      if (activeUsernameRef.current) {
+        saveLocalAccountData(activeUsernameRef.current, careerRef.current, campaign);
+      }
     } catch {
       // ignore storage errors
     }
   }, [campaign]);
+
+  useEffect(() => {
+    if (activeUsername) {
+      saveLocalAccountData(activeUsername, career, campaign);
+    }
+  }, [activeUsername, career, campaign]);
 
   const saveProgressNow = useCallback((includePlayerSnap = true) => {
     const actions = actionsRef.current;
@@ -472,6 +494,9 @@ export default function App() {
     try {
       localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(nextCampaign));
       localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify(careerRef.current));
+      if (activeUsernameRef.current) {
+        saveLocalAccountData(activeUsernameRef.current, careerRef.current, nextCampaign);
+      }
     } catch {
       // ignore storage errors
     }
@@ -1552,6 +1577,8 @@ export default function App() {
           commercialMissingLabel={commercialMissingLabel}
           commercialLockBadge={commercialLockBadge}
           onStartCommercial={handleStartCommercial}
+          activeUsername={activeUsername}
+          onOpenAccount={() => setAccountModalOpen(true)}
         />
       )}
 
@@ -2093,6 +2120,53 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {accountModalOpen && (
+        <AccountModal
+          activeUsername={activeUsername}
+          knownUsernames={getLocalAccountNames()}
+          onSignIn={async (username, password) => {
+            const res = await signInLocalAccount<CareerStats, CampaignState>(username, password);
+            if (!res.ok) return res.error;
+            setActiveUsername(res.username);
+            if (res.data?.career) {
+              setCareer(res.data.career);
+              careerRef.current = res.data.career;
+              syncLoadout(res.data.career);
+              try {
+                localStorage.setItem(CAREER_STORAGE_KEY, JSON.stringify(res.data.career));
+              } catch {
+                // ignore
+              }
+            }
+            if (res.data?.campaign) {
+              setCampaign(res.data.campaign);
+              campaignRef.current = res.data.campaign;
+              setExploreMode(Boolean(res.data.campaign.exploreMode));
+              try {
+                localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(res.data.campaign));
+              } catch {
+                // ignore
+              }
+            }
+            showCareerBanner(`Signed in as @${res.username}`);
+            return null;
+          }}
+          onCreateAccount={async (username, password) => {
+            const res = await createLocalAccount(username, password, careerRef.current, campaignRef.current);
+            if (!res.ok) return res.error;
+            setActiveUsername(res.username);
+            showCareerBanner(`Account created · @${res.username}`);
+            return null;
+          }}
+          onSignOut={() => {
+            signOutLocalAccount();
+            setActiveUsername(null);
+            showCareerBanner('Signed out — playing as Guest');
+          }}
+          onClose={() => setAccountModalOpen(false)}
+        />
       )}
     </div>
   );
