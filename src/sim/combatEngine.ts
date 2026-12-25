@@ -24,7 +24,7 @@ import {
   type CombatJetRig,
   type SoldierRig,
 } from './combatModels';
-import { WATER_LEVEL, getBuildingCrateSpots, isNearAnyAirport } from './worldData';
+import { AIRPORTS, WATER_LEVEL, getBuildingCrateSpots, isNearAnyAirport } from './worldData';
 import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
@@ -201,6 +201,7 @@ export class CombatEngine {
     active: boolean;
     respawnTimer: number;
     isJackpot: boolean;
+    alwaysGold: boolean;
     isTempDrop: boolean;
     indoor: boolean;
   }> = [];
@@ -592,7 +593,7 @@ export class CombatEngine {
     lc.pillar.material = isJackpot ? this.crateJackpotPillarMat : this.crateStdPillarMat;
   }
 
-  private createLootCrateEntry(x: number, z: number, isJackpot: boolean, isTempDrop = false, indoor = false, floorY?: number) {
+  private createLootCrateEntry(x: number, z: number, isJackpot: boolean, isTempDrop = false, indoor = false, floorY?: number, alwaysGold = false) {
     const gy = floorY !== undefined ? floorY : Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
     const root = new THREE.Group();
     const crate = new THREE.Group();
@@ -645,13 +646,14 @@ export class CombatEngine {
       active: true,
       respawnTimer: 0,
       isJackpot,
+      alwaysGold,
       isTempDrop,
       indoor,
     };
   }
 
-  private getDefaultCrateCoords(): Array<{ x: number; z: number; y?: number; isJackpot: boolean; indoor: boolean }> {
-    const out: Array<{ x: number; z: number; y?: number; isJackpot: boolean; indoor: boolean }> = [];
+  private getDefaultCrateCoords(): Array<{ x: number; z: number; y?: number; isJackpot: boolean; alwaysGold?: boolean; indoor: boolean }> {
+    const out: Array<{ x: number; z: number; y?: number; isJackpot: boolean; alwaysGold?: boolean; indoor: boolean }> = [];
     const rollGold = () => Math.random() < this.goldCrateChance;
 
     // 1. Inside Military Base Command Bunkers (offset +3.5m right of the tactical desk)
@@ -701,13 +703,33 @@ export class CombatEngine {
       }
     }
 
+    // 3. Guaranteed Gold Supply Crates right along the runway centerline of the 2 outer airports (KBAY & KMNT)
+    for (const ap of AIRPORTS) {
+      if (ap.id === 'kslv') continue;
+      const apRotY = (-ap.headingDeg * Math.PI) / 180;
+      const apSin = Math.sin(apRotY);
+      const apCos = Math.cos(apRotY);
+      const offsets = [-ap.runwayLength * 0.28, 0, ap.runwayLength * 0.28];
+      for (const lz of offsets) {
+        const rx = ap.x + lz * apSin;
+        const rz = ap.z + lz * apCos;
+        out.push({
+          x: rx,
+          z: rz,
+          isJackpot: true,
+          alwaysGold: true,
+          indoor: false,
+        });
+      }
+    }
+
     return out;
   }
 
   private initLootCrates(): void {
     const coords = this.getDefaultCrateCoords();
     for (const c of coords) {
-      this.lootCrates.push(this.createLootCrateEntry(c.x, c.z, c.isJackpot, false, c.indoor, c.y));
+      this.lootCrates.push(this.createLootCrateEntry(c.x, c.z, c.isJackpot, false, c.indoor, c.y, Boolean(c.alwaysGold)));
     }
   }
 
@@ -2664,7 +2686,7 @@ export class CombatEngine {
           lc.respawnTimer -= clampedDt;
           if (lc.respawnTimer <= 0) {
             lc.active = true;
-            this.applyCrateRarityMaterials(lc, Math.random() < this.goldCrateChance);
+            this.applyCrateRarityMaterials(lc, lc.alwaysGold || Math.random() < this.goldCrateChance);
             lc.group.visible = true;
           }
         }
