@@ -155,7 +155,7 @@ export function FlightHud({
           const orderedStops = [AIRPORTS[0], AIRPORTS[1], AIRPORTS[2]].filter(Boolean);
           return (
             <div
-              className="rounded-lg border border-sky-400/50 px-2.5 sm:px-3.5 py-1 sm:py-1.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm max-w-full"
+              className="rounded-lg border border-sky-400/50 px-2.5 sm:px-3.5 py-1 sm:py-1.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg max-w-full"
               style={{ background: 'rgba(8, 22, 38, 0.88)' }}
             >
               <div className="flex items-center gap-1">
@@ -822,7 +822,7 @@ export function FlightHud({
       {/* Touch-only Compact Bottom-Center Telemetry Pill (keeps iPhone 17 landscape & portrait 100% clear of thumbsticks) */}
       {isTouch ? (
         <div
-          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(14px,env(safe-area-inset-bottom))] bottom-[calc(max(18px,env(safe-area-inset-bottom))+166px)] rounded-xl border border-white/15 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg backdrop-blur-sm"
+          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(14px,env(safe-area-inset-bottom))] bottom-[calc(max(18px,env(safe-area-inset-bottom))+166px)] rounded-xl border border-white/15 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg"
           style={{ background: 'rgba(10, 18, 28, 0.8)' }}
         >
           <span className="font-semibold text-white">

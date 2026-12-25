@@ -409,6 +409,25 @@ export function buildMilitaryBase(
   const postGeo = track(new THREE.BoxGeometry(0.28, 1.9, 0.28));
   const duckGeo = track(new THREE.BoxGeometry(3.2, 0.14, 1.1));
   const stakeGeo = track(new THREE.CylinderGeometry(0.08, 0.1, 1.65, 5));
+  const wireStrandGeo = track(new THREE.BoxGeometry(0.12, 0.12, 6.6));
+
+  const bagMatrices: THREE.Matrix4[] = [];
+  const postMatrices: THREE.Matrix4[] = [];
+  const duckMatrices: THREE.Matrix4[] = [];
+  const stakeMatrices: THREE.Matrix4[] = [];
+  const strandMatrices: THREE.Matrix4[] = [];
+  const _tMat = new THREE.Matrix4();
+  const _tPos = new THREE.Vector3();
+  const _tQuat = new THREE.Quaternion();
+  const _tEuler = new THREE.Euler();
+  const _tScale = new THREE.Vector3(1, 1, 1);
+  const pushInst = (list: THREE.Matrix4[], px: number, py: number, pz: number, rx = 0, ry = 0, rz = 0) => {
+    _tPos.set(px, py, pz);
+    _tEuler.set(rx, ry, rz);
+    _tQuat.setFromEuler(_tEuler);
+    _tMat.compose(_tPos, _tQuat, _tScale);
+    list.push(_tMat.clone());
+  };
 
   const buildTrenchBay = (zStart: number, zEnd: number, bayX: number) => {
     const len = Math.abs(zEnd - zStart);
@@ -434,17 +453,18 @@ export function buildMilitaryBase(
       const bagCount = Math.floor(len / bagStep);
       for (let i = 0; i < bagCount; i++) {
         const bz = zStart + 1.4 + i * bagStep;
-        // Leave firing notches every 4th outer bag
         const skipTop = side === -1 && i % 4 === 2;
-        const b1 = new THREE.Mesh(bagGeo, sandbagMat);
-        b1.position.set(bayX + side * (bayHalfW + 0.95), 1.56, bz);
-        b1.castShadow = true;
-        runwayGroup.add(b1);
+        pushInst(bagMatrices, bayX + side * (bayHalfW + 0.95), 1.56, bz);
         if (!skipTop && side === -1) {
-          const b2 = new THREE.Mesh(bagGeo, sandbagMat);
-          b2.position.set(bayX + side * (bayHalfW + 1.05), 2.02, bz + 0.25);
-          b2.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.08;
-          runwayGroup.add(b2);
+          pushInst(
+            bagMatrices,
+            bayX + side * (bayHalfW + 1.05),
+            2.02,
+            bz + 0.25,
+            0,
+            (i % 2 === 0 ? 1 : -1) * 0.08,
+            0
+          );
         }
       }
 
@@ -453,9 +473,7 @@ export function buildMilitaryBase(
       for (let p = 0; p <= postCount; p++) {
         const pz = zStart + 0.6 + p * 6;
         if (pz > zEnd - 0.4) break;
-        const post = new THREE.Mesh(postGeo, timberMat);
-        post.position.set(bayX + side * (bayHalfW + 0.14), 0.9, pz);
-        runwayGroup.add(post);
+        pushInst(postMatrices, bayX + side * (bayHalfW + 0.14), 0.9, pz);
       }
 
       // Solid rotated wall collider (waist-to-chest height cover so players walk freely inside the bay!)
@@ -466,10 +484,7 @@ export function buildMilitaryBase(
     const duckCount = Math.floor(len / 2.2);
     for (let d = 0; d < duckCount; d++) {
       const dz = zStart + 1.1 + d * 2.2;
-      const plank = new THREE.Mesh(duckGeo, timberMat);
-      plank.position.set(bayX, 0.02, dz);
-      plank.receiveShadow = true;
-      runwayGroup.add(plank);
+      pushInst(duckMatrices, bayX, 0.02, dz);
     }
 
     // Ammunition crates & tactical gear tucked beside firing line
@@ -482,20 +497,35 @@ export function buildMilitaryBase(
     // Coiled barbed-wire stake barrier running parallel outside the enemy-facing parapet
     for (let wz = zStart + 1; wz <= zEnd - 1; wz += 6.5) {
       for (const tilt of [-0.45, 0.45]) {
-        const stake = new THREE.Mesh(stakeGeo, wireMat);
-        stake.position.set(bayX - 8.6, 0.72, wz);
-        stake.rotation.z = tilt;
-        runwayGroup.add(stake);
+        pushInst(stakeMatrices, bayX - 8.6, 0.72, wz, 0, 0, tilt);
       }
-      const strand = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.12, 6.6)), wireMat);
-      strand.position.set(bayX - 8.6, 1.05, wz + 3.2);
-      runwayGroup.add(strand);
+      pushInst(strandMatrices, bayX - 8.6, 1.05, wz + 3.2);
     }
   };
 
   // North & South fortified trench bays with a sheltered command entrance gap at center (z = -10..+10)
   buildTrenchBay(-76, -10, trenchCenterX);
   buildTrenchBay(10, 76, trenchCenterX);
+
+  const flushInst = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    mats: THREE.Matrix4[],
+    receiveShadow = false
+  ) => {
+    if (mats.length === 0) return;
+    const im = new THREE.InstancedMesh(geo, mat, mats.length);
+    for (let i = 0; i < mats.length; i++) im.setMatrixAt(i, mats[i]);
+    im.instanceMatrix.needsUpdate = true;
+    im.receiveShadow = receiveShadow;
+    im.castShadow = false;
+    runwayGroup.add(im);
+  };
+  flushInst(bagGeo, sandbagMat, bagMatrices, false);
+  flushInst(postGeo, timberMat, postMatrices, false);
+  flushInst(duckGeo, timberMat, duckMatrices, true);
+  flushInst(stakeGeo, wireMat, stakeMatrices, false);
+  flushInst(wireStrandGeo, wireMat, strandMatrices, false);
 
   // Two covered overhead dugout bunker roofs at the outer ends with timber support posts & warm amber lanterns
   const dugoutPostGeo = track(new THREE.BoxGeometry(0.42, 2.95, 0.42));

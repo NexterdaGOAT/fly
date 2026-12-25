@@ -457,18 +457,17 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(campaign));
-      if (activeUsernameRef.current) {
-        saveLocalAccountData(activeUsernameRef.current, careerRef.current, campaign);
-      }
     } catch {
       // ignore storage errors
     }
   }, [campaign]);
 
   useEffect(() => {
-    if (activeUsername) {
-      saveLocalAccountData(activeUsername, career, campaign);
-    }
+    if (!activeUsername) return;
+    const t = window.setTimeout(() => {
+      saveLocalAccountData(activeUsername, careerRef.current, campaignRef.current);
+    }, 450);
+    return () => window.clearTimeout(t);
   }, [activeUsername, career, campaign]);
 
   const saveProgressNow = useCallback((includePlayerSnap = true) => {

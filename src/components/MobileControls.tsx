@@ -120,7 +120,7 @@ export function MobileControls({
       {/* Left Thumbstick + Quick Air/Car/Foot Mode Pills */}
       <div className="pointer-events-auto flex flex-col items-start gap-2 touch-none">
         <div
-          className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5 backdrop-blur-sm"
+          className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5"
           style={{ background: 'rgba(10, 18, 28, 0.76)' }}
         >
           {(
@@ -171,7 +171,7 @@ export function MobileControls({
             e.stopPropagation();
             resetStick();
           }}
-          className="relative w-28 h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full border-2 border-white/25 touch-none flex items-center justify-center backdrop-blur-[2px]"
+          className="relative w-28 h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full border-2 border-white/25 touch-none flex items-center justify-center"
           style={{ background: 'rgba(10, 18, 28, 0.44)' }}
         >
           <div className="absolute w-10 h-10 rounded-full border border-white/15" />

@@ -188,10 +188,16 @@ export function FlightViewport({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const isCoarsePointer =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.25 : 1.5)
+    );
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(renderer.domElement);
 
     const handleContextLost = (e: Event) => {
@@ -1384,36 +1390,38 @@ export function FlightViewport({
         commBeaconGroup.visible = false;
       }
 
-      let nearestLm: string | null = null;
-      let nearestLmDist = Infinity;
-      let discoveredCount = 0;
-      const exploreLandmarks: Array<{ name: string; x: number; z: number; discovered: boolean }> = [];
-      for (const be of beaconEntries) {
-        const d = Math.hypot(activePlayerPos.x - be.x, activePlayerPos.z - be.z);
-        if (isExplore && isActive && d < 165 && !discoveredLandmarks.has(be.name)) {
-          discoveredLandmarks.add(be.name);
-          audio.playMedalChime();
-          landmarkCbRef.current?.(be.name);
+      if (isExplore) {
+        let nearestLm: string | null = null;
+        let nearestLmDist = Infinity;
+        let discoveredCount = 0;
+        const exploreLandmarks: Array<{ name: string; x: number; z: number; discovered: boolean }> = [];
+        for (const be of beaconEntries) {
+          const d = Math.hypot(activePlayerPos.x - be.x, activePlayerPos.z - be.z);
+          if (isActive && d < 165 && !discoveredLandmarks.has(be.name)) {
+            discoveredLandmarks.add(be.name);
+            audio.playMedalChime();
+            landmarkCbRef.current?.(be.name);
+          }
+          const disc = discoveredLandmarks.has(be.name);
+          if (disc) discoveredCount++;
+          be.pillar.visible = !disc;
+          be.ring.visible = !disc;
+          if (be.ring.visible) {
+            const pulse = 1 + Math.sin(elapsed * 3.2) * 0.1;
+            be.ring.scale.set(pulse, pulse, 1);
+          }
+          exploreLandmarks.push({ name: be.name, x: be.x, z: be.z, discovered: disc });
+          if (d < nearestLmDist) {
+            nearestLmDist = d;
+            nearestLm = `${be.name} (${Math.round(d)}m)${disc ? ' ✓' : ''}`;
+          }
         }
-        const disc = discoveredLandmarks.has(be.name);
-        if (disc) discoveredCount++;
-        be.pillar.visible = isExplore && !disc;
-        be.ring.visible = isExplore && !disc;
-        if (be.ring.visible) {
-          const pulse = 1 + Math.sin(elapsed * 3.2) * 0.1;
-          be.ring.scale.set(pulse, pulse, 1);
-        }
-        exploreLandmarks.push({ name: be.name, x: be.x, z: be.z, discovered: disc });
-        if (d < nearestLmDist) {
-          nearestLmDist = d;
-          nearestLm = `${be.name} (${Math.round(d)}m)${disc ? ' ✓' : ''}`;
-        }
+        combatStep.telemetry.nearestLandmark = nearestLm;
+        combatStep.telemetry.exploreLandmarks = exploreLandmarks;
+        combatStep.telemetry.discoveredCount = discoveredCount;
       }
-      combatStep.telemetry.nearestLandmark = nearestLm;
-      combatStep.telemetry.exploreLandmarks = exploreLandmarks;
-      combatStep.telemetry.discoveredCount = discoveredCount;
 
-      if (elapsed - lastTelemetryTime > 0.065) {
+      if (elapsed - lastTelemetryTime > 0.1) {
         lastTelemetryTime = elapsed;
         const tel = physics.getTelemetry(sim.weather);
         tel.braking = brake;

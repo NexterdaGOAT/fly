@@ -297,8 +297,8 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
   sunLight.position.set(1200, 1800, -1000);
   sunLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.mapSize.width = 1024;
+    sunLight.shadow.mapSize.height = 1024;
     const d = 80;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
