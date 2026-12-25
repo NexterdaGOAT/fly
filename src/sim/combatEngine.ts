@@ -40,6 +40,7 @@ import {
   type WeaponDef,
 } from './arsenal';
 import {
+  addBoxCollider,
   clearColliderGroup,
   getSurfaceHeight,
   resolveGroundCollision,
@@ -1262,12 +1263,53 @@ export class CombatEngine {
     this.footSpeed = 0;
   }
 
+  private syncParkedColliders(): void {
+    clearColliderGroup('parked');
+    if (this.hasParkedCar && this.mode !== 'car') {
+      addBoxCollider(
+        'parked',
+        this.carPos.x,
+        this.carPos.z,
+        this.carPos.y - 0.8,
+        this.carPos.y + 3.1,
+        3.9,
+        6.8,
+        this.carYaw,
+        'Parked Tank'
+      );
+    }
+    if (this.hasParkedPlane && this.mode !== 'air') {
+      const v = this.eqPlane.visualId;
+      const isHeavyAirliner = v === 'horizon_737' || v === 'a350_turkish' || v === 'ac130_spectre';
+      const isB2 = v === 'b2_spirit';
+      const py = this.parkedPlanePos.y;
+      const sinY = Math.sin(this.parkedPlaneYaw);
+      const cosY = Math.cos(this.parkedPlaneYaw);
+      const addPlaneBox = (localZ: number, width: number, depth: number, minOffY: number, maxOffY: number) => {
+        const wx = this.parkedPlanePos.x + localZ * sinY;
+        const wz = this.parkedPlanePos.z + localZ * cosY;
+        addBoxCollider('parked', wx, wz, py + minOffY, py + maxOffY, width, depth, this.parkedPlaneYaw, 'Parked Plane');
+      };
+      if (isHeavyAirliner) {
+        addPlaneBox(-0.3, 3.6, 29.0, -3.2, 5.4);
+        addPlaneBox(1.8, v === 'a350_turkish' ? 32.0 : 29.5, 6.2, -2.8, 2.4);
+        addPlaneBox(12.2, 12.2, 3.2, -2.8, 3.2);
+      } else if (isB2) {
+        addPlaneBox(0.5, 24.0, 9.5, -2.4, 3.0);
+      } else {
+        addPlaneBox(0, 2.8, 15.0, -2.4, 3.6);
+        addPlaneBox(1.2, 12.2, 4.4, -2.4, 2.2);
+      }
+    }
+  }
+
   private resetParkedAndChuteState(): void {
     this.isParachuting = false;
     this.parachuteRig.visible = false;
     this.parachuteCanopy.rotation.set(0, 0, 0);
     this.hasParkedPlane = false;
     this.hasParkedCar = false;
+    this.syncParkedColliders();
   }
 
   public isInAlliedBaseOrAirport(x: number, z: number): boolean {
@@ -1317,6 +1359,7 @@ export class CombatEngine {
           this.footRig.root.position.copy(this.footPos);
           this.footRig.root.rotation.y = this.footYaw;
           this.footRig.root.visible = true;
+          this.syncParkedColliders();
           const msg = this.exploreMode
             ? 'Chute deployed! Steer with WASD / stick.'
             : 'Chute deployed! Steer down · Get a new plane at any allied base.';
@@ -1325,17 +1368,22 @@ export class CombatEngine {
           return { allowed: true, parachuted: true, message: msg };
         }
 
-        // Landed plane exit: park plane visibly right where it landed
+        // Landed plane exit: park plane visibly right where it landed (clear of wings/engines)
         this.hasParkedPlane = true;
         this.parkedPlanePos.copy(aircraftPos);
         this.parkedPlaneYaw = airYaw;
         this.mode = 'foot';
         this.isParachuting = false;
         this.parachuteRig.visible = false;
-        const sideX = Math.cos(airYaw) * 11;
-        const sideZ = -Math.sin(airYaw) * 11;
+        const v = this.eqPlane.visualId;
+        const isHeavy = v === 'horizon_737' || v === 'a350_turkish' || v === 'ac130_spectre';
+        const fwdOff = isHeavy ? 7.5 : 0;
+        const sideDist = isHeavy ? 6.5 : 11;
+        const sideX = Math.cos(airYaw) * sideDist - Math.sin(airYaw) * fwdOff;
+        const sideZ = -Math.sin(airYaw) * sideDist - Math.cos(airYaw) * fwdOff;
         const fx = THREE.MathUtils.clamp(aircraftPos.x + sideX, -6400, 6400);
         const fz = THREE.MathUtils.clamp(aircraftPos.z + sideZ, -6400, 6400);
+        this.syncParkedColliders();
         const fCol = resolveGroundCollision(fx, groundAtPlane, fz, 0.9, 1.9, this.exploreMode);
         this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
         this.footVelY = 0;
@@ -1362,6 +1410,7 @@ export class CombatEngine {
       const fx = THREE.MathUtils.clamp(this.carPos.x + sideX, -6400, 6400);
       const fz = THREE.MathUtils.clamp(this.carPos.z + sideZ, -6400, 6400);
       const gy = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fx, fz));
+      this.syncParkedColliders();
       const fCol = resolveGroundCollision(fx, gy, fz, 0.9, 1.9, this.exploreMode);
       this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
       this.footVelY = 0;
@@ -1412,13 +1461,24 @@ export class CombatEngine {
         } else {
           this.hasParkedPlane = false;
         }
-        this.resetGroundPositionsNear(aircraftPos.x + Math.cos(airYaw) * 16, aircraftPos.z - Math.sin(airYaw) * 16, airYaw);
+        const v = this.eqPlane.visualId;
+        const isHeavy = v === 'horizon_737' || v === 'a350_turkish' || v === 'ac130_spectre';
+        const fwdOff = isHeavy ? 12.5 : 0;
+        const sideOff = isHeavy ? 13.5 : 17;
+        this.mode = 'car';
+        this.syncParkedColliders();
+        this.resetGroundPositionsNear(
+          aircraftPos.x + Math.cos(airYaw) * sideOff - Math.sin(airYaw) * fwdOff,
+          aircraftPos.z - Math.sin(airYaw) * sideOff - Math.cos(airYaw) * fwdOff,
+          airYaw
+        );
       }
 
       this.mode = 'car';
       this.isParachuting = false;
       this.parachuteRig.visible = false;
       this.hasParkedCar = true;
+      this.syncParkedColliders();
       this.refreshGearStats(false);
       this.ammo = this.maxAmmo;
       if (!boardedParkedTank) {
@@ -1453,6 +1513,7 @@ export class CombatEngine {
     this.isParachuting = false;
     this.parachuteRig.visible = false;
     this.hasParkedPlane = false;
+    this.syncParkedColliders();
     this.refreshGearStats(false);
     this.ammo = this.maxAmmo;
     if (!nearParkedPlane) {
@@ -1492,6 +1553,7 @@ export class CombatEngine {
 
     this.carRig.root.visible = nextMode === 'car' || (nextMode === 'foot' && this.hasParkedCar);
     this.footRig.root.visible = nextMode === 'foot';
+    this.syncParkedColliders();
   }
 
   public getPlayerPosition(aircraftPos: THREE.Vector3): THREE.Vector3 {
@@ -2716,6 +2778,7 @@ export class CombatEngine {
   }
 
   public dispose(): void {
+    clearColliderGroup('parked');
     this.carRig.dispose();
     this.footRig.dispose();
     for (const sm of this.sectorMeshes) {

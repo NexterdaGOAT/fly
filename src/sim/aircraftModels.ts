@@ -1378,31 +1378,211 @@ export function buildAircraftModel(
     }
 
     const engOffsets = isGunship ? [-9.2, -5.2, 5.2, 9.2] : isTurkishA350 ? [-5.5, 5.5] : [-5.2, 5.2];
-    for (const ex of engOffsets) {
-      const eng = new THREE.Group();
-      // Wide intake faces forward (-Z), narrower exhaust faces rear (+Z)
-      const engRFront = isGunship ? 0.6 : isTurkishA350 ? 1.12 : 0.96;
-      const engRRear = isGunship ? 0.65 : isTurkishA350 ? 1.24 : 1.08;
-      const engLen = isGunship ? 3.2 : isTurkishA350 ? 4.1 : 3.6;
-      const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(engRFront, engRRear, engLen, 18)).rotateX(Math.PI / 2), whiteMat);
-      eng.add(cowl);
-      const lip = new THREE.Mesh(track(new THREE.TorusGeometry(engRRear - 0.04, 0.11, 8, 18)), chromeMat);
-      lip.position.z = -engLen * 0.49;
-      eng.add(lip);
-      const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(0.34, 1.1, 2.3)), wingMat);
-      pylon.position.set(0, isGunship ? 0.52 : 1.05, 0.35);
-      eng.add(pylon);
-      const fan = new THREE.Group();
-      fan.position.z = -engLen * 0.42;
-      for (let b = 0; b < (isTurkishA350 ? 8 : 6); b++) {
-        const blade = new THREE.Mesh(track(new THREE.BoxGeometry(isGunship ? 1.1 : engRFront * 1.92, 0.14, 0.06)), darkMetalMat);
-        blade.rotation.z = (b / (isTurkishA350 ? 8 : 6)) * Math.PI;
-        fan.add(blade);
+    if (isGunship) {
+      for (const ex of engOffsets) {
+        const eng = new THREE.Group();
+        const cowl = new THREE.Mesh(track(new THREE.CylinderGeometry(0.6, 0.65, 3.2, 18)).rotateX(Math.PI / 2), whiteMat);
+        eng.add(cowl);
+        const lip = new THREE.Mesh(track(new THREE.TorusGeometry(0.58, 0.09, 8, 18)), chromeMat);
+        lip.position.z = -1.56;
+        eng.add(lip);
+        const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(0.34, 1.1, 2.3)), wingMat);
+        pylon.position.set(0, 0.52, 0.35);
+        eng.add(pylon);
+        const fan = new THREE.Group();
+        fan.position.z = -1.35;
+        for (let b = 0; b < 6; b++) {
+          const blade = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 0.14, 0.06)), darkMetalMat);
+          blade.rotation.z = (b / 6) * Math.PI;
+          fan.add(blade);
+        }
+        eng.add(fan);
+        fanGroups.push(fan);
+        eng.position.set(ex, 0.55, -1.6);
+        bodyGroup.add(eng);
       }
-      eng.add(fan);
-      fanGroups.push(fan);
-      eng.position.set(ex, isGunship ? 0.55 : isTurkishA350 ? -1.62 : -1.55, isGunship ? -1.6 : -0.95);
-      bodyGroup.add(eng);
+    } else {
+      // Sculpted high-bypass turbofans (Trent XWB on Turkish Voyager / LEAP-1B on Horizon 737)
+      const engLen = isTurkishA350 ? 4.35 : 3.72;
+      const halfL = engLen * 0.5;
+      const rIntake = isTurkishA350 ? 1.12 : 0.94;
+      const rMax = isTurkishA350 ? 1.26 : 1.07;
+      const rExit = isTurkishA350 ? 0.94 : 0.8;
+
+      const intakeMat = track(new THREE.MeshStandardMaterial({ color: 0x161b24, roughness: 0.82, metalness: 0.25, side: THREE.DoubleSide }));
+      const coreNozzleMat = track(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.32, metalness: 0.82 }));
+      const bladeMat = track(new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.28, metalness: 0.72 }));
+
+      // Iconic white spiral decal on the glossy black conical spinner hub
+      const spinCanvas = document.createElement('canvas');
+      spinCanvas.width = 256;
+      spinCanvas.height = 256;
+      const sCtx = spinCanvas.getContext('2d');
+      if (sCtx) {
+        sCtx.fillStyle = '#0d1117';
+        sCtx.fillRect(0, 0, 256, 256);
+        sCtx.strokeStyle = '#f8fafc';
+        sCtx.lineWidth = 22;
+        sCtx.lineCap = 'round';
+        sCtx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const frac = i / 48;
+          const ang = frac * Math.PI * 2.5;
+          const rad = 12 + frac * 98;
+          const px = 128 + Math.cos(ang) * rad;
+          const py = 128 + Math.sin(ang) * rad;
+          if (i === 0) sCtx.moveTo(px, py);
+          else sCtx.lineTo(px, py);
+        }
+        sCtx.stroke();
+      }
+      const spinTex = new THREE.CanvasTexture(spinCanvas);
+      spinTex.colorSpace = THREE.SRGBColorSpace;
+      spinTex.anisotropy = Math.min(4, anisotropy);
+      disposables.push(spinTex);
+      const spinnerMat = track(new THREE.MeshStandardMaterial({ map: spinTex, roughness: 0.22, metalness: 0.35 }));
+
+      // Outer contoured nacelle cowl (smooth barrel tapering aft)
+      const cowlPts = [
+        new THREE.Vector2(rIntake * 1.01, -halfL + 0.14),
+        new THREE.Vector2(rMax * 0.96, -halfL + 0.32),
+        new THREE.Vector2(rMax, -halfL * 0.38),
+        new THREE.Vector2(rMax * 0.99, halfL * 0.18),
+        new THREE.Vector2(rMax * 0.91, halfL * 0.62),
+        new THREE.Vector2(rExit, halfL),
+      ];
+      const cowlGeo = track(new THREE.LatheGeometry(cowlPts, 32)).rotateX(Math.PI / 2);
+
+      // Brushed titanium rounded leading-edge intake lip
+      const lipPts = [
+        new THREE.Vector2(rIntake * 0.87, -halfL + 0.22),
+        new THREE.Vector2(rIntake * 0.91, -halfL + 0.04),
+        new THREE.Vector2(rIntake * 0.965, -halfL - 0.025),
+        new THREE.Vector2(rIntake * 1.022, -halfL + 0.035),
+        new THREE.Vector2(rIntake * 1.038, -halfL + 0.22),
+      ];
+      const lipGeo = track(new THREE.LatheGeometry(lipPts, 32)).rotateX(Math.PI / 2);
+
+      // Deep dark acoustic intake barrel & bulkhead behind fan blades
+      const throatLen = engLen * 0.44;
+      const throatGeo = track(new THREE.CylinderGeometry(rIntake * 0.88, rIntake * 0.86, throatLen, 28, 1, true)).rotateX(Math.PI / 2);
+      const bulkheadGeo = track(new THREE.CircleGeometry(rIntake * 0.88, 28));
+
+      // Subtle thrust-reverser seam ring around the mid-aft cowl
+      const seamGeo = track(new THREE.TorusGeometry(rMax * 0.985, 0.024, 6, 32));
+
+      // Optional Horizon 737 navy nacelle livery band (Turkish Voyager stays crisp clean white)
+      const bandGeo = !isTurkishA350
+        ? track(new THREE.CylinderGeometry(rMax * 1.006, rMax * 1.002, 0.46, 32, 1, true)).rotateX(Math.PI / 2)
+        : null;
+
+      // Tapered rear metallic core exhaust nozzle & pointed exhaust plug cone
+      const coreLen = isTurkishA350 ? 1.08 : 0.94;
+      const coreGeo = track(new THREE.CylinderGeometry(rExit * 0.68, rExit * 0.5, coreLen, 28)).rotateX(Math.PI / 2);
+      const coreDarkGeo = track(new THREE.CircleGeometry(rExit * 0.44, 24));
+      const plugLen = isTurkishA350 ? 1.02 : 0.88;
+      const plugGeo = track(new THREE.ConeGeometry(rExit * 0.28, plugLen, 22)).rotateX(Math.PI / 2);
+
+      // Scalloped acoustic chevron teeth around the fan cowl exit
+      const chevCount = 12;
+      const chevGeo = track(new THREE.ConeGeometry(isTurkishA350 ? 0.22 : 0.19, isTurkishA350 ? 0.34 : 0.29, 4)).rotateX(Math.PI / 2);
+
+      // Swept sculpted airfoil pylon tying the nacelle cleanly up into the wing
+      const pylonShape = new THREE.Shape();
+      pylonShape.moveTo(-halfL * 0.55, 0.65);
+      pylonShape.lineTo(-halfL * 0.38, 1.48);
+      pylonShape.quadraticCurveTo(0.2, 1.85, halfL * 0.95, 1.68);
+      pylonShape.lineTo(halfL * 0.85, 0.62);
+      pylonShape.closePath();
+      const pylonGeo = track(
+        new THREE.ExtrudeGeometry(pylonShape, { depth: isTurkishA350 ? 0.3 : 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 2 })
+      );
+      pylonGeo.center();
+      pylonGeo.rotateY(Math.PI / 2);
+
+      // Single wide-chord twisted fan blade geometry shared by all 18 blades
+      const bladeCount = 18;
+      const bladeLen = rIntake * 0.72;
+      const bladeGeo = track(new THREE.BoxGeometry(isTurkishA350 ? 0.22 : 0.19, bladeLen, 0.036));
+      bladeGeo.translate(0, bladeLen * 0.5 + rIntake * 0.19, 0);
+      const spinnerGeo = track(new THREE.ConeGeometry(rIntake * 0.25, isTurkishA350 ? 0.68 : 0.58, 22)).rotateX(-Math.PI / 2);
+
+      for (const ex of engOffsets) {
+        const eng = new THREE.Group();
+
+        const cowl = new THREE.Mesh(cowlGeo, whiteMat);
+        cowl.castShadow = true;
+        eng.add(cowl);
+
+        const lip = new THREE.Mesh(lipGeo, chromeMat);
+        eng.add(lip);
+
+        const throat = new THREE.Mesh(throatGeo, intakeMat);
+        throat.position.z = -halfL + throatLen * 0.5 + 0.12;
+        eng.add(throat);
+
+        const bulkhead = new THREE.Mesh(bulkheadGeo, intakeMat);
+        bulkhead.position.z = -halfL + throatLen;
+        eng.add(bulkhead);
+
+        const seam = new THREE.Mesh(seamGeo, darkMetalMat);
+        seam.position.z = halfL * 0.22;
+        eng.add(seam);
+
+        if (bandGeo) {
+          const band = new THREE.Mesh(bandGeo, tailMat);
+          band.position.z = -halfL * 0.28;
+          eng.add(band);
+        }
+
+        // Rear metallic core exhaust + deep exhaust aperture + center plug
+        const core = new THREE.Mesh(coreGeo, coreNozzleMat);
+        core.position.z = halfL + coreLen * 0.38;
+        eng.add(core);
+
+        const coreDark = new THREE.Mesh(coreDarkGeo, intakeMat);
+        coreDark.position.z = halfL + coreLen * 0.89;
+        eng.add(coreDark);
+
+        const plug = new THREE.Mesh(plugGeo, coreNozzleMat);
+        plug.position.z = halfL + coreLen * 0.88 + plugLen * 0.36;
+        eng.add(plug);
+
+        // Acoustic chevrons around exit rim
+        for (let c = 0; c < chevCount; c++) {
+          const ang = (c / chevCount) * Math.PI * 2;
+          const tooth = new THREE.Mesh(chevGeo, whiteMat);
+          tooth.position.set(Math.cos(ang) * (rExit - 0.03), Math.sin(ang) * (rExit - 0.03), halfL + 0.11);
+          tooth.rotation.z = ang;
+          tooth.scale.set(0.32, 1.0, 1.0);
+          eng.add(tooth);
+        }
+
+        // Sleek tapered wing pylon
+        const pylon = new THREE.Mesh(pylonGeo, wingMat);
+        pylon.position.set(0, isTurkishA350 ? 1.24 : 1.12, 0.38);
+        eng.add(pylon);
+
+        // Spinning 18-blade wide-chord fan assembly + spiral spinner cone
+        const fan = new THREE.Group();
+        fan.position.z = -halfL + 0.62;
+        for (let b = 0; b < bladeCount; b++) {
+          const bHolder = new THREE.Group();
+          bHolder.rotation.z = (b / bladeCount) * Math.PI * 2;
+          const blade = new THREE.Mesh(bladeGeo, bladeMat);
+          blade.rotation.y = 0.42;
+          bHolder.add(blade);
+          fan.add(bHolder);
+        }
+        const spinner = new THREE.Mesh(spinnerGeo, spinnerMat);
+        spinner.position.z = -0.18;
+        fan.add(spinner);
+        eng.add(fan);
+        fanGroups.push(fan);
+
+        eng.position.set(ex, isTurkishA350 ? -1.62 : -1.52, isTurkishA350 ? -1.15 : -0.95);
+        bodyGroup.add(eng);
+      }
     }
 
     flapLeft = new THREE.Mesh(track(new THREE.BoxGeometry(4.8, 0.16, 0.72)), isTurkishA350 ? wingMat : accentMat);
