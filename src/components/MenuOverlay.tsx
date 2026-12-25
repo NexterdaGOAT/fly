@@ -30,6 +30,7 @@ interface MenuOverlayProps {
   onStartExplore: () => void;
   commercialUnlocked: boolean;
   commercialMissingLabel?: string | null;
+  commercialLockBadge?: string | null;
   onStartCommercial: () => void;
 }
 
@@ -62,6 +63,7 @@ export function MenuOverlay({
   onStartExplore,
   commercialUnlocked,
   commercialMissingLabel,
+  commercialLockBadge,
   onStartCommercial,
 }: MenuOverlayProps) {
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
@@ -237,17 +239,26 @@ export function MenuOverlay({
           <button
             type="button"
             onClick={onStartCommercial}
-            className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors ${
+            disabled={!commercialUnlocked && credits <= 0 && commercialLockBadge === '(0 CR)'}
+            className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl whitespace-nowrap transition-colors ${
               commercialUnlocked
-                ? 'border-sky-400/70 bg-sky-900/65 hover:bg-sky-800/75 text-sky-100'
-                : 'border-amber-400/45 bg-slate-900/80 hover:bg-slate-800/85 text-amber-200/90'
+                ? 'border-sky-400/70 bg-sky-900/65 hover:bg-sky-800/75 text-sky-100 cursor-pointer'
+                : commercialLockBadge === '(0 CR)'
+                  ? 'border-red-400/45 bg-slate-900/80 text-red-200/75 opacity-80 cursor-not-allowed'
+                  : 'border-amber-400/45 bg-slate-900/80 hover:bg-slate-800/85 text-amber-200/90 cursor-pointer'
             }`}
             title={commercialUnlocked ? 'Fly Commercial Routes for Credits' : commercialMissingLabel || 'Buy Horizon 737 & Turkish Voyager to unlock'}
           >
-            {commercialUnlocked ? <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" /> : <Lock className="w-4 h-4 text-amber-300" />}
+            {commercialUnlocked ? (
+              <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" />
+            ) : (
+              <Lock className={`w-4 h-4 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300'}`} />
+            )}
             <span>Commercial</span>
             {!commercialUnlocked && (
-              <span className="text-[10px] font-mono-num text-amber-300/90 font-normal ml-0.5">(737+A350)</span>
+              <span className={`text-[10px] font-mono-num font-normal ml-0.5 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300/90'}`}>
+                {commercialLockBadge || '(737+A350)'}
+              </span>
             )}
           </button>
           <button

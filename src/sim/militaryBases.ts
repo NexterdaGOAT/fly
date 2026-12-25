@@ -497,8 +497,17 @@ export function buildMilitaryBase(
   buildTrenchBay(-76, -10, trenchCenterX);
   buildTrenchBay(10, 76, trenchCenterX);
 
-  // Two covered overhead dugout bunker roofs at the outer ends with warm amber lantern lights
+  // Two covered overhead dugout bunker roofs at the outer ends with timber support posts & warm amber lanterns
+  const dugoutPostGeo = track(new THREE.BoxGeometry(0.42, 2.95, 0.42));
   for (const dz of [-68, 68]) {
+    for (const px of [-3.6, 3.6]) {
+      for (const pz of [-5.8, 5.8]) {
+        const support = new THREE.Mesh(dugoutPostGeo, timberMat);
+        support.position.set(trenchCenterX + px, 1.38, dz + pz);
+        support.castShadow = true;
+        runwayGroup.add(support);
+      }
+    }
     const roof = new THREE.Mesh(track(new THREE.BoxGeometry(8.6, 0.42, 13.5)), tinRoofMat);
     roof.position.set(trenchCenterX, 2.85, dz);
     roof.castShadow = true;

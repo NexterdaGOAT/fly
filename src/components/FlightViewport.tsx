@@ -606,6 +606,7 @@ export function FlightViewport({
         combat.setMode('air', physics.position, physics.quaternion);
         combat.planeFuel = 100;
         commercialArrived = false;
+        lastTouchdownFpm = 180;
       },
       teleportTo: (x: number, z: number) => {
         if (simRef.current.playMode === 'air') {

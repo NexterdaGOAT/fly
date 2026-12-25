@@ -549,6 +549,8 @@ export class CombatEngine {
     this.commercialMode = enabled;
     if (enabled) {
       this.setExploreMode(true);
+      this.lastEvent = 'Commercial Flight Mode — Land at the highlighted airport runway to earn credits!';
+      this.lastEventTimer = 4.6;
     }
   }
 
