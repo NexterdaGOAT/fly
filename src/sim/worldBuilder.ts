@@ -3,6 +3,8 @@ import {
   AIRPORTS,
   WAYPOINTS,
   WORLD_SIZE,
+  applyActiveContinentAirports,
+  getAirportRunwayNumbers,
   getTerrainHeight,
   isNearAnyAirport,
   setActiveTerrainContinent,
@@ -62,6 +64,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       }))
     );
   };
+  applyActiveContinentAirports('north_america');
   applyActiveContinentBases('north_america');
   syncBaseFlattenZones();
   setActiveTerrainContinent('north_america');
@@ -159,10 +162,33 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   disposables.push(concreteMat, hangarRoofMat, terminalGlassMat);
 
   let towerLightPos = new THREE.Vector3(165, 62, 120);
-  const airportInteriorSpots: BuildingCrateSpot[] = [];
+  let airportInteriorSpots: BuildingCrateSpot[] = [];
+  const airportsContainer = new THREE.Group();
+  let airportLightSprites: THREE.Sprite[] = [];
+  let airportDisposables: Array<{ dispose: () => void }> = [];
+  group.add(airportsContainer);
 
-  for (const ap of AIRPORTS) {
-    const apGroup = new THREE.Group();
+  const rebuildAirports = () => {
+    clearColliderGroup('airports');
+    // Clean up previous continent's airport meshes, textures, geometries & materials
+    while (airportsContainer.children.length > 0) {
+      airportsContainer.remove(airportsContainer.children[0]);
+    }
+    while (beaconGroup.children.length > 0) {
+      beaconGroup.remove(beaconGroup.children[0]);
+    }
+    for (const d of airportDisposables) d.dispose();
+    airportDisposables = [];
+    airportLightSprites = [];
+    airportInteriorSpots = [];
+
+    const hFloorMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92, metalness: 0.08 });
+    const hGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+    airportDisposables.push(hFloorMat, hGlowMat);
+
+    for (let ai = 0; ai < AIRPORTS.length; ai++) {
+      const ap = AIRPORTS[ai];
+      const apGroup = new THREE.Group();
     const apRotY = (-ap.headingDeg * Math.PI) / 180;
     const apCos = Math.cos(apRotY);
     const apSin = Math.sin(apRotY);
@@ -174,11 +200,8 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     apGroup.rotation.y = apRotY;
 
     // Runway surface with polygonOffset to avoid Z-fighting
-    const rwTex = createRunwayTexture(
-      anisotropy,
-      ap.icao === 'KSLV' ? '36' : ap.icao === 'KBAY' ? '04' : '32',
-      ap.icao === 'KSLV' ? '18' : ap.icao === 'KBAY' ? '22' : '14'
-    );
+    const [rwyA, rwyB] = getAirportRunwayNumbers(ap.headingDeg);
+    const rwTex = createRunwayTexture(anisotropy, rwyA, rwyB);
     const rwGeo = new THREE.PlaneGeometry(ap.runwayWidth, ap.runwayLength);
     rwGeo.rotateX(-Math.PI / 2);
     const rwMat = new THREE.MeshStandardMaterial({
@@ -192,7 +215,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     const rwMesh = new THREE.Mesh(rwGeo, rwMat);
     rwMesh.receiveShadow = true;
     apGroup.add(rwMesh);
-    disposables.push(rwTex, rwGeo, rwMat);
+    airportDisposables.push(rwTex, rwGeo, rwMat);
 
     // Asphalt apron / taxiway slab
     const apronW = ap.hasCity ? 185 : 95;
@@ -211,84 +234,81 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     apron.position.set(ap.runwayWidth * 0.5 + apronW * 0.5 + 18, -0.05, 0);
     apron.receiveShadow = true;
     apGroup.add(apron);
-    disposables.push(apronGeo, apronMat);
+    airportDisposables.push(apronGeo, apronMat);
 
     // Runway edge lights & green/red threshold bars
     const edgeStep = ap.runwayLength / 16;
     for (let z = -ap.runwayLength * 0.5; z <= ap.runwayLength * 0.5; z += edgeStep) {
       for (const side of [-1, 1]) {
-        const sprite = new THREE.Sprite(
-          new THREE.SpriteMaterial({
-            map: glowTex,
-            color: Math.abs(z) > ap.runwayLength * 0.35 ? 0xfbbf24 : 0xfef3c7,
-            transparent: true,
-            depthWrite: false,
-            opacity: 0.65,
-          })
-        );
+        const sMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: Math.abs(z) > ap.runwayLength * 0.35 ? 0xfbbf24 : 0xfef3c7,
+          transparent: true,
+          depthWrite: false,
+          opacity: 0.65,
+        });
+        airportDisposables.push(sMat);
+        const sprite = new THREE.Sprite(sMat);
         sprite.position.set(side * (ap.runwayWidth * 0.5 + 3.5), 1.4, z);
         sprite.scale.set(6.5, 6.5, 1);
         apGroup.add(sprite);
-        nightLightSprites.push(sprite);
+        airportLightSprites.push(sprite);
       }
     }
 
     // Approach light centerline strobe array (south approach end)
     for (let k = 1; k <= 6; k++) {
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: 0xffffff,
-          transparent: true,
-          depthWrite: false,
-          opacity: 0.72,
-        })
-      );
+      const sMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0xffffff,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.72,
+      });
+      airportDisposables.push(sMat);
+      const sprite = new THREE.Sprite(sMat);
       sprite.position.set(0, 1.8 + k * 0.35, ap.runwayLength * 0.5 + k * 55);
       sprite.scale.set(9.5, 9.5, 1);
       apGroup.add(sprite);
-      nightLightSprites.push(sprite);
+      airportLightSprites.push(sprite);
     }
 
     // PAPI Approach lights (4-light visual glideslope indicator left of touchdown zone)
     for (let p = 0; p < 4; p++) {
-      const papi = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: p < 2 ? 0xef4444 : 0xffffff,
-          transparent: true,
-          depthWrite: false,
-          opacity: 0.9,
-        })
-      );
+      const sMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: p < 2 ? 0xef4444 : 0xffffff,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.9,
+      });
+      airportDisposables.push(sMat);
+      const papi = new THREE.Sprite(sMat);
       papi.position.set(-(ap.runwayWidth * 0.5 + 14 + p * 6), 1.8, ap.runwayLength * 0.33);
       papi.scale.set(7.5, 7.5, 1);
       apGroup.add(papi);
-      nightLightSprites.push(papi);
+      airportLightSprites.push(papi);
     }
 
     // Green threshold lights (south end)
     for (let tx = -ap.runwayWidth * 0.45; tx <= ap.runwayWidth * 0.45; tx += 9) {
-      const green = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: 0x22c55e,
-          transparent: true,
-          depthWrite: false,
-          opacity: 0.85,
-        })
-      );
+      const sMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0x22c55e,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.85,
+      });
+      airportDisposables.push(sMat);
+      const green = new THREE.Sprite(sMat);
       green.position.set(tx, 1.3, ap.runwayLength * 0.5 + 2);
       green.scale.set(5.5, 5.5, 1);
       apGroup.add(green);
-      nightLightSprites.push(green);
+      airportLightSprites.push(green);
     }
 
     // Enterable Open-Bay Hangars (hollow left/right/back walls, arched roof, floor & open front facing apron!)
     const hangarCount = ap.hasCity ? 4 : 2;
-    const hFloorMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92, metalness: 0.08 });
-    const hGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
-    disposables.push(hFloorMat, hGlowMat);
     for (let h = 0; h < hangarCount; h++) {
       const hg = new THREE.Group();
       const hw = 34;
@@ -334,10 +354,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const [slx, slz] = toWorldXZ(hLocalX, hLocalZ - hl * 0.5 + wt * 0.5);
       const [srx, srz] = toWorldXZ(hLocalX, hLocalZ + hl * 0.5 - wt * 0.5);
       const [rfx, rfz] = toWorldXZ(hLocalX, hLocalZ);
-      addBoxCollider('world', bwx, bwz, ap.elevation - 1, ap.elevation + hh, wt, hl, apRotY, `${ap.icao} Hangar`);
-      addBoxCollider('world', slx, slz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
-      addBoxCollider('world', srx, srz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
-      addBoxCollider('world', rfx, rfz, ap.elevation + hh, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar Roof`);
+      addBoxCollider('airports', bwx, bwz, ap.elevation - 1, ap.elevation + hh, wt, hl, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('airports', slx, slz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('airports', srx, srz, ap.elevation - 1, ap.elevation + hh, hw, wt, apRotY, `${ap.icao} Hangar`);
+      addBoxCollider('airports', rfx, rfz, ap.elevation + hh, ap.elevation + hh + 5, hw, hl, apRotY, `${ap.icao} Hangar Roof`);
       airportInteriorSpots.push({ x: rfx, z: rfz, y: ap.elevation + 0.4, kind: 'hangar' });
     }
 
@@ -387,16 +407,16 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const [tnx, tnz] = toWorldXZ(tLocalX, tLocalZ - td * 0.5 + wt * 0.5);
       const [tsx, tsz] = toWorldXZ(tLocalX, tLocalZ + td * 0.5 - wt * 0.5);
       const [trx, trz] = toWorldXZ(tLocalX, tLocalZ);
-      addBoxCollider('world', tnx, tnz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
-      addBoxCollider('world', tsx, tsz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
-      addBoxCollider('world', trx, trz, ap.elevation + th, ap.elevation + th + 2.4, 52, 148, apRotY, `${ap.icao} Terminal Roof`);
+      addBoxCollider('airports', tnx, tnz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
+      addBoxCollider('airports', tsx, tsz, ap.elevation - 1, ap.elevation + th, tw, wt, apRotY, `${ap.icao} Terminal`);
+      addBoxCollider('airports', trx, trz, ap.elevation + th, ap.elevation + th + 2.4, 52, 148, apRotY, `${ap.icao} Terminal Roof`);
       airportInteriorSpots.push({ x: trx, z: trz, y: ap.elevation + 0.45, kind: 'terminal' });
       for (const sx of [-1, 1]) {
         const lx = tLocalX + sx * (tw * 0.5 - wt * 0.5);
         const [p1x, p1z] = toWorldXZ(lx, tLocalZ - (doorW * 0.5 + sideD * 0.5));
         const [p2x, p2z] = toWorldXZ(lx, tLocalZ + (doorW * 0.5 + sideD * 0.5));
-        addBoxCollider('world', p1x, p1z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
-        addBoxCollider('world', p2x, p2z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
+        addBoxCollider('airports', p1x, p1z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
+        addBoxCollider('airports', p2x, p2z, ap.elevation - 1, ap.elevation + th, wt, sideD, apRotY, `${ap.icao} Terminal`);
       }
 
       // Air Traffic Control Tower
@@ -416,9 +436,9 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       tower.position.set(ap.towerOffset[0], 0, ap.towerOffset[2]);
       apGroup.add(tower);
       const [atcx, atcz] = toWorldXZ(ap.towerOffset[0], ap.towerOffset[2]);
-      addCylCollider('world', atcx, atcz, ap.elevation, ap.elevation + 44, 10.2, `${ap.icao} Control Tower`);
+      addCylCollider('airports', atcx, atcz, ap.elevation, ap.elevation + 44, 10.2, `${ap.icao} Control Tower`);
 
-      if (ap.icao === 'KSLV') {
+      if (ai === 0) {
         towerLightPos = new THREE.Vector3(
           ap.x + ap.towerOffset[0],
           ap.elevation + 40,
@@ -426,14 +446,13 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         );
         // Rotating airport beacon (green/white)
         beaconGroup.position.set(ap.towerOffset[0], 45.2, ap.towerOffset[2]);
-        const b1 = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: glowTex, color: 0x22c55e, transparent: true, depthWrite: false })
-        );
+        const b1Mat = new THREE.SpriteMaterial({ map: glowTex, color: 0x22c55e, transparent: true, depthWrite: false });
+        const b2Mat = new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false });
+        airportDisposables.push(b1Mat, b2Mat);
+        const b1 = new THREE.Sprite(b1Mat);
         b1.position.set(2.5, 0, 0);
         b1.scale.set(14, 14, 1);
-        const b2 = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false })
-        );
+        const b2 = new THREE.Sprite(b2Mat);
         b2.position.set(-2.5, 0, 0);
         b2.scale.set(14, 14, 1);
         beaconGroup.add(b1, b2);
@@ -441,8 +460,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       }
     }
 
-    group.add(apGroup);
-  }
+    airportsContainer.add(apGroup);
+    }
+  };
+  rebuildAirports();
 
   // 4. Enterable Coastal City Skyline (ground-floor lobbies open on street side, upper towers above 7m!)
   const cityCount = isSoftwareGl ? 110 : 185;
@@ -632,6 +653,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const mat = nightLightSprites[i].material as THREE.SpriteMaterial;
       mat.opacity = isNight ? 0.95 : 0.42;
     }
+    for (let i = 0; i < airportLightSprites.length; i++) {
+      const mat = airportLightSprites[i].material as THREE.SpriteMaterial;
+      mat.opacity = isNight ? 0.95 : 0.42;
+    }
 
     waypointGroup.visible = showWaypoints;
     if (showWaypoints) {
@@ -663,9 +688,11 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const applyContinentTheme = (continent: ContinentDef) => {
     if (continent.id !== loadedContinentId) {
       loadedContinentId = continent.id;
+      applyActiveContinentAirports(continent.id);
       applyActiveContinentBases(continent.id);
       syncBaseFlattenZones();
       rebuildTerrainGeometry(continent.id);
+      rebuildAirports();
       rebuildCitySkyline();
       const newLhY = Math.max(8, getSurfaceHeight(lhX, lhZ));
       lighthouse.position.y = newLhY;
@@ -693,6 +720,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const dispose = () => {
     activePropsRig.dispose();
     activeLandmarkRig.dispose();
+    for (const d of airportDisposables) d.dispose();
     for (const d of disposables) d.dispose();
   };
 

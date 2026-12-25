@@ -26,6 +26,7 @@ interface FlightHudProps {
     planeName: string;
     legIndex: number;
     visitedIds: string[];
+    continentName?: string;
   } | null;
 }
 
@@ -143,27 +144,27 @@ export function FlightHud({
               : 'left-1/2 -translate-x-1/2 items-center top-[max(10px,env(safe-area-inset-top))]'
         }`}
       >
-        {/* Allies vs Enemy Nation Tickets, Commercial 3-Airport Route, or Explore Mode header */}
+        {/* Allies vs Enemy Nation Tickets, Commercial Continent Airport Circuit, or Explore Mode header */}
         {commercial ? (() => {
-          const dest = AIRPORTS.find((a) => a.id === commercial.destId) || AIRPORTS[1];
+          const dest = AIRPORTS.find((a) => a.id === commercial.destId) || AIRPORTS[1] || AIRPORTS[0];
           const dx = dest.x - c.posX;
           const dz = dest.z - c.posZ;
           const distM = Math.hypot(dx, dz);
           const distNm = (distM / 1852).toFixed(1);
           const bearing = ((Math.round((Math.atan2(dx, -dz) * 180) / Math.PI) % 360) + 360) % 360;
           const onApproach = distM < 1300;
-          const orderedStops = [AIRPORTS[0], AIRPORTS[1], AIRPORTS[2]].filter(Boolean);
+          const totalStops = AIRPORTS.length;
           return (
             <div
-              className="rounded-lg border border-sky-400/50 px-2.5 sm:px-3.5 py-1 sm:py-1.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 text-[10px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg max-w-full"
+              className="rounded-lg border border-sky-400/50 px-2 sm:px-3 py-1 sm:py-1.5 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 text-[9px] sm:text-[11px] font-mono-num whitespace-nowrap shadow-lg max-w-full"
               style={{ background: 'rgba(8, 22, 38, 0.88)' }}
             >
-              <div className="flex items-center gap-1">
-                {orderedStops.map((ap, idx) => {
+              <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto max-w-full">
+                {AIRPORTS.map((ap, idx) => {
                   const isDest = ap.id === commercial.destId;
                   const isDone = commercial.visitedIds.includes(ap.id);
                   return (
-                    <div key={ap.id} className="flex items-center gap-1">
+                    <div key={ap.id} className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                       {idx > 0 && <span className="text-white/25">→</span>}
                       <span
                         className={`px-1 sm:px-1.5 py-0.5 rounded font-bold leading-none ${
@@ -181,11 +182,11 @@ export function FlightHud({
                 })}
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2 text-[9px] sm:text-[11px]">
-                <span className="text-slate-300 sm:hidden">{commercial.legIndex + 1}/3</span>
-                <span className="hidden sm:inline text-white/20">|</span>
-                <span className="hidden sm:inline text-slate-300">
-                  {commercial.legIndex + 1}/3 · {dest.name}
+                <span className="text-sky-300 font-semibold">
+                  {commercial.continentName || ''} {commercial.legIndex + 1}/{totalStops}
                 </span>
+                <span className="hidden sm:inline text-white/20">|</span>
+                <span className="hidden sm:inline text-slate-300">{dest.name}</span>
                 <span className={onApproach ? 'text-amber-300 font-bold animate-pulse' : 'text-white'}>
                   {onApproach ? `APP ${Math.round(distM)}m` : `${distNm} NM`}
                 </span>
@@ -549,16 +550,34 @@ export function FlightHud({
             <circle cx="410" cy="-180" r="4600" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="60" />
             <circle cx="410" cy="-180" r="2600" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="60" />
 
-            {/* Airport runway mark */}
-            {AIRPORTS.slice(0, 1).map((ap) => (
-              <rect
-                key={ap.id}
-                x={ap.x - 55}
-                y={ap.z - 880}
-                width="110"
-                height="1760"
-                fill="#475569"
-              />
+            {/* All 5 continent airport runway marks (visible in Battle, Explore & Commercial) */}
+            {AIRPORTS.map((ap) => (
+              <g key={ap.id} transform={`translate(${ap.x}, ${ap.z})`}>
+                <g transform={`rotate(${ap.headingDeg})`}>
+                  <rect
+                    x={-55}
+                    y={-ap.runwayLength * 0.46}
+                    width="110"
+                    height={ap.runwayLength * 0.92}
+                    rx={18}
+                    fill="#94a3b8"
+                    opacity="0.88"
+                  />
+                </g>
+                {!commercial && (
+                  <text
+                    x={0}
+                    y={ap.runwayLength * 0.46 + 440}
+                    textAnchor="middle"
+                    fontSize="300"
+                    fontWeight="600"
+                    fill="#cbd5e1"
+                    opacity="0.82"
+                  >
+                    {ap.icao}
+                  </text>
+                )}
+              </g>
             ))}
 
             {/* Waypoints when in air */}
@@ -622,7 +641,7 @@ export function FlightHud({
                     );
                   })}
                 {commercial && (() => {
-                  const stops = [AIRPORTS[0], AIRPORTS[1], AIRPORTS[2]].filter(Boolean);
+                  const stops = AIRPORTS;
                   return (
                     <g>
                       {stops.map((ap, i) => {
@@ -1021,10 +1040,11 @@ export function FlightHud({
         {commercial ? (
           <div className="flex flex-col gap-1 text-[11px] font-mono-num">
             <span className="text-sky-300 font-semibold text-[10px]">
-              COMMERCIAL · {commercial.planeName}
+              {commercial.continentName ? `${commercial.continentName} · ` : 'COMMERCIAL · '}
+              {commercial.planeName}
             </span>
             <span className="text-slate-200 text-[10px]">
-              Airports <strong className="text-white">{commercial.visitedIds.length}/3</strong> · Flights{' '}
+              Airports <strong className="text-white">{commercial.visitedIds.length}/{AIRPORTS.length}</strong> · Flights{' '}
               <strong className="text-white">{commercial.flightsCompleted}</strong> · Pay{' '}
               <strong className="text-emerald-300">+{commercial.payout} CR</strong>
             </span>

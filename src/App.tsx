@@ -38,7 +38,7 @@ import {
   type SavedPlayerSnapshot,
 } from './sim/combatTypes';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from './sim/continents';
-import { AIRPORTS } from './sim/worldData';
+import { AIRPORTS, CONTINENT_AIRPORTS } from './sim/worldData';
 import {
   BANDAGE_COST,
   BANDAGE_HEAL_PCT,
@@ -73,25 +73,28 @@ const CAMPAIGN_STORAGE_KEY = 'skyline_world_campaign_v1';
 const CAREER_STORAGE_KEY = 'skyline_career_v2';
 const COMMERCIAL_PLANES = ['p_horizon', 'p_turkish_a350'] as const;
 const COMMERCIAL_CRASH_FINE = 400;
-const COMMERCIAL_CIRCUIT = ['kslv', 'kbay', 'kmnt'] as const;
-const COMMERCIAL_CIRCUIT_BONUS = 300;
+const COMMERCIAL_CIRCUIT_BONUS = 500;
 
 interface CommercialRouteState {
   originId: string;
   destId: string;
   payout: number;
-  legIndex: number; // 0: KSLV->KBAY, 1: KBAY->KMNT, 2: KMNT->KSLV
+  legIndex: number;
   visitedIds: string[];
 }
 
-function getNextCommercialRoute(originId: string, visitedIds: string[] = []): CommercialRouteState {
-  const curIdx = COMMERCIAL_CIRCUIT.indexOf(originId as (typeof COMMERCIAL_CIRCUIT)[number]);
+function getNextCommercialRoute(
+  originId: string,
+  visitedIds: string[] = [],
+  airportsList = AIRPORTS
+): CommercialRouteState {
+  const curIdx = airportsList.findIndex((a) => a.id === originId);
   const legIndex = curIdx >= 0 ? curIdx : 0;
-  const nextId = COMMERCIAL_CIRCUIT[(legIndex + 1) % COMMERCIAL_CIRCUIT.length];
-  const origin = AIRPORTS.find((a) => a.id === COMMERCIAL_CIRCUIT[legIndex]) || AIRPORTS[0];
-  const dest = AIRPORTS.find((a) => a.id === nextId) || AIRPORTS[1];
+  const nextIdx = (legIndex + 1) % airportsList.length;
+  const origin = airportsList[legIndex] || airportsList[0];
+  const dest = airportsList[nextIdx] || airportsList[0];
   const distM = Math.hypot(dest.x - origin.x, dest.z - origin.z);
-  const basePay = dest.id === 'kmnt' ? 750 : Math.max(550, Math.round(distM / 11));
+  const basePay = Math.max(550, Math.round(distM / 11) + (dest.elevation >= 200 ? 140 : 0));
   return { originId: origin.id, destId: dest.id, payout: basePay, legIndex, visitedIds };
 }
 
@@ -103,6 +106,9 @@ interface CommercialPendingSwitch {
   grade: string;
   circuitBonus: number;
   visitedCount: number;
+  totalStops: number;
+  advancesToContinentId: ContinentId | null;
+  advancesToContinentName: string | null;
   nextPlaneId: (typeof COMMERCIAL_PLANES)[number];
   nextPlaneName: string;
   nextRoute: CommercialRouteState;
@@ -1055,7 +1061,8 @@ export default function App() {
       const nextVisited = route.visitedIds.includes(dest.id)
         ? route.visitedIds
         : [...route.visitedIds, dest.id];
-      const completedCircuit = COMMERCIAL_CIRCUIT.every((id) => nextVisited.includes(id));
+      const totalStops = AIRPORTS.length;
+      const completedCircuit = AIRPORTS.every((ap) => nextVisited.includes(ap.id));
       const circuitBonus = completedCircuit ? COMMERCIAL_CIRCUIT_BONUS : 0;
       const totalPay = Math.max(250, route.payout + bonus) + circuitBonus;
       setCareer((prev) => ({
@@ -1063,8 +1070,24 @@ export default function App() {
         credits: prev.credits + totalPay,
       }));
       setCommercialFlights((n) => n + 1);
-      const nextRoute = getNextCommercialRoute(dest.id, completedCircuit ? [] : nextVisited);
-      const nextDest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[0];
+
+      let advancesToContinentId: ContinentId | null = null;
+      let advancesToContinentName: string | null = null;
+      let nextRoute: CommercialRouteState;
+      let nextDest: (typeof AIRPORTS)[number];
+      if (completedCircuit) {
+        const curContIdx = CONTINENTS.findIndex((c) => c.id === activeContinentRef.current);
+        const nextCont = CONTINENTS[(curContIdx + 1) % CONTINENTS.length];
+        advancesToContinentId = nextCont.id;
+        advancesToContinentName = nextCont.name;
+        const nextContAirports = CONTINENT_AIRPORTS[nextCont.id] || AIRPORTS;
+        nextRoute = getNextCommercialRoute(nextContAirports[0].id, [], nextContAirports);
+        nextDest = nextContAirports.find((a) => a.id === nextRoute.destId) || nextContAirports[1] || nextContAirports[0];
+      } else {
+        nextRoute = getNextCommercialRoute(dest.id, nextVisited, AIRPORTS);
+        nextDest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[0];
+      }
+
       const curPlaneId = careerRef.current.activePlaneId;
       const nextPlaneId: (typeof COMMERCIAL_PLANES)[number] =
         curPlaneId === 'p_horizon' ? 'p_turkish_a350' : 'p_horizon';
@@ -1080,6 +1103,9 @@ export default function App() {
         grade,
         circuitBonus,
         visitedCount: nextVisited.length,
+        totalStops,
+        advancesToContinentId,
+        advancesToContinentName,
         nextPlaneId,
         nextPlaneName,
         nextRoute,
@@ -1103,6 +1129,41 @@ export default function App() {
     setCareer(nextCareer);
     setCommercialRoute(pending.nextRoute);
     setCommercialPendingSwitch(null);
+
+    if (pending.advancesToContinentId) {
+      const nextId = pending.advancesToContinentId;
+      const nextDef = CONTINENT_MAP[nextId];
+      const prevId = activeContinentRef.current;
+      const prevSave = actionsRef.current?.getContinentSaveState();
+      const mergedProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {
+        ...campaignRef.current.continentProgress,
+        ...(prevSave ? { [prevId]: prevSave } : {}),
+      };
+      activeContinentRef.current = nextId;
+      setCampaign((prev) => ({
+        ...prev,
+        activeContinent: nextId,
+        exploreMode: false,
+        continentProgress: mergedProgress,
+      }));
+      setSimState((prev) => ({
+        ...prev,
+        aircraft: planeDef.airframe,
+        playMode: 'air',
+        weather: nextDef.weather,
+        timeOfDay: nextDef.timeOfDay,
+        paused: false,
+      }));
+      actionsRef.current?.loadContinent(nextId, mergedProgress[nextId] || null);
+      actionsRef.current?.setCommercialMode(true);
+      actionsRef.current?.setCommercialDestination(pending.nextRoute.destId);
+      actionsRef.current?.spawnAtAirport(pending.nextRoute.originId);
+      showCareerBanner(
+        `New Continent: ${nextDef.name}! · ${pending.nextPlaneName} → ${pending.nextDestIcao} (+${pending.nextRoute.payout} CR)`
+      );
+      return;
+    }
+
     setSimState((prev) => ({
       ...prev,
       aircraft: planeDef.airframe,
@@ -1188,7 +1249,16 @@ export default function App() {
     battleModesKilledRef.current.clear();
     actions?.setExploreMode(nextExplore);
     actions?.loadContinent(id, nextSaved);
-    if (leavingExplore) actions?.respawnPlayer('air');
+    if (commercialModeRef.current) {
+      const nextAps = CONTINENT_AIRPORTS[id] || AIRPORTS;
+      const nextRoute = getNextCommercialRoute(nextAps[0].id, [], nextAps);
+      setCommercialRoute(nextRoute);
+      actions?.setCommercialMode(true);
+      actions?.setCommercialDestination(nextRoute.destId);
+      actions?.spawnAtAirport(nextAps[0].id);
+    } else if (leavingExplore) {
+      actions?.respawnPlayer('air');
+    }
     setCrashReason(null);
     setPhase('flying');
   }, [exploreMode]);
@@ -1375,8 +1445,10 @@ export default function App() {
     const nextCareer: CareerStats = { ...curCareer, activePlaneId: chosenId };
     syncLoadout(nextCareer);
     setCareer(nextCareer);
-    const nextRoute = getNextCommercialRoute('kslv', []);
-    const dest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[1];
+    const activeDef = CONTINENT_MAP[activeContinentRef.current];
+    const contAps = CONTINENT_AIRPORTS[activeDef.id] || AIRPORTS;
+    const nextRoute = getNextCommercialRoute(contAps[0].id, [], contAps);
+    const dest = contAps.find((a) => a.id === nextRoute.destId) || contAps[1] || contAps[0];
     setCommercialPendingSwitch(null);
     setCommercialRoute(nextRoute);
     setCommercialMode(true);
@@ -1386,14 +1458,19 @@ export default function App() {
       ...prev,
       aircraft: planeDef.airframe,
       playMode: 'air',
+      weather: activeDef.weather,
+      timeOfDay: activeDef.timeOfDay,
       paused: false,
     }));
     setCrashReason(null);
+    actionsRef.current?.loadContinent(activeDef.id, campaignRef.current.continentProgress[activeDef.id] || null);
     actionsRef.current?.setCommercialMode(true);
     actionsRef.current?.setCommercialDestination(nextRoute.destId);
-    actionsRef.current?.spawnAtAirport('kslv');
+    actionsRef.current?.spawnAtAirport(contAps[0].id);
     setPhase('flying');
-    showCareerBanner(`3-Airport Route · ${planeDef.name} · Leg 1/3 → ${dest.icao} (+${nextRoute.payout} CR)`);
+    showCareerBanner(
+      `${activeDef.name} ${contAps.length}-Airport Lap · ${planeDef.name} → ${dest.icao} (+${nextRoute.payout} CR)`
+    );
   }, [showCareerBanner, syncLoadout]);
 
   const handleStartExplore = useCallback(() => {
@@ -1611,6 +1688,7 @@ export default function App() {
                     planeName: activeCommercialPlaneName,
                     legIndex: commercialRoute.legIndex,
                     visitedIds: commercialRoute.visitedIds,
+                    continentName: activeDef.name,
                   }
                 : null
             }
@@ -1884,7 +1962,7 @@ export default function App() {
                 style={{ background: 'rgba(8, 22, 38, 0.96)' }}
               >
                 <div className="text-[10px] font-mono-num uppercase tracking-widest text-emerald-300">
-                  Arrived {commercialPendingSwitch.arrivedIcao} · Stop {commercialPendingSwitch.visitedCount}/3
+                  Arrived {commercialPendingSwitch.arrivedIcao} · Stop {commercialPendingSwitch.visitedCount}/{commercialPendingSwitch.totalStops}
                 </div>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-1">
                   +{commercialPendingSwitch.totalPay} CR
@@ -1892,14 +1970,28 @@ export default function App() {
                 <p className="text-xs sm:text-sm text-slate-300 mt-1">
                   {commercialPendingSwitch.arrivedName} · {commercialPendingSwitch.grade}
                   {commercialPendingSwitch.circuitBonus > 0
-                    ? ` · All 3 Bonus +${commercialPendingSwitch.circuitBonus} CR!`
+                    ? ` · All ${commercialPendingSwitch.totalStops} Bonus +${commercialPendingSwitch.circuitBonus} CR!`
                     : ''}
                 </p>
                 <div className="mt-4 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200">
-                  Next flight:{' '}
-                  <strong className="text-sky-300">{commercialPendingSwitch.nextPlaneName}</strong>{' '}
-                  → <strong className="text-white">{commercialPendingSwitch.nextDestIcao}</strong>{' '}
-                  <span className="text-slate-400">({commercialPendingSwitch.nextDestName})</span>
+                  {commercialPendingSwitch.advancesToContinentName ? (
+                    <>
+                      Lap complete! Next continent:{' '}
+                      <strong className="text-emerald-300">{commercialPendingSwitch.advancesToContinentName}</strong>
+                      <div className="mt-1 text-[11px] text-slate-300">
+                        <strong className="text-sky-300">{commercialPendingSwitch.nextPlaneName}</strong> →{' '}
+                        <strong className="text-white">{commercialPendingSwitch.nextDestIcao}</strong>{' '}
+                        <span className="text-slate-400">({commercialPendingSwitch.nextDestName})</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      Next flight:{' '}
+                      <strong className="text-sky-300">{commercialPendingSwitch.nextPlaneName}</strong>{' '}
+                      → <strong className="text-white">{commercialPendingSwitch.nextDestIcao}</strong>{' '}
+                      <span className="text-slate-400">({commercialPendingSwitch.nextDestName})</span>
+                    </>
+                  )}
                 </div>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 mt-5">
                   <button
@@ -1908,7 +2000,9 @@ export default function App() {
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
                   >
                     <Plane className="w-4 h-4" />
-                    Switch to {commercialPendingSwitch.nextPlaneName} &amp; Go
+                    {commercialPendingSwitch.advancesToContinentName
+                      ? `Switch & Fly to ${commercialPendingSwitch.advancesToContinentName}`
+                      : `Switch to ${commercialPendingSwitch.nextPlaneName} & Go`}
                   </button>
                   <button
                     type="button"

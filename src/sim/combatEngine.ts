@@ -714,9 +714,9 @@ export class CombatEngine {
       }
     }
 
-    // 3. Guaranteed Gold Supply Crates right along the runway centerline of the 2 outer airports (KBAY & KMNT)
-    for (const ap of AIRPORTS) {
-      if (ap.id === 'kslv') continue;
+    // 3. Guaranteed Gold Supply Crates right along the runway centerline of all 4 outer airports
+    for (let ai = 1; ai < AIRPORTS.length; ai++) {
+      const ap = AIRPORTS[ai];
       const apRotY = (-ap.headingDeg * Math.PI) / 180;
       const apSin = Math.sin(apRotY);
       const apCos = Math.cos(apRotY);
