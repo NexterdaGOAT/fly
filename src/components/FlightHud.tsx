@@ -708,6 +708,18 @@ export function FlightHud({
               <span className="text-sky-200">{t.altitudeFt}ft</span>
               <span className="text-white/20">|</span>
               <span className="text-slate-300">{Math.round(t.throttle * 100)}%</span>
+              <span className="text-white/20">|</span>
+              <button
+                type="button"
+                onClick={onToggleAutopilot}
+                className={`pointer-events-auto cursor-pointer px-1.5 py-0.5 rounded border text-[9px] font-semibold transition-colors ${
+                  t.autopilot
+                    ? 'border-emerald-400 text-emerald-100 bg-emerald-500/30'
+                    : 'border-white/20 text-slate-200 bg-white/5'
+                }`}
+              >
+                AP {t.autopilot ? 'ON' : 'OFF'}
+              </button>
             </>
           )}
           {!c.exploreMode && (isAir || c.mode === 'car') && (
@@ -892,11 +904,13 @@ export function FlightHud({
               <button
                 type="button"
                 onClick={onToggleAutopilot}
-                className={`pointer-events-auto cursor-pointer px-1.5 py-0.5 rounded border text-[9px] w-fit ${
-                  t.autopilot ? 'border-emerald-400 text-emerald-200 bg-emerald-500/20' : 'border-white/15 text-slate-400'
+                className={`pointer-events-auto cursor-pointer px-2 py-0.5 rounded border text-[9px] font-semibold w-fit transition-colors ${
+                  t.autopilot
+                    ? 'border-emerald-400 text-emerald-100 bg-emerald-500/30 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                    : 'border-white/20 text-slate-200 bg-white/5 hover:bg-white/10'
                 }`}
               >
-                AP {t.autopilot ? 'ON' : 'OFF'}
+                {t.autopilot ? 'AUTOPILOT ON (P)' : 'AUTOPILOT (P)'}
               </button>
             )}
           </div>
@@ -932,11 +946,13 @@ export function FlightHud({
               <button
                 type="button"
                 onClick={onToggleAutopilot}
-                className={`pointer-events-auto cursor-pointer px-1.5 py-0.5 rounded border text-[9px] ${
-                  t.autopilot ? 'border-sky-400 text-sky-200 bg-sky-500/20' : 'border-white/15 text-slate-400'
+                className={`pointer-events-auto cursor-pointer px-2 py-0.5 rounded border text-[9px] font-semibold transition-colors ${
+                  t.autopilot
+                    ? 'border-sky-400 text-sky-100 bg-sky-500/30 shadow-[0_0_10px_rgba(56,189,248,0.28)]'
+                    : 'border-white/20 text-slate-200 bg-white/5 hover:bg-white/10'
                 }`}
               >
-                AP {t.autopilot ? 'ON' : 'OFF'}
+                {t.autopilot ? 'AUTOPILOT ON (P)' : 'AUTOPILOT (P)'}
               </button>
             )}
           </div>

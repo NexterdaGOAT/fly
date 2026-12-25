@@ -1304,10 +1304,68 @@ export function buildAircraftModel(
     nose.castShadow = true;
     bodyGroup.add(nose);
 
-    const tailZ = isTurkishA350 ? 13.0 : 12.2;
-    const tailCone = new THREE.Mesh(track(new THREE.ConeGeometry(fuseRadius, isTurkishA350 ? 6.8 : 6.2, 18)).rotateX(Math.PI / 2), whiteMat);
-    tailCone.position.set(0, 0.24, tailZ);
+    // Seamless sculpted airliner tail cone joining flush with the rear fuselage cylinder (zero step)
+    const tailJoinZ = fuseLen * 0.5;
+    const tailLen = isTurkishA350 ? 6.5 : 5.9;
+    const tailTipTop = isTurkishA350 ? 0.72 : 0.66;
+    const tailTipBot = isTurkishA350 ? 0.3 : 0.24;
+    const tailTipY = (tailTipTop + tailTipBot) * 0.5;
+    const tailSegT = 22;
+    const tailSegA = 32;
+    const tPos: number[] = [];
+    const tIdx: number[] = [];
+
+    for (let it = 0; it <= tailSegT; it++) {
+      const t = it / tailSegT;
+      const zLocal = t * tailLen;
+      const wNorm = Math.max(0.14, Math.pow(Math.max(0, 1 - Math.pow(t, 1.95)), 0.62));
+      const rx = fuseRadius * wNorm;
+      const topEase = Math.pow(t, 1.35);
+      const botEase = Math.pow(t, 1.15);
+      const topY = THREE.MathUtils.lerp(fuseRadius, tailTipTop, topEase);
+      const botY = THREE.MathUtils.lerp(-fuseRadius, tailTipBot, botEase);
+      const cy = (topY + botY) * 0.5;
+      const ry = Math.max(0.18, (topY - botY) * 0.5);
+      for (let ia = 0; ia <= tailSegA; ia++) {
+        const a = (ia / tailSegA) * Math.PI * 2;
+        tPos.push(rx * Math.sin(a), cy + ry * Math.cos(a), zLocal);
+      }
+    }
+
+    const tRow = tailSegA + 1;
+    for (let it = 0; it < tailSegT; it++) {
+      for (let ia = 0; ia < tailSegA; ia++) {
+        const i0 = it * tRow + ia;
+        const i1 = i0 + 1;
+        const i2 = i0 + tRow;
+        const i3 = i2 + 1;
+        tIdx.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+
+    const tailGeo = track(new THREE.BufferGeometry());
+    tailGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+    tailGeo.setIndex(tIdx);
+    tailGeo.computeVertexNormals();
+
+    const tailCone = new THREE.Mesh(tailGeo, whiteMat);
+    tailCone.position.set(0, 0, tailJoinZ);
+    tailCone.castShadow = true;
     bodyGroup.add(tailCone);
+
+    // Metallic APU exhaust cone tucked cleanly into the tail tip
+    const apuNozzle = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.16, 0.24, 0.58, 16)).rotateX(Math.PI / 2),
+      darkMetalMat
+    );
+    apuNozzle.position.set(0, tailTipY, tailJoinZ + tailLen + 0.14);
+    bodyGroup.add(apuNozzle);
+    const apuHole = new THREE.Mesh(
+      track(new THREE.CircleGeometry(0.13, 14)),
+      track(new THREE.MeshBasicMaterial({ color: 0x05070c }))
+    );
+    apuHole.position.set(0, tailTipY, tailJoinZ + tailLen + 0.44);
+    bodyGroup.add(apuHole);
 
     const wingSpan = isTurkishA350 ? 14.6 : 13.2;
     const wingSweep = isGunship ? 1.8 : isTurkishA350 ? 5.9 : 5.2;

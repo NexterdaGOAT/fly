@@ -131,11 +131,25 @@ export class FlightPhysics {
   }
 
   public toggleAutopilot(): void {
-    if (this.onGround || this.crashed) return;
+    if (this.crashed) return;
+    if (this.onGround) {
+      this.autopilot = false;
+      this.lastLandingMessage = 'Take off first to engage Autopilot';
+      this.lastLandingSeverity = 'warn';
+      this.lastLandingTimer = 2.6;
+      return;
+    }
     this.autopilot = !this.autopilot;
     if (this.autopilot) {
       this.apAltitudeFt = Math.round((this.position.y * METERS_TO_FEET) / 50) * 50;
       this.apHeadingDeg = this.getHeadingDeg();
+      this.lastLandingMessage = `Autopilot ON · ${this.apAltitudeFt.toLocaleString()} ft · HDG ${Math.round(this.apHeadingDeg).toString().padStart(3, '0')}°`;
+      this.lastLandingSeverity = 'good';
+      this.lastLandingTimer = 3.0;
+    } else {
+      this.lastLandingMessage = 'Autopilot OFF';
+      this.lastLandingSeverity = 'warn';
+      this.lastLandingTimer = 2.2;
     }
   }
 
@@ -230,6 +244,10 @@ export class FlightPhysics {
         let hdgErr = ((this.apHeadingDeg - curHdg + 540) % 360) - 180;
         const targetBankDeg = THREE.MathUtils.clamp(-hdgErr * 0.9, -24, 24);
         rollCmd = THREE.MathUtils.clamp((curRollDeg - targetBankDeg) * 0.08, -0.7, 0.7);
+      }
+      // Gentle cruise throttle floor while Autopilot holds altitude & heading (respects manual throttle-down / fuel cutoff)
+      if (input.throttleDelta === 0 && this.throttle > 0.05 && this.throttle < 0.58) {
+        this.throttle = THREE.MathUtils.lerp(this.throttle, 0.58, 1 - Math.exp(-1.5 * clampedDt));
       }
     }
 
