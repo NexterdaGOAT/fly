@@ -24,6 +24,8 @@ export interface BoxCollider extends ColliderBase {
   halfD: number;
   cos: number;
   sin: number;
+  rampStartY?: number;
+  rampEndY?: number;
 }
 
 export interface CylCollider extends ColliderBase {
@@ -110,11 +112,20 @@ export function clearColliderGroup(group: ColliderGroup): void {
   }
 }
 
+function getSlabSurfaceY(c: BoxCollider, lz: number): number {
+  if (c.rampStartY !== undefined && c.rampEndY !== undefined) {
+    const t = Math.max(0, Math.min(1, (lz + c.halfD) / (2 * c.halfD || 1)));
+    return c.rampStartY + t * (c.rampEndY - c.rampStartY);
+  }
+  return c.maxY;
+}
+
 /**
  * Returns the highest solid walkable/landable surface at (x, z), including terrain,
- * water level, and solid base floor/deck/bunker slabs (never sinking into raised decks or island bases).
+ * water level, solid base decks, multi-level skyscraper floors, and sloped staircase ramps.
+ * Pass maxY to query the floor beneath a unit's current level instead of jumping to upper floors.
  */
-export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false): number {
+export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false, maxY?: number): number {
   let best = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
   for (let i = 0; i < floorSlabs.length; i++) {
     const c = floorSlabs[i];
@@ -126,7 +137,9 @@ export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false)
     const lx = dx * c.cos - dz * c.sin;
     const lz = dx * c.sin + dz * c.cos;
     if (Math.abs(lx) <= c.halfW && Math.abs(lz) <= c.halfD) {
-      best = c.maxY;
+      const sy = getSlabSurfaceY(c, lz);
+      if (maxY !== undefined && sy > maxY) continue;
+      if (sy > best) best = sy;
     }
   }
   return best;
@@ -135,6 +148,8 @@ export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false)
 export interface BoxColliderOptions {
   isFloorSlab?: boolean;
   solidInExplore?: boolean;
+  rampStartY?: number;
+  rampEndY?: number;
 }
 
 export function addBoxCollider(
@@ -175,6 +190,8 @@ export function addBoxCollider(
     baseIdx,
     isFloorSlab: opts?.isFloorSlab,
     solidInExplore: opts?.solidInExplore,
+    rampStartY: opts?.rampStartY,
+    rampEndY: opts?.rampEndY,
   };
   colliders.push(box);
   if (box.isFloorSlab) {
@@ -252,7 +269,22 @@ export function resolveGroundCollision(
       }
       if (yTop < c.minY) continue;
 
-      // Support standing on top of low flat obstacles (e.g. platforms/bunkers)
+      // Walkable sloped ramp / staircase slab (never pushes sideways, smoothly lifts/lowers units)
+      if (c.kind === 'box' && c.rampStartY !== undefined && c.rampEndY !== undefined) {
+        const dx = rx - c.cx;
+        const dz = rz - c.cz;
+        const lx = dx * c.cos - dz * c.sin;
+        const lz = dx * c.sin + dz * c.cos;
+        if (Math.abs(lx) <= c.halfW + radius * 0.5 && Math.abs(lz) <= c.halfD + radius * 0.5) {
+          const surfY = getSlabSurfaceY(c, lz);
+          if (yBot >= surfY - 1.45 && yBot <= surfY + 2.2) {
+            if (surfY > topY) topY = surfY;
+          }
+        }
+        continue;
+      }
+
+      // Support standing on top of low flat obstacles (e.g. platforms/bunkers/multi-level floors)
       if (yBot >= c.maxY - 0.9 && yBot <= c.maxY + 1.5) {
         if (containsXZ(c, rx, rz, radius * 0.45)) {
           if (c.maxY > topY) topY = c.maxY;

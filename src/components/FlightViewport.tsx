@@ -1314,7 +1314,7 @@ export function FlightViewport({
           combat.carPos.y + 2.4 + groundAimPitch * 18,
           combat.carPos.z - Math.cos(groundAimYaw) * 28
         );
-        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
+        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive, combat.carPos.y + 3.0);
         _camDesired.y = Math.max(_camDesired.y, camGround + 2.2);
         _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-10 * dt));
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-12 * dt));
@@ -1361,7 +1361,7 @@ export function FlightViewport({
         const camY = combat.footPos.y + shoulderUp - sinP * dist * 0.68;
 
         _camDesired.set(combat.footPos.x + rx + backX, camY, combat.footPos.z + rz + backZ);
-        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
+        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive, combat.footPos.y + 2.6);
         _camDesired.y = Math.max(_camDesired.y, camGround + 0.85);
 
         // Look downrange along the player's exact aim ray past the right shoulder

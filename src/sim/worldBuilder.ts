@@ -548,9 +548,13 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const lampHeadMesh = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, MAX_LAMPS);
 
   const cityCount = isSoftwareGl ? 110 : 185;
+  const maxMultiLevel = isSoftwareGl ? 10 : 20;
   const lobbyH = 7.0;
+  const FLOOR_H = 6.5;
+  const SLAB_T = 0.42;
   const cityUpperGeo = new THREE.BoxGeometry(1, 1, 1);
   cityUpperGeo.translate(0, 0.5, 0);
+  const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const lobbyWallGeo = new THREE.BoxGeometry(1, lobbyH, 1);
   lobbyWallGeo.translate(0, lobbyH * 0.5, 0);
   const lobbyFloorGeo = new THREE.BoxGeometry(1, 0.3, 1);
@@ -564,8 +568,12 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
   const lobbyWallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.25 });
   const lobbyFloorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.1 });
+  const stairRampMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78, metalness: 0.28 });
+  const railAccentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55, metalness: 0.2 });
   const lobbyGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const cityMesh = new THREE.InstancedMesh(cityUpperGeo, cityEmissiveMat, cityCount);
+  const cityTier2 = new THREE.InstancedMesh(cityUpperGeo, cityEmissiveMat, cityCount);
+  const cityTier3 = new THREE.InstancedMesh(cityUpperGeo, cityEmissiveMat, cityCount);
   const lobbyLeft = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
   const lobbyRight = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
   const lobbyBack = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
@@ -583,16 +591,19 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lobbyFrontL,
     lobbyFrontR,
     lobbyFloor,
-    lobbyCeil,
     lobbyFound,
     lobbyGlow,
   ];
+  const multiLevelGroup = new THREE.Group();
 
   const dummy = new THREE.Object3D();
   const cTint = new THREE.Color();
 
   const rebuildCitySkyline = () => {
     clearColliderGroup('city');
+    while (multiLevelGroup.children.length > 0) {
+      multiLevelGroup.remove(multiLevelGroup.children[0]);
+    }
     setBuildingCrateSpots('world', airportInteriorSpots);
     const lobbySpots: BuildingCrateSpot[] = [];
     const wt = 1.4;
@@ -652,6 +663,11 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     const addEdgeZ = (gx: number, gz: number) => usedEdgesZ.set(`${gx},${gz}`, [gx, gz]);
 
     let placedBuildings = 0;
+    let placedUpperMain = 0;
+    let placedTier2 = 0;
+    let placedTier3 = 0;
+    let placedL1Ceils = 0;
+    let placedMulti = 0;
     let placedSidewalks = 0;
     let placedLamps = 0;
 
@@ -733,17 +749,9 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         bcz - lx * sin + lz * cos,
       ];
 
-      // Upper skyscraper tower sits cleanly on top of the enterable 7m lobby
-      dummy.position.set(bcx, baseTopY + lobbyH, bcz);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, h - lobbyH, d);
-      dummy.updateMatrix();
-      cityMesh.setMatrixAt(placedBuildings, dummy.matrix);
-      addBoxCollider('city', bcx, bcz, baseTopY + lobbyH - 0.1, baseTopY + h, w, d, rotY, 'Skyscraper');
-
+      const isMultiLevel = placedMulti < maxMultiLevel && w >= 34 && d >= 34;
       const tone = 0.72 + ((seed * 13) % 28) * 0.01;
       cTint.setRGB(tone, tone * 1.02, tone * 1.06);
-      cityMesh.setColorAt(placedBuildings, cTint);
 
       // Ground-floor hollow lobby walls with deep foundation skirt & open front doorway (+Z) facing street
       const putWall = (mesh: THREE.InstancedMesh, lx: number, lz: number, sw: number, sd: number) => {
@@ -767,7 +775,6 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       dummy.scale.set(w, 1, d);
       dummy.updateMatrix();
       lobbyFloor.setMatrixAt(placedBuildings, dummy.matrix);
-      lobbyCeil.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyFound.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyGlow.setMatrixAt(placedBuildings, dummy.matrix);
       addBoxCollider(
@@ -784,6 +791,257 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         { isFloorSlab: true, solidInExplore: true }
       );
       lobbySpots.push({ x: bcx, z: bcz, y: baseTopY + 0.3, kind: 'lobby' });
+
+      // Helper to place tiered setback upper tower shafts (adds authentic multi-level skyline silhouette)
+      const addUpperTieredTower = (startY: number, totalTopH: number) => {
+        const shaftH = totalTopH - (startY - baseTopY);
+        if (shaftH < 6) return;
+        dummy.position.set(bcx, startY, bcz);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(w, shaftH, d);
+        dummy.updateMatrix();
+        cityMesh.setMatrixAt(placedUpperMain, dummy.matrix);
+        cityMesh.setColorAt(placedUpperMain, cTint);
+        placedUpperMain++;
+        addBoxCollider('city', bcx, bcz, startY - 0.1, startY + shaftH, w, d, rotY, 'Skyscraper');
+
+        // Second narrower setback tier for medium & tall buildings
+        const curTopY = startY + shaftH;
+        if (totalTopH > 44) {
+          const t2W = w * 0.68;
+          const t2D = d * 0.68;
+          const t2H = 14 + (seed % 24);
+          dummy.position.set(bcx, curTopY, bcz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(t2W, t2H, t2D);
+          dummy.updateMatrix();
+          cityTier2.setMatrixAt(placedTier2, dummy.matrix);
+          cityTier2.setColorAt(placedTier2, cTint);
+          placedTier2++;
+          addBoxCollider('city', bcx, bcz, curTopY - 0.1, curTopY + t2H, t2W, t2D, rotY, 'Skyscraper Tier');
+
+          // Third penthouse crown tier on tallest downtown towers
+          if (totalTopH > 72) {
+            const t3W = w * 0.38;
+            const t3D = d * 0.38;
+            const t3H = 8 + ((seed * 7) % 14);
+            dummy.position.set(bcx, curTopY + t2H, bcz);
+            dummy.rotation.set(0, rotY, 0);
+            dummy.scale.set(t3W, t3H, t3D);
+            dummy.updateMatrix();
+            cityTier3.setMatrixAt(placedTier3, dummy.matrix);
+            cityTier3.setColorAt(placedTier3, cTint);
+            placedTier3++;
+            addBoxCollider(
+              'city',
+              bcx,
+              bcz,
+              curTopY + t2H - 0.1,
+              curTopY + t2H + t3H,
+              t3W,
+              t3D,
+              rotY,
+              'Skyscraper Crown'
+            );
+          }
+        }
+      };
+
+      if (isMultiLevel) {
+        // Walkable 3-Level Hero Skyscraper: Ground Lobby (L1) -> Mid Deck (L2) -> High Deck (L3) + optional Spire!
+        const l1Top = baseTopY + 0.3;
+        const l2Top = l1Top + FLOOR_H;
+        const l3Top = l2Top + FLOOR_H;
+        const ceilY = l3Top + FLOOR_H;
+        const bayW = 6.4;
+        const rampW = 4.8;
+        const landingD = 6.6;
+        const rampPadFront = 5.2;
+
+        const addBuildingPart = (
+          lx: number,
+          centerY: number,
+          lz: number,
+          pw: number,
+          ph: number,
+          pd: number,
+          mat: THREE.Material,
+          isFloor: boolean,
+          label: string
+        ) => {
+          const [wx, wz] = toW(lx, lz);
+          const m = new THREE.Mesh(unitBoxGeo, mat);
+          m.position.set(wx, centerY, wz);
+          m.rotation.set(0, rotY, 0);
+          m.scale.set(pw, ph, pd);
+          m.receiveShadow = isFloor;
+          multiLevelGroup.add(m);
+          addBoxCollider(
+            'city',
+            wx,
+            wz,
+            centerY - ph * 0.5,
+            centerY + ph * 0.5,
+            pw,
+            pd,
+            rotY,
+            label,
+            undefined,
+            isFloor ? { isFloorSlab: true, solidInExplore: true } : undefined
+          );
+        };
+
+        const addWalkableRamp = (
+          lx: number,
+          zStart: number,
+          yStart: number,
+          zEnd: number,
+          yEnd: number
+        ) => {
+          const zMid = (zStart + zEnd) * 0.5;
+          const [wx, wz] = toW(lx, zMid);
+          const dz = zEnd - zStart;
+          const dy = yEnd - yStart;
+          const len = Math.hypot(dz, dy);
+          const pitch = -Math.atan2(dy, dz);
+          const rampThick = 0.36;
+
+          const mesh = new THREE.Mesh(unitBoxGeo, stairRampMat);
+          mesh.rotation.order = 'YXZ';
+          mesh.position.set(wx, (yStart + yEnd) * 0.5 - rampThick * 0.5, wz);
+          mesh.rotation.set(pitch, rotY, 0);
+          mesh.scale.set(rampW, rampThick, len);
+          mesh.receiveShadow = true;
+          multiLevelGroup.add(mesh);
+
+          // High-visibility amber side curb strip along ramp edges so stairs pop immediately
+          for (const side of [-1, 1]) {
+            const [rx, rz] = toW(lx + side * (rampW * 0.5 - 0.14), zMid);
+            const rail = new THREE.Mesh(unitBoxGeo, railAccentMat);
+            rail.rotation.order = 'YXZ';
+            rail.position.set(rx, (yStart + yEnd) * 0.5 + 0.18, rz);
+            rail.rotation.set(pitch, rotY, 0);
+            rail.scale.set(0.24, 0.36, len);
+            multiLevelGroup.add(rail);
+          }
+
+          addBoxCollider(
+            'city',
+            wx,
+            wz,
+            Math.min(yStart, yEnd) - 0.8,
+            Math.max(yStart, yEnd) + 0.15,
+            rampW,
+            Math.abs(dz),
+            rotY,
+            'Skyscraper Stairs',
+            undefined,
+            { isFloorSlab: true, solidInExplore: true, rampStartY: yStart, rampEndY: yEnd }
+          );
+        };
+
+        // Helper for open-view perimeter tactical parapets (1.28m) + 4 corner structural columns
+        const addDeckPerimeter = (deckY: number, withColumns: boolean) => {
+          const paraH = 1.28;
+          const paraT = 0.85;
+          const pY = deckY + paraH * 0.5;
+          addBuildingPart(-w * 0.5 + paraT * 0.5, pY, 0, paraT, paraH, d, lobbyWallMat, false, 'Deck Rail');
+          addBuildingPart(w * 0.5 - paraT * 0.5, pY, 0, paraT, paraH, d, lobbyWallMat, false, 'Deck Rail');
+          addBuildingPart(0, pY, -d * 0.5 + paraT * 0.5, w, paraH, paraT, lobbyWallMat, false, 'Deck Rail');
+          addBuildingPart(0, pY, d * 0.5 - paraT * 0.5, w, paraH, paraT, lobbyWallMat, false, 'Deck Rail');
+
+          if (withColumns) {
+            const colS = 1.8;
+            const colY = deckY + FLOOR_H * 0.5;
+            for (const sx of [-1, 1]) {
+              for (const sz of [-1, 1]) {
+                addBuildingPart(
+                  sx * (w * 0.5 - colS * 0.5),
+                  colY,
+                  sz * (d * 0.5 - colS * 0.5),
+                  colS,
+                  FLOOR_H,
+                  colS,
+                  concreteMat,
+                  false,
+                  'Skyscraper Column'
+                );
+              }
+            }
+          }
+        };
+
+        // Ramp 1: Left interior bay (-X), rising from front (+Z) L1 lobby to back (-Z) L2 landing
+        addWalkableRamp(-w * 0.5 + wt + rampW * 0.5, -d * 0.5 + landingD, l2Top, d * 0.5 - rampPadFront, l1Top);
+
+        // Level 2 Floor Deck (with open stairwell cutout directly above Ramp 1)
+        addBuildingPart(bayW * 0.5, l2Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, lobbyFloorMat, true, 'Skyscraper Floor L2');
+        addBuildingPart(
+          -w * 0.5 + bayW * 0.5,
+          l2Top - SLAB_T * 0.5,
+          -d * 0.5 + landingD * 0.5,
+          bayW,
+          SLAB_T,
+          landingD,
+          lobbyFloorMat,
+          true,
+          'Skyscraper Landing L2'
+        );
+        addDeckPerimeter(l2Top, true);
+
+        // Ramp 2: Right interior bay (+X), rising from back (-Z) L2 deck to front (+Z) L3 landing
+        addWalkableRamp(w * 0.5 - wt - rampW * 0.5, -d * 0.5 + rampPadFront, l2Top, d * 0.5 - landingD, l3Top);
+
+        // Level 3 Floor Deck (with open stairwell cutout directly above Ramp 2)
+        addBuildingPart(-bayW * 0.5, l3Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, lobbyFloorMat, true, 'Skyscraper Floor L3');
+        addBuildingPart(
+          w * 0.5 - bayW * 0.5,
+          l3Top - SLAB_T * 0.5,
+          d * 0.5 - landingD * 0.5,
+          bayW,
+          SLAB_T,
+          landingD,
+          lobbyFloorMat,
+          true,
+          'Skyscraper Landing L3'
+        );
+
+        // Ceiling glow lights on Level 2 & Level 3
+        const l2Glow = new THREE.Mesh(unitBoxGeo, lobbyGlowMat);
+        l2Glow.position.set(bcx, l3Top - SLAB_T - 0.14, bcz);
+        l2Glow.rotation.set(0, rotY, 0);
+        l2Glow.scale.set(w * 0.35, 0.18, d * 0.35);
+        multiLevelGroup.add(l2Glow);
+
+        const [l2cx, l2cz] = toW(bayW * 0.4, 0);
+        const [l3cx, l3cz] = toW(-bayW * 0.4, 0);
+        lobbySpots.push({ x: l2cx, z: l2cz, y: l2Top, kind: 'lobby' });
+        lobbySpots.push({ x: l3cx, z: l3cz, y: l3Top, kind: 'lobby' });
+
+        // Alternate between soaring tiered spires above Level 3 and open-air Level 3 rooftop decks!
+        const hasUpperSpire = h > ceilY - baseTopY + 14;
+        addDeckPerimeter(l3Top, hasUpperSpire);
+        if (hasUpperSpire) {
+          addBuildingPart(0, ceilY - SLAB_T * 0.5, 0, w, SLAB_T, d, concreteMat, true, 'Skyscraper Deck Ceiling');
+          const l3Glow = new THREE.Mesh(unitBoxGeo, lobbyGlowMat);
+          l3Glow.position.set(bcx, ceilY - SLAB_T - 0.14, bcz);
+          l3Glow.rotation.set(0, rotY, 0);
+          l3Glow.scale.set(w * 0.35, 0.18, d * 0.35);
+          multiLevelGroup.add(l3Glow);
+          addUpperTieredTower(ceilY, h);
+        }
+
+        placedMulti++;
+      } else {
+        // Standard skyscraper: hollow ground lobby + solid ceiling + multi-tier setback upper tower
+        dummy.position.set(bcx, baseTopY, bcz);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(w, 1, d);
+        dummy.updateMatrix();
+        lobbyCeil.setMatrixAt(placedL1Ceils++, dummy.matrix);
+        addUpperTieredTower(baseTopY + lobbyH, h);
+      }
+
       placedBuildings++;
     }
 
@@ -870,10 +1128,25 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       lm.computeBoundingSphere();
     }
 
-    cityMesh.count = placedBuildings;
+    cityMesh.count = placedUpperMain;
     cityMesh.instanceMatrix.needsUpdate = true;
     if (cityMesh.instanceColor) cityMesh.instanceColor.needsUpdate = true;
     cityMesh.computeBoundingSphere();
+
+    cityTier2.count = placedTier2;
+    cityTier2.instanceMatrix.needsUpdate = true;
+    if (cityTier2.instanceColor) cityTier2.instanceColor.needsUpdate = true;
+    cityTier2.computeBoundingSphere();
+
+    cityTier3.count = placedTier3;
+    cityTier3.instanceMatrix.needsUpdate = true;
+    if (cityTier3.instanceColor) cityTier3.instanceColor.needsUpdate = true;
+    cityTier3.computeBoundingSphere();
+
+    lobbyCeil.count = placedL1Ceils;
+    lobbyCeil.instanceMatrix.needsUpdate = true;
+    lobbyCeil.computeBoundingSphere();
+
     for (const lp of lobbyParts) {
       lp.count = placedBuildings;
       lp.instanceMatrix.needsUpdate = true;
@@ -890,6 +1163,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lampArmMesh,
     lampHeadMesh,
     cityMesh,
+    cityTier2,
+    cityTier3,
+    lobbyCeil,
+    multiLevelGroup,
     ...lobbyParts
   );
   disposables.push(
@@ -908,6 +1185,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lampArmGeo,
     lampHeadGeo,
     cityUpperGeo,
+    unitBoxGeo,
     lobbyWallGeo,
     lobbyFloorGeo,
     lobbyCeilGeo,
@@ -915,6 +1193,8 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lobbyGlowGeo,
     lobbyWallMat,
     lobbyFloorMat,
+    stairRampMat,
+    railAccentMat,
     lobbyGlowMat
   );
 

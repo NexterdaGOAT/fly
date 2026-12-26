@@ -1930,7 +1930,7 @@ export class CombatEngine {
       const nextZ = THREE.MathUtils.clamp(this.carPos.z - Math.cos(this.carYaw) * this.carSpeed * clampedDt, -6500, 6500);
 
       // Block driving into deep water (solid concrete island decks stay drivable)
-      if (getSolidSurfaceHeight(nextX, nextZ, this.exploreMode) > WATER_LEVEL - 0.8) {
+      if (getSolidSurfaceHeight(nextX, nextZ, this.exploreMode, this.carPos.y + 2.4) > WATER_LEVEL - 0.8) {
         this.carPos.x = nextX;
         this.carPos.z = nextZ;
       } else {
@@ -1951,7 +1951,9 @@ export class CombatEngine {
       const rawHC = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x, this.carPos.z));
       const onDeck = col.topY > rawHC;
       const hC = onDeck ? col.topY : rawHC;
-      const sampleTiltY = onDeck ? (sx: number, sz: number) => getSolidSurfaceHeight(sx, sz, this.exploreMode) : (sx: number, sz: number) => Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(sx, sz));
+      const sampleTiltY = onDeck
+        ? (sx: number, sz: number) => getSolidSurfaceHeight(sx, sz, this.exploreMode, hC + 2.4)
+        : (sx: number, sz: number) => Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(sx, sz));
       const hF = sampleTiltY(this.carPos.x - Math.sin(this.carYaw) * 2.8, this.carPos.z - Math.cos(this.carYaw) * 2.8);
       const hR = sampleTiltY(this.carPos.x + Math.cos(this.carYaw) * 2.0, this.carPos.z - Math.sin(this.carYaw) * 2.0);
       this.carPos.y = THREE.MathUtils.lerp(this.carPos.y, hC, 1 - Math.exp(-22 * clampedDt));
@@ -2006,8 +2008,8 @@ export class CombatEngine {
       if (mLen > 0.05) {
         const nextX = THREE.MathUtils.clamp(this.footPos.x + (mx / mLen) * moveSpd * clampedDt, -6500, 6500);
         const nextZ = THREE.MathUtils.clamp(this.footPos.z + (mz / mLen) * moveSpd * clampedDt, -6500, 6500);
-        const curH = getSolidSurfaceHeight(this.footPos.x, this.footPos.z, this.exploreMode);
-        const nextH = getSolidSurfaceHeight(nextX, nextZ, this.exploreMode);
+        const curH = getSolidSurfaceHeight(this.footPos.x, this.footPos.z, this.exploreMode, this.footPos.y + 2.0);
+        const nextH = getSolidSurfaceHeight(nextX, nextZ, this.exploreMode, this.footPos.y + 2.0);
         if (this.isParachuting || nextH > WATER_LEVEL - 0.5 || nextH > curH) {
           this.footPos.x = nextX;
           this.footPos.z = nextZ;
