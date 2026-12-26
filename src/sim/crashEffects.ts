@@ -170,9 +170,10 @@ export class CrashEffectsEngine {
     this.isSoftwareGl = isSoftwareGl;
     this.useOwnLight = options?.useOwnLight ?? true;
     this.autoExpireSec = options?.autoExpireSec ?? null;
-    this.shardCount = isSoftwareGl ? 18 : 38;
-    this.smokeCount = isSoftwareGl ? 24 : 46;
-    this.sparkCount = isSoftwareGl ? 32 : 68;
+    const isPooledAi = this.autoExpireSec !== null;
+    this.shardCount = isSoftwareGl ? (isPooledAi ? 12 : 18) : (isPooledAi ? 22 : 38);
+    this.smokeCount = isSoftwareGl ? (isPooledAi ? 16 : 24) : (isPooledAi ? 28 : 46);
+    this.sparkCount = isSoftwareGl ? (isPooledAi ? 20 : 32) : (isPooledAi ? 36 : 68);
 
     this.group.visible = false;
     this.group.add(this.blastGroup, this.debrisGroup);

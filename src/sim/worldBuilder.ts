@@ -166,7 +166,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   let towerLightPos = new THREE.Vector3(165, 62, 120);
   let airportInteriorSpots: BuildingCrateSpot[] = [];
   const airportsContainer = new THREE.Group();
-  let airportLightSprites: THREE.Sprite[] = [];
+  let airportLightMats: THREE.SpriteMaterial[] = [];
   let airportDisposables: Array<{ dispose: () => void }> = [];
   group.add(airportsContainer);
 
@@ -181,12 +181,18 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     }
     for (const d of airportDisposables) d.dispose();
     airportDisposables = [];
-    airportLightSprites = [];
+    airportLightMats = [];
     airportInteriorSpots = [];
 
     const hFloorMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.92, metalness: 0.08 });
     const hGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
-    airportDisposables.push(hFloorMat, hGlowMat);
+    const apMatWarmWhite = new THREE.SpriteMaterial({ map: glowTex, color: 0xfef3c7, transparent: true, depthWrite: false, opacity: 0.65 });
+    const apMatAmber = new THREE.SpriteMaterial({ map: glowTex, color: 0xfbbf24, transparent: true, depthWrite: false, opacity: 0.65 });
+    const apMatWhite = new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false, opacity: 0.72 });
+    const apMatRed = new THREE.SpriteMaterial({ map: glowTex, color: 0xef4444, transparent: true, depthWrite: false, opacity: 0.9 });
+    const apMatGreen = new THREE.SpriteMaterial({ map: glowTex, color: 0x22c55e, transparent: true, depthWrite: false, opacity: 0.85 });
+    airportLightMats.push(apMatWarmWhite, apMatAmber, apMatWhite, apMatRed, apMatGreen);
+    airportDisposables.push(hFloorMat, hGlowMat, apMatWarmWhite, apMatAmber, apMatWhite, apMatRed, apMatGreen);
 
     for (let ai = 0; ai < AIRPORTS.length; ai++) {
       const ap = AIRPORTS[ai];
@@ -238,75 +244,39 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     apGroup.add(apron);
     airportDisposables.push(apronGeo, apronMat);
 
-    // Runway edge lights & green/red threshold bars
+    // Runway edge lights & green/red threshold bars (shared SpriteMaterials to minimize shader/state switches)
     const edgeStep = ap.runwayLength / 16;
     for (let z = -ap.runwayLength * 0.5; z <= ap.runwayLength * 0.5; z += edgeStep) {
       for (const side of [-1, 1]) {
-        const sMat = new THREE.SpriteMaterial({
-          map: glowTex,
-          color: Math.abs(z) > ap.runwayLength * 0.35 ? 0xfbbf24 : 0xfef3c7,
-          transparent: true,
-          depthWrite: false,
-          opacity: 0.65,
-        });
-        airportDisposables.push(sMat);
-        const sprite = new THREE.Sprite(sMat);
+        const sprite = new THREE.Sprite(Math.abs(z) > ap.runwayLength * 0.35 ? apMatAmber : apMatWarmWhite);
         sprite.position.set(side * (ap.runwayWidth * 0.5 + 3.5), 1.4, z);
         sprite.scale.set(6.5, 6.5, 1);
         apGroup.add(sprite);
-        airportLightSprites.push(sprite);
       }
     }
 
     // Approach light centerline strobe array (south approach end)
     for (let k = 1; k <= 6; k++) {
-      const sMat = new THREE.SpriteMaterial({
-        map: glowTex,
-        color: 0xffffff,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.72,
-      });
-      airportDisposables.push(sMat);
-      const sprite = new THREE.Sprite(sMat);
+      const sprite = new THREE.Sprite(apMatWhite);
       sprite.position.set(0, 1.8 + k * 0.35, ap.runwayLength * 0.5 + k * 55);
       sprite.scale.set(9.5, 9.5, 1);
       apGroup.add(sprite);
-      airportLightSprites.push(sprite);
     }
 
     // PAPI Approach lights (4-light visual glideslope indicator left of touchdown zone)
     for (let p = 0; p < 4; p++) {
-      const sMat = new THREE.SpriteMaterial({
-        map: glowTex,
-        color: p < 2 ? 0xef4444 : 0xffffff,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.9,
-      });
-      airportDisposables.push(sMat);
-      const papi = new THREE.Sprite(sMat);
+      const papi = new THREE.Sprite(p < 2 ? apMatRed : apMatWhite);
       papi.position.set(-(ap.runwayWidth * 0.5 + 14 + p * 6), 1.8, ap.runwayLength * 0.33);
       papi.scale.set(7.5, 7.5, 1);
       apGroup.add(papi);
-      airportLightSprites.push(papi);
     }
 
     // Green threshold lights (south end)
     for (let tx = -ap.runwayWidth * 0.45; tx <= ap.runwayWidth * 0.45; tx += 9) {
-      const sMat = new THREE.SpriteMaterial({
-        map: glowTex,
-        color: 0x22c55e,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.85,
-      });
-      airportDisposables.push(sMat);
-      const green = new THREE.Sprite(sMat);
+      const green = new THREE.Sprite(apMatGreen);
       green.position.set(tx, 1.3, ap.runwayLength * 0.5 + 2);
       green.scale.set(5.5, 5.5, 1);
       apGroup.add(green);
-      airportLightSprites.push(green);
     }
 
     // Enterable Open-Bay Hangars (hollow left/right/back walls, arched roof, floor & open front facing apron!)
@@ -594,16 +564,34 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lobbyFound,
     lobbyGlow,
   ];
-  const multiLevelGroup = new THREE.Group();
+  // Instanced batches for all multi-level walkable skyscraper interiors (collapses ~580 draw calls -> 6!)
+  const MAX_ML_FLOOR = maxMultiLevel * 4 + 8;
+  const MAX_ML_WALL = maxMultiLevel * 8 + 16;
+  const MAX_ML_CONC = maxMultiLevel * 9 + 18;
+  const MAX_ML_RAMP = maxMultiLevel * 2 + 4;
+  const MAX_ML_RAIL = maxMultiLevel * 4 + 8;
+  const MAX_ML_GLOW = maxMultiLevel * 2 + 4;
+  const mlFloorMesh = new THREE.InstancedMesh(unitBoxGeo, lobbyFloorMat, MAX_ML_FLOOR);
+  mlFloorMesh.receiveShadow = true;
+  const mlWallMesh = new THREE.InstancedMesh(unitBoxGeo, lobbyWallMat, MAX_ML_WALL);
+  const mlConcreteMesh = new THREE.InstancedMesh(unitBoxGeo, concreteMat, MAX_ML_CONC);
+  const mlRampMesh = new THREE.InstancedMesh(unitBoxGeo, stairRampMat, MAX_ML_RAMP);
+  mlRampMesh.receiveShadow = true;
+  const mlRailMesh = new THREE.InstancedMesh(unitBoxGeo, railAccentMat, MAX_ML_RAIL);
+  const mlGlowMesh = new THREE.InstancedMesh(unitBoxGeo, lobbyGlowMat, MAX_ML_GLOW);
+  const mlMeshes = [mlFloorMesh, mlWallMesh, mlConcreteMesh, mlRampMesh, mlRailMesh, mlGlowMesh];
 
   const dummy = new THREE.Object3D();
   const cTint = new THREE.Color();
 
   const rebuildCitySkyline = () => {
     clearColliderGroup('city');
-    while (multiLevelGroup.children.length > 0) {
-      multiLevelGroup.remove(multiLevelGroup.children[0]);
-    }
+    let mlFloorCount = 0;
+    let mlWallCount = 0;
+    let mlConcCount = 0;
+    let mlRampCount = 0;
+    let mlRailCount = 0;
+    let mlGlowCount = 0;
     setBuildingCrateSpots('world', airportInteriorSpots);
     const lobbySpots: BuildingCrateSpot[] = [];
     const wt = 1.4;
@@ -865,17 +853,23 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
           pw: number,
           ph: number,
           pd: number,
-          mat: THREE.Material,
+          matKind: 'floor' | 'wall' | 'conc',
           isFloor: boolean,
           label: string
         ) => {
           const [wx, wz] = toW(lx, lz);
-          const m = new THREE.Mesh(unitBoxGeo, mat);
-          m.position.set(wx, centerY, wz);
-          m.rotation.set(0, rotY, 0);
-          m.scale.set(pw, ph, pd);
-          m.receiveShadow = isFloor;
-          multiLevelGroup.add(m);
+          dummy.rotation.order = 'XYZ';
+          dummy.position.set(wx, centerY, wz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(pw, ph, pd);
+          dummy.updateMatrix();
+          if (matKind === 'floor' && mlFloorCount < MAX_ML_FLOOR) {
+            mlFloorMesh.setMatrixAt(mlFloorCount++, dummy.matrix);
+          } else if (matKind === 'wall' && mlWallCount < MAX_ML_WALL) {
+            mlWallMesh.setMatrixAt(mlWallCount++, dummy.matrix);
+          } else if (matKind === 'conc' && mlConcCount < MAX_ML_CONC) {
+            mlConcreteMesh.setMatrixAt(mlConcCount++, dummy.matrix);
+          }
           addBoxCollider(
             'city',
             wx,
@@ -906,24 +900,27 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
           const pitch = -Math.atan2(dy, dz);
           const rampThick = 0.36;
 
-          const mesh = new THREE.Mesh(unitBoxGeo, stairRampMat);
-          mesh.rotation.order = 'YXZ';
-          mesh.position.set(wx, (yStart + yEnd) * 0.5 - rampThick * 0.5, wz);
-          mesh.rotation.set(pitch, rotY, 0);
-          mesh.scale.set(rampW, rampThick, len);
-          mesh.receiveShadow = true;
-          multiLevelGroup.add(mesh);
+          if (mlRampCount < MAX_ML_RAMP) {
+            dummy.rotation.order = 'YXZ';
+            dummy.position.set(wx, (yStart + yEnd) * 0.5 - rampThick * 0.5, wz);
+            dummy.rotation.set(pitch, rotY, 0);
+            dummy.scale.set(rampW, rampThick, len);
+            dummy.updateMatrix();
+            mlRampMesh.setMatrixAt(mlRampCount++, dummy.matrix);
+          }
 
           // High-visibility amber side curb strip along ramp edges so stairs pop immediately
           for (const side of [-1, 1]) {
+            if (mlRailCount >= MAX_ML_RAIL) break;
             const [rx, rz] = toW(lx + side * (rampW * 0.5 - 0.14), zMid);
-            const rail = new THREE.Mesh(unitBoxGeo, railAccentMat);
-            rail.rotation.order = 'YXZ';
-            rail.position.set(rx, (yStart + yEnd) * 0.5 + 0.18, rz);
-            rail.rotation.set(pitch, rotY, 0);
-            rail.scale.set(0.24, 0.36, len);
-            multiLevelGroup.add(rail);
+            dummy.rotation.order = 'YXZ';
+            dummy.position.set(rx, (yStart + yEnd) * 0.5 + 0.18, rz);
+            dummy.rotation.set(pitch, rotY, 0);
+            dummy.scale.set(0.24, 0.36, len);
+            dummy.updateMatrix();
+            mlRailMesh.setMatrixAt(mlRailCount++, dummy.matrix);
           }
+          dummy.rotation.order = 'XYZ';
 
           addBoxCollider(
             'city',
@@ -945,10 +942,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
           const paraH = 1.28;
           const paraT = 0.85;
           const pY = deckY + paraH * 0.5;
-          addBuildingPart(-w * 0.5 + paraT * 0.5, pY, 0, paraT, paraH, d, lobbyWallMat, false, 'Deck Rail');
-          addBuildingPart(w * 0.5 - paraT * 0.5, pY, 0, paraT, paraH, d, lobbyWallMat, false, 'Deck Rail');
-          addBuildingPart(0, pY, -d * 0.5 + paraT * 0.5, w, paraH, paraT, lobbyWallMat, false, 'Deck Rail');
-          addBuildingPart(0, pY, d * 0.5 - paraT * 0.5, w, paraH, paraT, lobbyWallMat, false, 'Deck Rail');
+          addBuildingPart(-w * 0.5 + paraT * 0.5, pY, 0, paraT, paraH, d, 'wall', false, 'Deck Rail');
+          addBuildingPart(w * 0.5 - paraT * 0.5, pY, 0, paraT, paraH, d, 'wall', false, 'Deck Rail');
+          addBuildingPart(0, pY, -d * 0.5 + paraT * 0.5, w, paraH, paraT, 'wall', false, 'Deck Rail');
+          addBuildingPart(0, pY, d * 0.5 - paraT * 0.5, w, paraH, paraT, 'wall', false, 'Deck Rail');
 
           if (withColumns) {
             const colS = 1.8;
@@ -962,7 +959,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
                   colS,
                   FLOOR_H,
                   colS,
-                  concreteMat,
+                  'conc',
                   false,
                   'Skyscraper Column'
                 );
@@ -975,7 +972,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         addWalkableRamp(-w * 0.5 + wt + rampW * 0.5, -d * 0.5 + landingD, l2Top, d * 0.5 - rampPadFront, l1Top);
 
         // Level 2 Floor Deck (with open stairwell cutout directly above Ramp 1)
-        addBuildingPart(bayW * 0.5, l2Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, lobbyFloorMat, true, 'Skyscraper Floor L2');
+        addBuildingPart(bayW * 0.5, l2Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, 'floor', true, 'Skyscraper Floor L2');
         addBuildingPart(
           -w * 0.5 + bayW * 0.5,
           l2Top - SLAB_T * 0.5,
@@ -983,7 +980,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
           bayW,
           SLAB_T,
           landingD,
-          lobbyFloorMat,
+          'floor',
           true,
           'Skyscraper Landing L2'
         );
@@ -993,7 +990,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         addWalkableRamp(w * 0.5 - wt - rampW * 0.5, -d * 0.5 + rampPadFront, l2Top, d * 0.5 - landingD, l3Top);
 
         // Level 3 Floor Deck (with open stairwell cutout directly above Ramp 2)
-        addBuildingPart(-bayW * 0.5, l3Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, lobbyFloorMat, true, 'Skyscraper Floor L3');
+        addBuildingPart(-bayW * 0.5, l3Top - SLAB_T * 0.5, 0, w - bayW, SLAB_T, d, 'floor', true, 'Skyscraper Floor L3');
         addBuildingPart(
           w * 0.5 - bayW * 0.5,
           l3Top - SLAB_T * 0.5,
@@ -1001,17 +998,20 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
           bayW,
           SLAB_T,
           landingD,
-          lobbyFloorMat,
+          'floor',
           true,
           'Skyscraper Landing L3'
         );
 
         // Ceiling glow lights on Level 2 & Level 3
-        const l2Glow = new THREE.Mesh(unitBoxGeo, lobbyGlowMat);
-        l2Glow.position.set(bcx, l3Top - SLAB_T - 0.14, bcz);
-        l2Glow.rotation.set(0, rotY, 0);
-        l2Glow.scale.set(w * 0.35, 0.18, d * 0.35);
-        multiLevelGroup.add(l2Glow);
+        if (mlGlowCount < MAX_ML_GLOW) {
+          dummy.rotation.order = 'XYZ';
+          dummy.position.set(bcx, l3Top - SLAB_T - 0.14, bcz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(w * 0.35, 0.18, d * 0.35);
+          dummy.updateMatrix();
+          mlGlowMesh.setMatrixAt(mlGlowCount++, dummy.matrix);
+        }
 
         const [l2cx, l2cz] = toW(bayW * 0.4, 0);
         const [l3cx, l3cz] = toW(-bayW * 0.4, 0);
@@ -1022,12 +1022,15 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         const hasUpperSpire = h > ceilY - baseTopY + 14;
         addDeckPerimeter(l3Top, hasUpperSpire);
         if (hasUpperSpire) {
-          addBuildingPart(0, ceilY - SLAB_T * 0.5, 0, w, SLAB_T, d, concreteMat, true, 'Skyscraper Deck Ceiling');
-          const l3Glow = new THREE.Mesh(unitBoxGeo, lobbyGlowMat);
-          l3Glow.position.set(bcx, ceilY - SLAB_T - 0.14, bcz);
-          l3Glow.rotation.set(0, rotY, 0);
-          l3Glow.scale.set(w * 0.35, 0.18, d * 0.35);
-          multiLevelGroup.add(l3Glow);
+          addBuildingPart(0, ceilY - SLAB_T * 0.5, 0, w, SLAB_T, d, 'conc', true, 'Skyscraper Deck Ceiling');
+          if (mlGlowCount < MAX_ML_GLOW) {
+            dummy.rotation.order = 'XYZ';
+            dummy.position.set(bcx, ceilY - SLAB_T - 0.14, bcz);
+            dummy.rotation.set(0, rotY, 0);
+            dummy.scale.set(w * 0.35, 0.18, d * 0.35);
+            dummy.updateMatrix();
+            mlGlowMesh.setMatrixAt(mlGlowCount++, dummy.matrix);
+          }
           addUpperTieredTower(ceilY, h);
         }
 
@@ -1147,6 +1150,17 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     lobbyCeil.instanceMatrix.needsUpdate = true;
     lobbyCeil.computeBoundingSphere();
 
+    mlFloorMesh.count = mlFloorCount;
+    mlWallMesh.count = mlWallCount;
+    mlConcreteMesh.count = mlConcCount;
+    mlRampMesh.count = mlRampCount;
+    mlRailMesh.count = mlRailCount;
+    mlGlowMesh.count = mlGlowCount;
+    for (const mm of mlMeshes) {
+      mm.instanceMatrix.needsUpdate = true;
+      mm.computeBoundingSphere();
+    }
+
     for (const lp of lobbyParts) {
       lp.count = placedBuildings;
       lp.instanceMatrix.needsUpdate = true;
@@ -1166,7 +1180,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     cityTier2,
     cityTier3,
     lobbyCeil,
-    multiLevelGroup,
+    ...mlMeshes,
     ...lobbyParts
   );
   disposables.push(
@@ -1266,9 +1280,9 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const mat = nightLightSprites[i].material as THREE.SpriteMaterial;
       mat.opacity = isNight ? 0.95 : 0.42;
     }
-    for (let i = 0; i < airportLightSprites.length; i++) {
-      const mat = airportLightSprites[i].material as THREE.SpriteMaterial;
-      mat.opacity = isNight ? 0.95 : 0.42;
+    const apOpacity = isNight ? 0.95 : 0.42;
+    for (let i = 0; i < airportLightMats.length; i++) {
+      airportLightMats[i].opacity = apOpacity;
     }
 
     waypointGroup.visible = showWaypoints;

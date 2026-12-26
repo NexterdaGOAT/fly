@@ -40,6 +40,56 @@ export type WorldCollider = BoxCollider | CylCollider;
 const colliders: WorldCollider[] = [];
 const floorSlabs: BoxCollider[] = [];
 
+// 2D spatial hash grids for O(1) collision & floor queries (lazily rebuilt after batch world edits)
+const CELL_SIZE = 128;
+const GRID_OFFSET = 2048;
+const GRID_STRIDE = 4096;
+let colliderGrid = new Map<number, number[]>();
+let floorGrid = new Map<number, number[]>();
+let gridDirty = true;
+let colStamp = new Int32Array(0);
+let colStampSeq = 1;
+
+function cellKey(cx: number, cz: number): number {
+  return (cx + GRID_OFFSET) * GRID_STRIDE + (cz + GRID_OFFSET);
+}
+
+function insertBoxIntoGrid(grid: Map<number, number[]>, idx: number, minX: number, maxX: number, minZ: number, maxZ: number): void {
+  const x0 = Math.floor(minX / CELL_SIZE);
+  const x1 = Math.floor(maxX / CELL_SIZE);
+  const z0 = Math.floor(minZ / CELL_SIZE);
+  const z1 = Math.floor(maxZ / CELL_SIZE);
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cz = z0; cz <= z1; cz++) {
+      const k = cellKey(cx, cz);
+      let bucket = grid.get(k);
+      if (!bucket) {
+        bucket = [];
+        grid.set(k, bucket);
+      }
+      bucket.push(idx);
+    }
+  }
+}
+
+function ensureGrids(): void {
+  if (!gridDirty) return;
+  colliderGrid = new Map();
+  floorGrid = new Map();
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    insertBoxIntoGrid(colliderGrid, i, c.minX, c.maxX, c.minZ, c.maxZ);
+  }
+  for (let i = 0; i < floorSlabs.length; i++) {
+    const c = floorSlabs[i];
+    insertBoxIntoGrid(floorGrid, i, c.minX, c.maxX, c.minZ, c.maxZ);
+  }
+  if (colStamp.length < colliders.length + 64) {
+    colStamp = new Int32Array(colliders.length + 128);
+  }
+  gridDirty = false;
+}
+
 // Exact rendered terrain height grid (bilinear + diagonal triangle-matched to Three.js PlaneGeometry)
 let gridWorldSize = 0;
 let gridSegments = 0;
@@ -110,6 +160,7 @@ export function clearColliderGroup(group: ColliderGroup): void {
   for (let i = floorSlabs.length - 1; i >= 0; i--) {
     if (floorSlabs[i].group === group) floorSlabs.splice(i, 1);
   }
+  gridDirty = true;
 }
 
 function getSlabSurfaceY(c: BoxCollider, lz: number): number {
@@ -127,8 +178,12 @@ function getSlabSurfaceY(c: BoxCollider, lz: number): number {
  */
 export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false, maxY?: number): number {
   let best = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
-  for (let i = 0; i < floorSlabs.length; i++) {
-    const c = floorSlabs[i];
+  if (floorSlabs.length === 0) return best;
+  ensureGrids();
+  const bucket = floorGrid.get(cellKey(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)));
+  if (!bucket) return best;
+  for (let bi = 0; bi < bucket.length; bi++) {
+    const c = floorSlabs[bucket[bi]];
     if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
     if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
     if (c.maxY <= best) continue;
@@ -197,6 +252,7 @@ export function addBoxCollider(
   if (box.isFloorSlab) {
     floorSlabs.push(box);
   }
+  gridDirty = true;
 }
 
 export function addCylCollider(
@@ -225,6 +281,7 @@ export function addCylCollider(
     label,
     baseIdx,
   });
+  gridDirty = true;
 }
 
 export interface GroundCollisionResult {
@@ -259,14 +316,34 @@ export function resolveGroundCollision(
 
   const yBot = footY + 0.35;
   const yTop = footY + height;
+  if (colliders.length === 0) {
+    return { x: rx, z: rz, hit, label, normalX, normalZ, topY };
+  }
+  ensureGrids();
 
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < colliders.length; i++) {
-      const c = colliders[i];
-      if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
-      if (rx + radius < c.minX || rx - radius > c.maxX || rz + radius < c.minZ || rz - radius > c.maxZ) {
-        continue;
-      }
+    const stamp = ++colStampSeq;
+    if (colStampSeq > 2000000000) {
+      colStamp.fill(0);
+      colStampSeq = 1;
+    }
+    const cx0 = Math.floor((rx - radius) / CELL_SIZE);
+    const cx1 = Math.floor((rx + radius) / CELL_SIZE);
+    const cz0 = Math.floor((rz - radius) / CELL_SIZE);
+    const cz1 = Math.floor((rz + radius) / CELL_SIZE);
+    for (let gcx = cx0; gcx <= cx1; gcx++) {
+      for (let gcz = cz0; gcz <= cz1; gcz++) {
+        const bucket = colliderGrid.get(cellKey(gcx, gcz));
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const i = bucket[bi];
+          if (colStamp[i] === stamp) continue;
+          colStamp[i] = stamp;
+          const c = colliders[i];
+          if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
+          if (rx + radius < c.minX || rx - radius > c.maxX || rz + radius < c.minZ || rz - radius > c.maxZ) {
+            continue;
+          }
       if (yTop < c.minY) continue;
 
       // Walkable sloped ramp / staircase slab (never pushes sideways, smoothly lifts/lowers units)
@@ -340,6 +417,8 @@ export function resolveGroundCollision(
           normalZ = wz / len;
         }
       }
+        }
+      }
     }
   }
 
@@ -381,13 +460,33 @@ export function testSphereVsWorld(
   ignoreBases = false,
   ignoreFloorTops = false
 ): SphereHitResult {
-  for (let i = 0; i < colliders.length; i++) {
-    const c = colliders[i];
-    if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
-    if (ignoreFloorTops && c.isFloorSlab && y >= c.maxY - 0.5) continue;
-    if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) {
-      continue;
-    }
+  if (colliders.length === 0) {
+    return { hit: false, nx: 0, ny: 1, nz: 0, pushDist: 0 };
+  }
+  ensureGrids();
+  const stamp = ++colStampSeq;
+  if (colStampSeq > 2000000000) {
+    colStamp.fill(0);
+    colStampSeq = 1;
+  }
+  const cx0 = Math.floor((x - radius) / CELL_SIZE);
+  const cx1 = Math.floor((x + radius) / CELL_SIZE);
+  const cz0 = Math.floor((z - radius) / CELL_SIZE);
+  const cz1 = Math.floor((z + radius) / CELL_SIZE);
+  for (let gcx = cx0; gcx <= cx1; gcx++) {
+    for (let gcz = cz0; gcz <= cz1; gcz++) {
+      const bucket = colliderGrid.get(cellKey(gcx, gcz));
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const i = bucket[bi];
+        if (colStamp[i] === stamp) continue;
+        colStamp[i] = stamp;
+        const c = colliders[i];
+        if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
+        if (ignoreFloorTops && c.isFloorSlab && y >= c.maxY - 0.5) continue;
+        if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) {
+          continue;
+        }
     if (y + radius < c.minY || y - radius > c.maxY) continue;
 
     if (c.kind === 'cyl') {
@@ -459,6 +558,8 @@ export function testSphereVsWorld(
           label: c.label,
           baseIdx: c.baseIdx,
         };
+      }
+      }
       }
     }
   }

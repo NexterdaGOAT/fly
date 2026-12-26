@@ -194,7 +194,7 @@ export function FlightViewport({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: coarse)').matches;
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.25 : 1.5)
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.15 : 1.35)
     );
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
