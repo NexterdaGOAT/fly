@@ -356,6 +356,11 @@ export function FlightViewport({
 
     let activeLiveryHex = 0xdca12a;
     let activePlaneStyle: PlaneVisualStyle | undefined;
+    let activeSoldierColors: { suitHex: number; gearHex: number; accentHex: number } = {
+      suitHex: 0x3b4d3e,
+      gearHex: 0x1e293b,
+      accentHex: 0x38bdf8,
+    };
     let activePlaneKey = '';
     let crashHidAircraft = false;
     let crashShakePending = 0;
@@ -382,17 +387,24 @@ export function FlightViewport({
     ) => {
       const airScale =
         activeAircraftId === 'horizon' ? 1.75 : activeAircraftId === 'falcon' ? 1.15 : 0.96;
-      const scale = kind === 'aircraft' ? airScale : kind === 'vehicle' ? 1.18 : 0.65;
+      const scale = kind === 'aircraft' ? airScale : kind === 'vehicle' ? 1.18 : 1.0;
       const hullHex =
-        kind === 'vehicle'
-          ? 0x4b5563
-          : activePlaneStyle?.hullHex ??
-            (activeAircraftId === 'horizon' ? 0xe5ebf2 : activeAircraftId === 'falcon' ? 0x64748b : 0xf1f5f9);
+        kind === 'trooper'
+          ? activeSoldierColors.suitHex
+          : kind === 'vehicle'
+            ? 0x4b5563
+            : activePlaneStyle?.hullHex ??
+              (activeAircraftId === 'horizon' ? 0xe5ebf2 : activeAircraftId === 'falcon' ? 0x64748b : 0xf1f5f9);
       const secondaryHex =
-        kind === 'vehicle'
-          ? 0x334155
-          : activePlaneStyle?.secondaryHex ?? 0x475569;
-      const liveryHex = activePlaneStyle?.liveryHex ?? activeLiveryHex;
+        kind === 'trooper'
+          ? activeSoldierColors.gearHex
+          : kind === 'vehicle'
+            ? 0x334155
+            : activePlaneStyle?.secondaryHex ?? 0x475569;
+      const liveryHex =
+        kind === 'trooper'
+          ? activeSoldierColors.accentHex
+          : activePlaneStyle?.liveryHex ?? activeLiveryHex;
 
       crashFx.trigger({
         position: pos,
@@ -404,23 +416,29 @@ export function FlightViewport({
         hullHex,
         secondaryHex,
         liveryHex,
-        impactSpeedMps: Math.max(25, impactSpeedMps),
+        impactSpeedMps: Math.max(kind === 'trooper' ? 5 : 25, impactSpeedMps),
       });
 
       const intensity = THREE.MathUtils.clamp(impactSpeedMps / 70, 0.85, 1.35) * (kind === 'aircraft' ? 1.15 : 0.9);
-      audio.playCrashImpact(surface, intensity);
-      crashShakePending = kind === 'aircraft' ? 2.1 : kind === 'vehicle' ? 1.45 : 0.9;
+      audio.playCrashImpact(surface, intensity, kind);
+      crashShakePending = kind === 'aircraft' ? 2.1 : kind === 'vehicle' ? 1.45 : 0.45;
       if (kind === 'aircraft') crashHidAircraft = true;
 
       // Frame initial orbit camera from a dramatic side-rear three-quarter angle
-      if (vel.lengthSq() > 4) {
-        wreckOrbitYaw = Math.atan2(-vel.x, -vel.z) + 0.7;
+      if (kind === 'trooper') {
+        wreckOrbitYaw = groundAimYaw + 0.65;
+        wreckOrbitPitch = 0.56;
+        wreckOrbitDist = 6.2;
       } else {
-        wreckOrbitYaw = 0.65;
+        if (vel.lengthSq() > 4) {
+          wreckOrbitYaw = Math.atan2(-vel.x, -vel.z) + 0.7;
+        } else {
+          wreckOrbitYaw = 0.65;
+        }
+        wreckOrbitPitch = surface === 'water' ? 0.36 : 0.3;
+        const specNow = AIRCRAFT_SPECS[activeAircraftId];
+        wreckOrbitDist = kind === 'aircraft' ? Math.max(26, specNow.chaseDistance * 1.65) : 24;
       }
-      wreckOrbitPitch = surface === 'water' ? 0.36 : 0.3;
-      const specNow = AIRCRAFT_SPECS[activeAircraftId];
-      wreckOrbitDist = kind === 'aircraft' ? Math.max(26, specNow.chaseDistance * 1.65) : kind === 'vehicle' ? 24 : 16;
       wreckZoomScale = 1.0;
     };
 
@@ -629,6 +647,18 @@ export function FlightViewport({
       setLoadout: (weapon: WeaponDef, vehicle: VehicleDef, plane: PlaneDef, duty: DutyDef) => {
         combat.setLoadout(weapon, vehicle, plane, duty);
         fpsRig.setWeaponStyle(weapon.modelStyle, weapon.bodyHex, weapon.accentHex);
+        activeSoldierColors = {
+          suitHex:
+            duty.category === 'Air'
+              ? 0x2f5378
+              : duty.category === 'Ground'
+                ? 0x4b5540
+                : duty.category === 'Command'
+                  ? 0x1e3a5f
+                  : 0x3b4d3e,
+          gearHex: 0x1e293b,
+          accentHex: weapon.accentHex,
+        };
         activeLiveryHex = plane.liveryHex;
         swapAircraft(
           plane.airframe,

@@ -1348,7 +1348,13 @@ export class CombatEngine {
     u.alive = true;
     u.respawnTimer = 0;
     const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
-    if (obj) obj.visible = !this.exploreMode;
+    if (obj) {
+      obj.visible = !this.exploreMode;
+      obj.rotation.set(0, u.yaw, 0);
+    }
+    if (u.kind === 'soldier' && u.soldierRig) {
+      u.soldierRig.setDowned?.(false);
+    }
   }
 
   public resetGroundPositionsNear(x: number, z: number, headingRad: number): void {
@@ -2420,13 +2426,23 @@ export class CombatEngine {
             }
             if (u.hp <= 0) {
               u.alive = false;
-              u.respawnTimer = u.isBoss ? 28 : 9.5;
+              u.respawnTimer = u.isBoss ? 28 : u.kind === 'soldier' ? 11.5 : 9.5;
               const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
-              if (obj) obj.visible = false;
-              this.spawnExplosion(u.position, u.isBoss ? 3.0 : u.kind === 'jet' ? 1.8 : u.kind === 'car' ? 1.45 : 0.85);
-              events.explosion = true;
+              if (u.kind === 'soldier' && u.soldierRig) {
+                const gy = Math.max(WATER_LEVEL, getSurfaceHeight(u.position.x, u.position.z));
+                u.soldierRig.root.visible = !this.exploreMode;
+                u.soldierRig.root.position.set(u.position.x, gy + 0.24, u.position.z);
+                u.soldierRig.root.rotation.order = 'YXZ';
+                u.soldierRig.root.rotation.set(-Math.PI / 2, u.yaw + (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.25);
+                u.soldierRig.setDowned?.(true);
+                this.spawnExplosion(u.position, 0.26);
+              } else {
+                if (obj) obj.visible = false;
+                this.spawnExplosion(u.position, u.isBoss ? 3.0 : u.kind === 'jet' ? 1.8 : 1.45);
+                events.explosion = true;
+              }
               const expDist = p.position.distanceTo(playerPos);
-              if (expDist < 420) {
+              if (expDist < 420 && u.kind !== 'soldier') {
                 events.explosionNear = true;
                 events.shakeImpulse = Math.max(events.shakeImpulse, u.isBoss ? 0.9 : 0.45 * (1 - expDist / 420));
               }

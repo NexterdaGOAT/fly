@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSurfaceHeight, getSurfaceNormal } from './collision';
+import { buildDownedTrooperModel } from './combatModels';
 import { WATER_LEVEL } from './worldData';
 
 export type CrashSurface = 'ground' | 'water' | 'building';
@@ -118,6 +119,7 @@ export class CrashEffectsEngine {
   private debris: DebrisBody[] = [];
   private primaryDebris: DebrisBody | null = null;
   private crashScale = 1;
+  private isTrooper = false;
   private smokeEmitTimer = 0;
   private fireEmitTimer = 0;
   private emberEmitTimer = 0;
@@ -139,6 +141,7 @@ export class CrashEffectsEngine {
 
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
   private readonly disposableMats: THREE.Material[] = [];
+  private readonly cleanupCallbacks: Array<() => void> = [];
 
   private readonly blastGeo: THREE.SphereGeometry;
   private readonly ringGeo: THREE.RingGeometry;
@@ -296,6 +299,7 @@ export class CrashEffectsEngine {
   public clear(): void {
     this.active = false;
     this.elapsed = 0;
+    this.isTrooper = false;
     this.primaryDebris = null;
     this.group.visible = false;
     this.fireLight.intensity = 0;
@@ -311,8 +315,10 @@ export class CrashEffectsEngine {
     }
     for (const g of this.disposableGeos) g.dispose();
     for (const m of this.disposableMats) m.dispose();
+    for (const fn of this.cleanupCallbacks) fn();
     this.disposableGeos.length = 0;
     this.disposableMats.length = 0;
+    this.cleanupCallbacks.length = 0;
     this.debris = [];
 
     for (const s of this.shards) s.active = false;
@@ -331,16 +337,45 @@ export class CrashEffectsEngine {
     this.active = true;
     this.elapsed = 0;
     this.surface = info.surface;
+    this.isTrooper = info.kind === 'trooper';
     const speedFactor = THREE.MathUtils.clamp(info.impactSpeedMps / 75, 0.75, 1.85);
-    this.crashScale = info.scale * (0.85 + speedFactor * 0.35);
+    this.crashScale = this.isTrooper ? 1.0 : info.scale * (0.85 + speedFactor * 0.35);
 
     const origin = info.position.clone();
     const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(origin.x, origin.z));
-    if (origin.y < groundY + 1.2) origin.y = groundY + 1.2;
+    if (origin.y < groundY + (this.isTrooper ? 0.25 : 1.2)) {
+      origin.y = groundY + (this.isTrooper ? 0.25 : 1.2);
+    }
     this.orbitCenter.copy(origin);
     this.group.visible = true;
 
     const isWater = info.surface === 'water';
+
+    if (this.isTrooper) {
+      // Tasteful non-gory downed trooper sequence: no huge fireball, scorch, or metal shrapnel
+      this.shockRingMat.opacity = 0;
+      this.secondaryRingMat.opacity = 0;
+      this.scorchMat.opacity = 0;
+      this.scorchDecal.visible = false;
+      this.fireLight.intensity = 0;
+
+      this.spawnStructuralDebris(info, origin, isWater);
+
+      const puffCount = isWater ? 8 : 5;
+      for (let i = 0; i < puffCount; i++) {
+        this.spawnPuff(
+          origin.x + randRange(-0.9, 0.9),
+          groundY + 0.35,
+          origin.z + randRange(-0.9, 0.9),
+          isWater ? 'splash' : 'smoke',
+          isWater ? 0.5 : 0.45,
+          isWater ? 2.1 : 1.9,
+          isWater ? 1.2 : 1.4,
+          isWater ? randRange(3.5, 8.0) : randRange(1.2, 3.0)
+        );
+      }
+      return;
+    }
 
     // 1. Shockwave rings & ground scorch decal
     this.shockRing.position.set(origin.x, Math.max(groundY + 0.35, origin.y * 0.2 + groundY * 0.8), origin.z);
@@ -589,9 +624,51 @@ export class CrashEffectsEngine {
     }
 
     if (info.kind === 'trooper') {
-      // Tactical gear blast marker
-      const pack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.8, 0.6)), charMat);
-      addPart(pack, 0, 0.5, 0, new THREE.Vector3(0, 5, 0), 0.5, true, true);
+      // Shared detailed tactical operator lying flat + detached detailed carbine
+      const downed = buildDownedTrooperModel({
+        suitHex: info.hullHex,
+        gearHex: info.secondaryHex,
+        accentHex: info.liveryHex,
+      });
+      this.cleanupCallbacks.push(downed.dispose);
+
+      const { body, rifle } = downed;
+      body.rotation.y = Math.random() * Math.PI * 2;
+      body.position.set(origin.x, origin.y + 0.24, origin.z);
+      this.debrisGroup.add(body);
+
+      const trooperBody: DebrisBody = {
+        mesh: body,
+        vel: new THREE.Vector3(randRange(-1.2, 1.2), 1.4, randRange(-1.2, 1.2)),
+        angVel: new THREE.Vector3(randRange(-0.9, 0.9), randRange(-0.6, 0.6), randRange(-0.6, 0.6)),
+        radius: 0.26,
+        restitution: 0.1,
+        bounces: 0,
+        settled: false,
+        sinking: false,
+        burning: false,
+        burnLife: 0,
+        isPrimary: true,
+      };
+      this.debris.push(trooperBody);
+      this.primaryDebris = trooperBody;
+
+      rifle.position.set(origin.x + randRange(-0.7, 0.7), origin.y + 0.55, origin.z + randRange(-0.7, 0.7));
+      rifle.rotation.set(0, Math.random() * Math.PI * 2, Math.PI / 2);
+      this.debrisGroup.add(rifle);
+      this.debris.push({
+        mesh: rifle,
+        vel: new THREE.Vector3(randRange(-2.8, 2.8), 3.4, randRange(-2.8, 2.8)),
+        angVel: new THREE.Vector3(randRange(-4.5, 4.5), randRange(-4.5, 4.5), randRange(-3.5, 3.5)),
+        radius: 0.1,
+        restitution: 0.28,
+        bounces: 0,
+        settled: false,
+        sinking: false,
+        burning: false,
+        burnLife: 0,
+        isPrimary: false,
+      });
       return;
     }
 
@@ -747,16 +824,18 @@ export class CrashEffectsEngine {
     this.elapsed += cdt;
     const isWater = this.surface === 'water';
 
-    // 1. Update shockwave rings
-    const ringT = Math.min(1, this.elapsed / 1.15);
-    const ringEase = 1 - Math.pow(1 - ringT, 3);
-    this.shockRing.scale.setScalar((1.5 + ringEase * 54) * this.crashScale);
-    this.shockRingMat.opacity = Math.max(0, (1 - ringT) * 0.85);
+    // 1. Update shockwave rings (skipped for downed troopers)
+    if (!this.isTrooper) {
+      const ringT = Math.min(1, this.elapsed / 1.15);
+      const ringEase = 1 - Math.pow(1 - ringT, 3);
+      this.shockRing.scale.setScalar((1.5 + ringEase * 54) * this.crashScale);
+      this.shockRingMat.opacity = Math.max(0, (1 - ringT) * 0.85);
 
-    const ring2T = Math.min(1, this.elapsed / 1.65);
-    const ring2Ease = 1 - Math.pow(1 - ring2T, 2.5);
-    this.secondaryRing.scale.setScalar((1.0 + ring2Ease * 40) * this.crashScale);
-    this.secondaryRingMat.opacity = Math.max(0, (1 - ring2T) * 0.65);
+      const ring2T = Math.min(1, this.elapsed / 1.65);
+      const ring2Ease = 1 - Math.pow(1 - ring2T, 2.5);
+      this.secondaryRing.scale.setScalar((1.0 + ring2Ease * 40) * this.crashScale);
+      this.secondaryRingMat.opacity = Math.max(0, (1 - ring2T) * 0.65);
+    }
 
     // 2. Update multi-stage fireball blooms
     for (const bs of this.blastSpheres) {
@@ -776,15 +855,19 @@ export class CrashEffectsEngine {
       bs.mat.opacity = Math.max(0, (1 - localT * localT) * bs.baseOpacity);
     }
 
-    // 3. Dynamic fire light flicker at wreck site
-    const wreck = this.primaryDebris ? this.primaryDebris.mesh.position : this.orbitCenter;
-    this.fireLight.position.set(wreck.x, Math.max(WATER_LEVEL + 2.5, wreck.y + 3.8), wreck.z);
-    if (isWater) {
-      this.fireLight.intensity = Math.max(0, 140 * this.crashScale * (1 - this.elapsed / 1.4));
+    // 3. Dynamic fire light flicker at wreck site (disabled for downed troopers)
+    if (this.isTrooper) {
+      this.fireLight.intensity = 0;
     } else {
-      const blastDecay = Math.max(0, 1 - this.elapsed / 1.1) * 180 * this.crashScale;
-      const flicker = 0.78 + Math.sin(this.elapsed * 23) * 0.14 + Math.cos(this.elapsed * 37) * 0.12;
-      this.fireLight.intensity = blastDecay + 24 * this.crashScale * flicker;
+      const wreck = this.primaryDebris ? this.primaryDebris.mesh.position : this.orbitCenter;
+      this.fireLight.position.set(wreck.x, Math.max(WATER_LEVEL + 2.5, wreck.y + 3.8), wreck.z);
+      if (isWater) {
+        this.fireLight.intensity = Math.max(0, 140 * this.crashScale * (1 - this.elapsed / 1.4));
+      } else {
+        const blastDecay = Math.max(0, 1 - this.elapsed / 1.1) * 180 * this.crashScale;
+        const flicker = 0.78 + Math.sin(this.elapsed * 23) * 0.14 + Math.cos(this.elapsed * 37) * 0.12;
+        this.fireLight.intensity = blastDecay + 24 * this.crashScale * flicker;
+      }
     }
 
     // 4. Update structural debris bodies (gravity, terrain bounce, friction, water splash/sink)
@@ -885,10 +968,10 @@ export class CrashEffectsEngine {
       }
     }
 
-    // Smoothly track orbit focus onto the primary fuselage wreck (stays above water surface for nice framing)
+    // Smoothly track orbit focus onto the primary wreck / downed trooper
     if (this.primaryDebris) {
       const tx = this.primaryDebris.mesh.position.x;
-      const ty = Math.max(WATER_LEVEL + 1.2, this.primaryDebris.mesh.position.y + 0.8);
+      const ty = Math.max(WATER_LEVEL + (this.isTrooper ? 0.45 : 1.2), this.primaryDebris.mesh.position.y + (this.isTrooper ? 0.3 : 0.8));
       const tz = this.primaryDebris.mesh.position.z;
       const follow = 1 - Math.exp(-5.5 * cdt);
       this.orbitCenter.x = THREE.MathUtils.lerp(this.orbitCenter.x, tx, follow);
@@ -896,8 +979,8 @@ export class CrashEffectsEngine {
       this.orbitCenter.z = THREE.MathUtils.lerp(this.orbitCenter.z, tz, follow);
     }
 
-    // 5. Continuous burning wreck smoke/flame/ember emission
-    if (!isWater) {
+    // 5. Continuous burning wreck smoke/flame/ember emission (skipped for downed troopers)
+    if (!isWater && !this.isTrooper) {
       this.smokeEmitTimer += cdt;
       if (this.smokeEmitTimer > 0.11) {
         this.smokeEmitTimer = 0;

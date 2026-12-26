@@ -200,11 +200,47 @@ export class FlightAudioEngine {
     this.playBeep(68, loud ? 0.42 : 0.26, loud ? 0.34 : 0.18, 'triangle');
   }
 
-  public playCrashImpact(surface: 'ground' | 'water' | 'building', intensity = 1): void {
+  public playCrashImpact(
+    surface: 'ground' | 'water' | 'building',
+    intensity = 1,
+    kind: 'aircraft' | 'vehicle' | 'trooper' = 'aircraft'
+  ): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const amp = Math.min(1.4, Math.max(0.65, intensity));
+
+    if (kind === 'trooper') {
+      // Crisp grounded thud + subtle armor/rifle clatter (no aircraft fireball or crackling fire)
+      const thud = this.ctx.createOscillator();
+      const tGain = this.ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(surface === 'water' ? 110 : 95, now);
+      thud.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+      tGain.gain.setValueAtTime(0.55 * amp, now);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      thud.connect(tGain);
+      tGain.connect(this.masterGain);
+      thud.start(now);
+      thud.stop(now + 0.3);
+
+      if (this.noiseBuf) {
+        const cSrc = this.ctx.createBufferSource();
+        cSrc.buffer = this.noiseBuf;
+        const cFilter = this.ctx.createBiquadFilter();
+        cFilter.type = 'bandpass';
+        cFilter.frequency.setValueAtTime(surface === 'water' ? 760 : 920, now + 0.08);
+        cFilter.Q.value = surface === 'water' ? 0.7 : 2.1;
+        const cGain = this.ctx.createGain();
+        cGain.gain.setValueAtTime(0.22 * amp, now + 0.08);
+        cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        cSrc.connect(cFilter);
+        cFilter.connect(cGain);
+        cGain.connect(this.masterGain);
+        cSrc.start(now + 0.08, Math.random() * 1.1, 0.22);
+      }
+      return;
+    }
 
     // 1. Deep sub-bass impact boom (pitch sweep down)
     const subOsc = this.ctx.createOscillator();
