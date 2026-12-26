@@ -604,15 +604,15 @@ export function FlightHud({
                     const rwOff = 240 + s.tier * 28 + 62;
                     return (
                       <g key={`exp_rw_${s.id}`} transform={`translate(${s.x}, ${s.z})`}>
-                        {s.isIsland && (
+                        {(s.isIsland || Boolean(commercial)) && (
                           <ellipse
                             cx={rwOff * 0.25}
                             cy={0}
-                            rx={450}
-                            ry={Math.max(460, rwLen * 0.72)}
+                            rx={commercial ? 390 : 450}
+                            ry={Math.max(commercial ? 410 : 460, rwLen * 0.72)}
                             transform={`rotate(${rwHdg})`}
-                            fill="rgba(14,165,233,0.14)"
-                            stroke="rgba(56,189,248,0.5)"
+                            fill={commercial ? 'rgba(245,158,11,0.16)' : 'rgba(14,165,233,0.14)'}
+                            stroke={commercial ? 'rgba(251,191,36,0.72)' : 'rgba(56,189,248,0.5)'}
                             strokeWidth="32"
                             strokeDasharray="110 70"
                           />
@@ -624,8 +624,8 @@ export function FlightHud({
                             width={rwW}
                             height={rwLen}
                             rx={14}
-                            fill="#cbd5e1"
-                            opacity="0.9"
+                            fill={commercial ? '#fbbf24' : '#cbd5e1'}
+                            opacity="0.92"
                           />
                           <line
                             x1={rwOff}
@@ -637,6 +637,18 @@ export function FlightHud({
                             strokeDasharray="55 42"
                           />
                         </g>
+                        {commercial && (
+                          <text
+                            x={0}
+                            y={-420}
+                            textAnchor="middle"
+                            fontSize="270"
+                            fontWeight="800"
+                            fill="#fcd34d"
+                          >
+                            FUEL
+                          </text>
+                        )}
                       </g>
                     );
                   })}

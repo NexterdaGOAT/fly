@@ -179,6 +179,7 @@ export class CombatEngine {
   private sectorMeshes: Array<{
     pillar: THREE.Mesh;
     ring: THREE.Mesh;
+    fuelGroup: THREE.Group | null;
     baseRig: MilitaryBaseRig;
     state: SectorState;
     raidAirDone: boolean;
@@ -392,9 +393,62 @@ export class CombatEngine {
       this.group.add(baseRig.group);
       this.group.add(baseRig.runwayGroup);
 
+      const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
+      let fuelGroup: THREE.Group | null = null;
+      if (isOuterRunway) {
+        const apRotY = (-def.runwayHeadingDeg * Math.PI) / 180;
+        const rwx = def.x + Math.cos(apRotY) * def.runwayOffsetX;
+        const rwz = def.z - Math.sin(apRotY) * def.runwayOffsetX;
+        const rwy = Math.max(WATER_LEVEL, getSurfaceHeight(rwx, rwz));
+        fuelGroup = new THREE.Group();
+        const fPillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(8, 12, 165, 10, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0xf59e0b,
+            transparent: true,
+            opacity: 0.24,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        fPillar.position.y = 82.5;
+        const fRing = new THREE.Mesh(
+          new THREE.RingGeometry(48, 60, 28).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({
+            color: 0xfbbf24,
+            transparent: true,
+            opacity: 0.78,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        fRing.position.y = 1.6;
+        // Twin amber fuel tanks beside the apron edge
+        const tankMat = new THREE.MeshStandardMaterial({
+          color: 0xf59e0b,
+          emissive: 0x78350f,
+          emissiveIntensity: 0.25,
+          roughness: 0.4,
+          metalness: 0.45,
+        });
+        const tankGeo = new THREE.CylinderGeometry(4.2, 4.2, 14, 12);
+        tankGeo.rotateZ(Math.PI / 2);
+        const t1 = new THREE.Mesh(tankGeo, tankMat);
+        t1.position.set(def.runwayWidth * 0.5 + 14, 4.6, -12);
+        const t2 = new THREE.Mesh(tankGeo, tankMat);
+        t2.position.set(def.runwayWidth * 0.5 + 14, 4.6, 12);
+        fuelGroup.add(fPillar, fRing, t1, t2);
+        fuelGroup.position.set(rwx, rwy, rwz);
+        fuelGroup.rotation.y = apRotY;
+        fuelGroup.visible = false;
+        this.group.add(fuelGroup);
+      }
+
       this.sectorMeshes.push({
         pillar,
         ring,
+        fuelGroup,
         baseRig,
         raidAirDone: false,
         raidCarDone: false,
@@ -570,6 +624,9 @@ export class CombatEngine {
       sm.ring.visible = !enabled;
       sm.baseRig.group.visible = !enabled;
       sm.baseRig.runwayGroup.visible = !enabled || isOuterRunway;
+      if (sm.fuelGroup) {
+        sm.fuelGroup.visible = this.commercialMode && isOuterRunway;
+      }
     }
     for (const lc of this.lootCrates) {
       lc.group.visible = lc.active && (!enabled || (lc.alwaysGold && !this.commercialMode));
@@ -807,11 +864,28 @@ export class CombatEngine {
       return false;
     }
     const clampedDt = Math.min(dt, 0.05);
-    if (onGround && this.isInAlliedBaseOrAirport(x, z)) {
-      if (this.planeFuel < 100) {
-        this.planeFuel = Math.min(100, this.planeFuel + 22 * clampedDt);
+    if (onGround) {
+      if (this.commercialMode) {
+        const stationName = this.isOnCommercialFuelStation(x, z);
+        if (stationName) {
+          if (this.planeFuel < 100) {
+            this.planeFuel = Math.min(100, this.planeFuel + 28 * clampedDt);
+            const pct = Math.round(this.planeFuel);
+            this.lastEvent =
+              pct >= 100
+                ? `FUEL STATION (${stationName}) · 100% Full — Ready for takeoff!`
+                : `FUEL STATION (${stationName}) · Refueling ${pct}%…`;
+            this.lastEventTimer = 1.4;
+          }
+          return false;
+        }
       }
-      return false;
+      if (this.isInAlliedBaseOrAirport(x, z)) {
+        if (this.planeFuel < 100) {
+          this.planeFuel = Math.min(100, this.planeFuel + 22 * clampedDt);
+        }
+        return false;
+      }
     }
     if (actualThrust > 0.02 && this.planeFuel > 0) {
       const burn = (0.08 + actualThrust * 0.56) * clampedDt;
@@ -1090,6 +1164,17 @@ export class CombatEngine {
       const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
       newRig.group.visible = !this.exploreMode;
       newRig.runwayGroup.visible = !this.exploreMode || isOuterRunway;
+      if (sm.fuelGroup) {
+        if (isOuterRunway) {
+          const apRotY = (-def.runwayHeadingDeg * Math.PI) / 180;
+          const rwx = def.x + Math.cos(apRotY) * def.runwayOffsetX;
+          const rwz = def.z - Math.sin(apRotY) * def.runwayOffsetX;
+          const rwy = Math.max(WATER_LEVEL, getSurfaceHeight(rwx, rwz));
+          sm.fuelGroup.position.set(rwx, rwy, rwz);
+          sm.fuelGroup.rotation.y = apRotY;
+        }
+        sm.fuelGroup.visible = this.commercialMode && isOuterRunway;
+      }
       sm.baseRig = newRig;
       this.group.add(newRig.group);
       this.group.add(newRig.runwayGroup);
@@ -1335,6 +1420,27 @@ export class CombatEngine {
     this.hasParkedPlane = false;
     this.hasParkedCar = false;
     this.syncParkedColliders();
+  }
+
+  public isOnCommercialFuelStation(x: number, z: number): string | null {
+    for (let i = 0; i < BATTLE_SECTORS.length; i++) {
+      const def = BATTLE_SECTORS[i];
+      if (!def.isIsland && def.tier < 4) continue;
+      const rad = (def.runwayHeadingDeg * Math.PI) / 180;
+      const dx = x - def.x;
+      const dz = z - def.z;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const localX = dx * cos + dz * sin;
+      const localZ = -dx * sin + dz * cos;
+      if (
+        Math.abs(localX - def.runwayOffsetX) <= def.runwayWidth * 0.5 + 95 &&
+        Math.abs(localZ) <= def.runwayLength * 0.5 + 125
+      ) {
+        return this.sectorMeshes[i]?.state.name || def.name;
+      }
+    }
+    return null;
   }
 
   public isInAlliedBaseOrAirport(x: number, z: number): boolean {

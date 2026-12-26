@@ -128,18 +128,9 @@ interface CampaignState {
   commercialCompletedContinents: ContinentId[];
 }
 
-function isContinentUnlockedForCommercial(id: ContinentId, completed: ContinentId[]): boolean {
+function isContinentUnlockedForBattle(id: ContinentId, conquered: ContinentId[]): boolean {
   const idx = CONTINENTS.findIndex((c) => c.id === id);
-  return idx <= 0 || completed.includes(CONTINENTS[idx - 1].id);
-}
-
-function getHighestUnlockedCommercialContinent(completed: ContinentId[]): ContinentId {
-  let best: ContinentId = CONTINENTS[0].id;
-  for (let i = 1; i < CONTINENTS.length; i++) {
-    if (completed.includes(CONTINENTS[i - 1].id)) best = CONTINENTS[i].id;
-    else break;
-  }
-  return best;
+  return idx <= 0 || conquered.includes(CONTINENTS[idx - 1].id);
 }
 
 function loadCampaign(): CampaignState {
@@ -1242,14 +1233,11 @@ export default function App() {
   }, []);
 
   const handleSelectContinent = useCallback((id: ContinentId, explore?: boolean) => {
-    if (
-      commercialModeRef.current &&
-      id !== activeContinentRef.current &&
-      !isContinentUnlockedForCommercial(id, campaignRef.current.commercialCompletedContinents)
-    ) {
+    const wantsBattle = explore === false || (explore === undefined && !exploreMode && !commercialModeRef.current);
+    if (wantsBattle && !isContinentUnlockedForBattle(id, campaignRef.current.conquered)) {
       const targetIdx = CONTINENTS.findIndex((c) => c.id === id);
-      const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous';
-      showCareerBanner(`Complete a full ${prevName} lap in Commercial Mode first!`);
+      const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous continent';
+      showCareerBanner(`Conquer ${prevName} in Battle Mode first!`);
       return;
     }
     const actions = actionsRef.current;
@@ -1258,6 +1246,11 @@ export default function App() {
     const def = CONTINENT_MAP[id];
     const nextExplore = explore !== undefined ? explore : exploreMode;
     const leavingExplore = exploreMode && !nextExplore;
+    if (explore !== undefined && commercialModeRef.current) {
+      setCommercialPendingSwitch(null);
+      setCommercialMode(false);
+      actions?.setCommercialMode(false);
+    }
     setExploreMode(nextExplore);
     const mergedProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {
       ...campaignRef.current.continentProgress,
@@ -1303,7 +1296,13 @@ export default function App() {
   const handleDeployLocation = useCallback(
     (loc: AtlasLocation) => {
       if (commercialModeRef.current) {
-        showCareerBanner('Finish your current Commercial lap to leave this continent!');
+        showCareerBanner('Open World Map and pick a continent to start a new Commercial lap!');
+        return;
+      }
+      if (!exploreMode && !isContinentUnlockedForBattle(loc.continentId, campaignRef.current.conquered)) {
+        const targetIdx = CONTINENTS.findIndex((c) => c.id === loc.continentId);
+        const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous continent';
+        showCareerBanner(`Conquer ${prevName} in Battle Mode first!`);
         return;
       }
       const actions = actionsRef.current;
@@ -1459,66 +1458,69 @@ export default function App() {
     setPhase('flying');
   }, [simState.playMode]);
 
+  const handleStartCommercialOnContinent = useCallback(
+    (targetContinentId: ContinentId) => {
+      actionsRef.current?.unlockAudio();
+      const curCareer = careerRef.current;
+      const ownsHorizon = curCareer.ownedPlanes.includes('p_horizon');
+      const ownsVoyager = curCareer.ownedPlanes.includes('p_turkish_a350');
+      if (!ownsHorizon || !ownsVoyager) {
+        const missing = !ownsHorizon && !ownsVoyager
+          ? 'Horizon 737 and Turkish Voyager'
+          : !ownsHorizon
+            ? 'Horizon 737'
+            : 'Turkish Voyager';
+        setArmoryTab('planes');
+        setArmoryOpen(true);
+        showCareerBanner(`Buy ${missing} in the Armory to unlock Commercial Mode!`);
+        return;
+      }
+      if (curCareer.credits <= 0) {
+        showCareerBanner('0 CR — Earn credits in Battle or Explore Mode to fly Commercial!');
+        return;
+      }
+      const chosenId = (COMMERCIAL_PLANES as readonly string[]).includes(curCareer.activePlaneId)
+        ? curCareer.activePlaneId
+        : 'p_turkish_a350';
+      const planeDef = PLANE_CATALOG.find((p) => p.id === chosenId) || PLANE_CATALOG[0];
+      const nextCareer: CareerStats = { ...curCareer, activePlaneId: chosenId };
+      syncLoadout(nextCareer);
+      setCareer(nextCareer);
+      const activeDef = CONTINENT_MAP[targetContinentId];
+      activeContinentRef.current = targetContinentId;
+      const contAps = CONTINENT_AIRPORTS[activeDef.id] || AIRPORTS;
+      const nextRoute = getNextCommercialRoute(contAps[0].id, [], contAps);
+      const dest = contAps.find((a) => a.id === nextRoute.destId) || contAps[1] || contAps[0];
+      setCommercialPendingSwitch(null);
+      setCommercialRoute(nextRoute);
+      setCommercialMode(true);
+      setExploreMode(false);
+      setCampaign((prev) => ({ ...prev, activeContinent: targetContinentId, exploreMode: false }));
+      setSimState((prev) => ({
+        ...prev,
+        aircraft: planeDef.airframe,
+        playMode: 'air',
+        weather: activeDef.weather,
+        timeOfDay: activeDef.timeOfDay,
+        paused: false,
+      }));
+      setCrashReason(null);
+      actionsRef.current?.loadContinent(activeDef.id, campaignRef.current.continentProgress[activeDef.id] || null);
+      actionsRef.current?.setCommercialMode(true);
+      actionsRef.current?.setCommercialDestination(nextRoute.destId);
+      actionsRef.current?.spawnAtAirport(contAps[0].id);
+      setWorldMapOpen(false);
+      setPhase('flying');
+      showCareerBanner(
+        `${activeDef.name} ${contAps.length}-Airport Lap · ${planeDef.name} → ${dest.icao} (+${nextRoute.payout} CR)`
+      );
+    },
+    [showCareerBanner, syncLoadout]
+  );
+
   const handleStartCommercial = useCallback(() => {
-    actionsRef.current?.unlockAudio();
-    const curCareer = careerRef.current;
-    const ownsHorizon = curCareer.ownedPlanes.includes('p_horizon');
-    const ownsVoyager = curCareer.ownedPlanes.includes('p_turkish_a350');
-    if (!ownsHorizon || !ownsVoyager) {
-      const missing = !ownsHorizon && !ownsVoyager
-        ? 'Horizon 737 and Turkish Voyager'
-        : !ownsHorizon
-          ? 'Horizon 737'
-          : 'Turkish Voyager';
-      setArmoryTab('planes');
-      setArmoryOpen(true);
-      showCareerBanner(`Buy ${missing} in the Armory to unlock Commercial Mode!`);
-      return;
-    }
-    if (curCareer.credits <= 0) {
-      showCareerBanner('0 CR — Earn credits in Battle or Explore Mode to fly Commercial!');
-      return;
-    }
-    const chosenId = (COMMERCIAL_PLANES as readonly string[]).includes(curCareer.activePlaneId)
-      ? curCareer.activePlaneId
-      : 'p_turkish_a350';
-    const planeDef = PLANE_CATALOG.find((p) => p.id === chosenId) || PLANE_CATALOG[0];
-    const nextCareer: CareerStats = { ...curCareer, activePlaneId: chosenId };
-    syncLoadout(nextCareer);
-    setCareer(nextCareer);
-    const completedLaps = campaignRef.current.commercialCompletedContinents;
-    const preferredId = activeContinentRef.current;
-    const startContinentId = isContinentUnlockedForCommercial(preferredId, completedLaps)
-      ? preferredId
-      : getHighestUnlockedCommercialContinent(completedLaps);
-    const activeDef = CONTINENT_MAP[startContinentId];
-    activeContinentRef.current = startContinentId;
-    const contAps = CONTINENT_AIRPORTS[activeDef.id] || AIRPORTS;
-    const nextRoute = getNextCommercialRoute(contAps[0].id, [], contAps);
-    const dest = contAps.find((a) => a.id === nextRoute.destId) || contAps[1] || contAps[0];
-    setCommercialPendingSwitch(null);
-    setCommercialRoute(nextRoute);
-    setCommercialMode(true);
-    setExploreMode(false);
-    setCampaign((prev) => ({ ...prev, activeContinent: startContinentId, exploreMode: false }));
-    setSimState((prev) => ({
-      ...prev,
-      aircraft: planeDef.airframe,
-      playMode: 'air',
-      weather: activeDef.weather,
-      timeOfDay: activeDef.timeOfDay,
-      paused: false,
-    }));
-    setCrashReason(null);
-    actionsRef.current?.loadContinent(activeDef.id, campaignRef.current.continentProgress[activeDef.id] || null);
-    actionsRef.current?.setCommercialMode(true);
-    actionsRef.current?.setCommercialDestination(nextRoute.destId);
-    actionsRef.current?.spawnAtAirport(contAps[0].id);
-    setPhase('flying');
-    showCareerBanner(
-      `${activeDef.name} ${contAps.length}-Airport Lap · ${planeDef.name} → ${dest.icao} (+${nextRoute.payout} CR)`
-    );
-  }, [showCareerBanner, syncLoadout]);
+    handleStartCommercialOnContinent(activeContinentRef.current);
+  }, [handleStartCommercialOnContinent]);
 
   const handleStartExplore = useCallback(() => {
     actionsRef.current?.unlockAudio();
@@ -2144,11 +2146,14 @@ export default function App() {
           exploreMode={exploreMode}
           commercialMode={commercialMode}
           commercialCompletedContinents={campaign.commercialCompletedContinents}
+          commercialUnlocked={commercialUnlocked}
+          commercialMissingLabel={commercialMissingLabel}
           continentProgress={campaign.continentProgress}
           onSelectContinent={(id, explore) => {
             handleSelectContinent(id, explore);
             setWorldMapOpen(false);
           }}
+          onStartCommercialOnContinent={handleStartCommercialOnContinent}
           onDeployLocation={handleDeployLocation}
           onStartNextWarTier={handleStartNextWarTier}
           onClose={() => {
