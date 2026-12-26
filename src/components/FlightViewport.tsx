@@ -26,6 +26,7 @@ import { buildAircraftModel, type AircraftRig, type PlaneVisualStyle } from '../
 import { FlightPhysics } from '../sim/flightPhysics';
 import { FlightAudioEngine } from '../sim/audioEngine';
 import { CombatEngine, type ModeSwitchResult } from '../sim/combatEngine';
+import { CrashEffectsEngine, type CrashKind, type CrashSurface } from '../sim/crashEffects';
 import { CONTINENT_MAP, type ContinentId } from '../sim/continents';
 import type { ArmoryMultipliers } from '../sim/progression';
 import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
@@ -244,6 +245,10 @@ export function FlightViewport({
     const combat = new CombatEngine(isSoftwareGl);
     scene.add(combat.group);
 
+    // Crash Physics, Debris Scatter & Multi-Stage Explosion VFX Engine
+    const crashFx = new CrashEffectsEngine(isSoftwareGl);
+    scene.add(crashFx.group);
+
     // Subtle wingtip contrail particle ring buffer
     const trailCount = isSoftwareGl ? 70 : 140;
     const trailPositions = new Float32Array(trailCount * 3);
@@ -352,6 +357,73 @@ export function FlightViewport({
     let activeLiveryHex = 0xdca12a;
     let activePlaneStyle: PlaneVisualStyle | undefined;
     let activePlaneKey = '';
+    let crashHidAircraft = false;
+    let crashShakePending = 0;
+    let wreckOrbitYaw = 0.65;
+    let wreckOrbitPitch = 0.34;
+    let wreckOrbitDist = 34;
+    let wreckZoomScale = 1.0;
+
+    const clearCrashState = () => {
+      crashFx.clear();
+      audio.stopFireAmbience();
+      crashHidAircraft = false;
+      crashShakePending = 0;
+      wreckZoomScale = 1.0;
+    };
+
+    const triggerCrashSequence = (
+      surface: CrashSurface,
+      kind: CrashKind,
+      pos: THREE.Vector3,
+      vel: THREE.Vector3,
+      quat: THREE.Quaternion | undefined,
+      impactSpeedMps: number
+    ) => {
+      const airScale =
+        activeAircraftId === 'horizon' ? 1.75 : activeAircraftId === 'falcon' ? 1.15 : 0.96;
+      const scale = kind === 'aircraft' ? airScale : kind === 'vehicle' ? 1.18 : 0.65;
+      const hullHex =
+        kind === 'vehicle'
+          ? 0x4b5563
+          : activePlaneStyle?.hullHex ??
+            (activeAircraftId === 'horizon' ? 0xe5ebf2 : activeAircraftId === 'falcon' ? 0x64748b : 0xf1f5f9);
+      const secondaryHex =
+        kind === 'vehicle'
+          ? 0x334155
+          : activePlaneStyle?.secondaryHex ?? 0x475569;
+      const liveryHex = activePlaneStyle?.liveryHex ?? activeLiveryHex;
+
+      crashFx.trigger({
+        position: pos,
+        velocity: vel,
+        quaternion: quat,
+        surface,
+        kind,
+        scale,
+        hullHex,
+        secondaryHex,
+        liveryHex,
+        impactSpeedMps: Math.max(25, impactSpeedMps),
+      });
+
+      const intensity = THREE.MathUtils.clamp(impactSpeedMps / 70, 0.85, 1.35) * (kind === 'aircraft' ? 1.15 : 0.9);
+      audio.playCrashImpact(surface, intensity);
+      crashShakePending = kind === 'aircraft' ? 2.1 : kind === 'vehicle' ? 1.45 : 0.9;
+      if (kind === 'aircraft') crashHidAircraft = true;
+
+      // Frame initial orbit camera from a dramatic side-rear three-quarter angle
+      if (vel.lengthSq() > 4) {
+        wreckOrbitYaw = Math.atan2(-vel.x, -vel.z) + 0.7;
+      } else {
+        wreckOrbitYaw = 0.65;
+      }
+      wreckOrbitPitch = surface === 'water' ? 0.36 : 0.3;
+      const specNow = AIRCRAFT_SPECS[activeAircraftId];
+      wreckOrbitDist = kind === 'aircraft' ? Math.max(26, specNow.chaseDistance * 1.65) : kind === 'vehicle' ? 24 : 16;
+      wreckZoomScale = 1.0;
+    };
+
     const swapAircraft = (nextId: AircraftId, styleOverride?: PlaneVisualStyle, planeKey?: string) => {
       const nextKey = planeKey ?? activePlaneKey;
       if (nextId === activeAircraftId && nextKey === activePlaneKey) return;
@@ -371,6 +443,7 @@ export function FlightViewport({
     const actions: FlightViewportActions = {
       spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => {
         audio.unlock();
+        clearCrashState();
         if (aircraftId) swapAircraft(aircraftId);
         physics.resetToSpawn(spawnId, aircraftId || activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
@@ -443,12 +516,14 @@ export function FlightViewport({
       },
       resetBattle: () => {
         audio.unlock();
+        clearCrashState();
         combat.resetBattle();
         physics.resetToSpawn(initialSpawnRef.current, activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
       },
       respawnPlayer: (mode: PlayMode) => {
         audio.unlock();
+        clearCrashState();
         physics.crashed = false;
         physics.crashReason = null;
         if (mode === 'air') {
@@ -465,6 +540,7 @@ export function FlightViewport({
       },
       loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => {
         audio.unlock();
+        clearCrashState();
         const c = CONTINENT_MAP[id];
         world.applyContinentTheme(c);
         rebuildExploreBeacons();
@@ -591,6 +667,7 @@ export function FlightViewport({
         positionCommBeacon(airportId);
       },
       spawnAtAirport: (airportId: string) => {
+        clearCrashState();
         const ap = AIRPORTS.find((a) => a.id === airportId) || AIRPORTS[0];
         const apRotY = (-ap.headingDeg * Math.PI) / 180;
         const apSin = Math.sin(apRotY);
@@ -865,7 +942,10 @@ export function FlightViewport({
       }
 
       const touchBoost = e.pointerType === 'touch' ? 1.35 : 1;
-      if (simRef.current.playMode === 'air') {
+      if (phaseRef.current === 'crashed') {
+        wreckOrbitYaw -= dx * 0.0068 * touchBoost;
+        wreckOrbitPitch = THREE.MathUtils.clamp(wreckOrbitPitch + dy * 0.0052 * touchBoost, 0.06, 1.32);
+      } else if (simRef.current.playMode === 'air') {
         orbitYaw -= dx * 0.006 * touchBoost;
         orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005 * touchBoost, -0.35, 1.25);
       } else {
@@ -885,7 +965,11 @@ export function FlightViewport({
       }
     };
     const onWheel = (e: WheelEvent) => {
-      orbitDistScale = THREE.MathUtils.clamp(orbitDistScale + e.deltaY * 0.0008, 0.55, 2.2);
+      if (phaseRef.current === 'crashed') {
+        wreckZoomScale = THREE.MathUtils.clamp(wreckZoomScale + e.deltaY * 0.0009, 0.45, 2.8);
+      } else {
+        orbitDistScale = THREE.MathUtils.clamp(orbitDistScale + e.deltaY * 0.0008, 0.55, 2.2);
+      }
     };
 
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
@@ -970,8 +1054,11 @@ export function FlightViewport({
         }
         lastObservedCombatMode = combat.mode;
       }
+      if (curPhase === 'menu' && crashFx.active) {
+        clearCrashState();
+      }
       lastObservedParachuting = combat.isParachuting;
-      aircraftRig.root.visible = sim.playMode === 'air' || combat.hasParkedPlane;
+      aircraftRig.root.visible = !crashHidAircraft && (sim.playMode === 'air' || combat.hasParkedPlane);
       audio.setMuted(sim.muted);
 
       const isActive = curPhase === 'flying' && !sim.paused;
@@ -1037,7 +1124,14 @@ export function FlightViewport({
         }
         if (result.passedWaypoint) audio.playWaypointChime();
         if (result.justCrashed && physics.crashReason) {
-          audio.playExplosion(true);
+          triggerCrashSequence(
+            result.crashSurface || 'ground',
+            'aircraft',
+            physics.position,
+            physics.crashVelocity,
+            physics.quaternion,
+            physics.crashImpactSpeedMps
+          );
           crashCbRef.current(physics.crashReason);
         }
       }
@@ -1120,11 +1214,36 @@ export function FlightViewport({
         (trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       }
 
-      // Camera positioning for Menu / Air / Car / On Foot
+      // Step active crash physics, debris scatter, smoke, embers & firelight
+      if (crashFx.active) {
+        crashFx.step(dt);
+      }
+
+      // Camera positioning for Menu / Free-Orbit Wreck / Air / Car / On Foot
       const camMode: CameraMode = curPhase === 'menu' ? 'orbit' : sim.camera;
       const damp = 1 - Math.exp(-6.8 * dt);
 
-      if (curPhase === 'menu') {
+      if (curPhase === 'crashed' && crashFx.active) {
+        const dist = wreckOrbitDist * wreckZoomScale;
+        const cosP = Math.cos(wreckOrbitPitch);
+        const sinP = Math.sin(wreckOrbitPitch);
+        _camDesired.set(
+          crashFx.orbitCenter.x + Math.sin(wreckOrbitYaw) * cosP * dist,
+          crashFx.orbitCenter.y + sinP * dist + 2.2,
+          crashFx.orbitCenter.z + Math.cos(wreckOrbitYaw) * cosP * dist
+        );
+        const groundFloor = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        _camDesired.y = Math.max(_camDesired.y, groundFloor + 2.8);
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-6.2 * dt));
+        _camCurrentLook.lerp(crashFx.orbitCenter, 1 - Math.exp(-7.5 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+        if (Math.abs(camera.fov - 60) > 0.2) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, 60, 1 - Math.exp(-5 * dt));
+          camera.updateProjectionMatrix();
+        }
+      } else if (curPhase === 'menu') {
         const ang = elapsed * 0.22;
         const dist = spec.chaseDistance * 1.35;
         _camDesired.set(
@@ -1317,18 +1436,34 @@ export function FlightViewport({
         audio.playMedalChime();
         lootCbRef.current?.(combatStep.events.lootPickups);
       }
-      if (combatStep.events.shakeImpulse > 0) {
-        shakeAmount = Math.min(1.0, shakeAmount + combatStep.events.shakeImpulse);
+      if (crashShakePending > 0) {
+        shakeAmount = Math.max(shakeAmount, crashShakePending);
+        crashShakePending = 0;
       }
-      if (shakeAmount > 0.008 && isActive) {
-        const s = shakeAmount * 0.55;
+      if (combatStep.events.shakeImpulse > 0) {
+        shakeAmount = Math.min(2.2, shakeAmount + combatStep.events.shakeImpulse);
+      }
+      if (shakeAmount > 0.008 && (isActive || curPhase === 'crashed')) {
+        const s = shakeAmount * (curPhase === 'crashed' ? 1.15 : 0.55);
         camera.position.x += (Math.random() - 0.5) * s;
         camera.position.y += (Math.random() - 0.5) * s;
-        shakeAmount *= Math.pow(0.86, dt * 60);
+        camera.position.z += (Math.random() - 0.5) * s * 0.45;
+        shakeAmount *= Math.pow(curPhase === 'crashed' ? 0.91 : 0.86, dt * 60);
       } else {
         shakeAmount = 0;
       }
       if (combatStep.events.playerDied && isActive) {
+        const pPos = combat.getPlayerPosition(physics.position);
+        const overWater = getSurfaceHeight(pPos.x, pPos.z) < WATER_LEVEL;
+        const kind: CrashKind = sim.playMode === 'air' ? 'aircraft' : sim.playMode === 'car' ? 'vehicle' : 'trooper';
+        triggerCrashSequence(
+          overWater ? 'water' : 'ground',
+          kind,
+          pPos,
+          sim.playMode === 'air' ? physics.velocity : new THREE.Vector3(0, 6, 0),
+          sim.playMode === 'air' ? physics.quaternion : undefined,
+          sim.playMode === 'air' ? Math.max(45, physics.airspeedMps) : 35
+        );
         crashCbRef.current(
           sim.playMode === 'air'
             ? 'Your aircraft was shot down by enemy forces.'
@@ -1463,6 +1598,7 @@ export function FlightViewport({
       atmosphere.dispose();
       world.dispose();
       combat.dispose();
+      crashFx.dispose();
       fpsRig.dispose();
       aircraftRig.dispose();
       trailGeo.dispose();

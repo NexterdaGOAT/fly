@@ -2195,27 +2195,66 @@ export default function App() {
       )}
 
       {phase === 'crashed' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-x-0 bottom-0 z-40 flex items-end justify-center p-3 sm:p-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none">
           <div
-            className="rounded-xl border border-red-400/40 px-8 py-6 text-center max-w-md shadow-2xl"
-            style={{ background: 'rgba(14, 16, 24, 0.95)' }}
+            className={`pointer-events-auto w-full max-w-2xl rounded-2xl border px-4 py-3.5 sm:px-5 sm:py-4 shadow-2xl ${
+              commercialMode
+                ? 'border-amber-400/50'
+                : exploreMode
+                  ? 'border-emerald-400/50'
+                  : 'border-red-400/50'
+            }`}
+            style={{ background: 'rgba(11, 14, 22, 0.90)' }}
           >
-            <h2 className="font-display text-2xl font-bold text-white">
-              {commercialMode ? 'Flight Incident' : 'Redeploy'}
-            </h2>
-            <p className="text-sm text-red-200 mt-2">{crashReason || 'Unit lost in combat.'}</p>
-            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-6">
-              {commercialMode ? (
-                <>
-                  {career.credits > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => handleRespawn('air')}
-                      className="flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                    >
-                      <Plane className="w-4 h-4" /> Retry Flight
-                    </button>
-                  ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="min-w-0 text-left">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-white leading-tight">
+                    {commercialMode ? 'Flight Incident' : exploreMode ? 'Crash Landing' : 'Unit Destroyed'}
+                  </h2>
+                  {exploreMode && !commercialMode && (
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                      Free Respawn
+                    </span>
+                  )}
+                  <span className="text-[11px] text-slate-400">Drag to orbit · Scroll to zoom</span>
+                </div>
+                <p
+                  className={`text-xs sm:text-sm mt-1 leading-snug ${
+                    commercialMode ? 'text-amber-200' : exploreMode ? 'text-emerald-100' : 'text-red-200'
+                  }`}
+                >
+                  {crashReason || 'Aircraft lost on impact.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {commercialMode ? (
+                  <>
+                    {career.credits > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRespawn('air')}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
+                      >
+                        <Plane className="w-4 h-4" /> Retry Flight
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCrashReason(null);
+                          setCommercialMode(false);
+                          setExploreMode(false);
+                          actionsRef.current?.setCommercialMode(false);
+                          actionsRef.current?.setExploreMode(false);
+                          handleStart();
+                        }}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
+                      >
+                        <Award className="w-4 h-4" /> 0 CR · Earn in Battle
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -2224,53 +2263,83 @@ export default function App() {
                         setExploreMode(false);
                         actionsRef.current?.setCommercialMode(false);
                         actionsRef.current?.setExploreMode(false);
-                        handleStart();
+                        setPhase('menu');
                       }}
-                      className="flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
                     >
-                      <Award className="w-4 h-4" /> 0 CR · Earn in Battle
+                      <Home className="w-4 h-4" /> Menu
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCrashReason(null);
-                      setCommercialMode(false);
-                      setExploreMode(false);
-                      actionsRef.current?.setCommercialMode(false);
-                      actionsRef.current?.setExploreMode(false);
-                      setPhase('menu');
-                    }}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
-                  >
-                    <Home className="w-4 h-4" /> Menu
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleRespawn('air')}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                  >
-                    <Plane className="w-4 h-4" /> Air
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRespawn('car')}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
-                  >
-                    <Car className="w-4 h-4" /> Car
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRespawn('foot')}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/20 cursor-pointer"
-                  >
-                    <User className="w-4 h-4" /> On Foot
-                  </button>
-                </>
-              )}
+                  </>
+                ) : exploreMode ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('air')}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
+                    >
+                      <Plane className="w-4 h-4" /> Instant Respawn
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('car')}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <Car className="w-4 h-4" /> Car
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('foot')}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <User className="w-4 h-4" /> Foot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCrashReason(null);
+                        setPhase('menu');
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <Home className="w-4 h-4" /> Menu
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('air')}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
+                    >
+                      <Plane className="w-4 h-4" /> Air
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('car')}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <Car className="w-4 h-4" /> Car
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRespawn('foot')}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <User className="w-4 h-4" /> On Foot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCrashReason(null);
+                        setPhase('menu');
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <Home className="w-4 h-4" /> Menu
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

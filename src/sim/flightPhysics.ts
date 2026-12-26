@@ -44,6 +44,9 @@ export class FlightPhysics {
   public stalled = false;
   public crashed = false;
   public crashReason: string | null = null;
+  public crashSurface: 'ground' | 'water' | 'building' | null = null;
+  public crashImpactSpeedMps = 0;
+  public crashVelocity = new THREE.Vector3();
   public waypointsPassed = 0;
   public lastLandingMessage: string | null = null;
   public lastLandingSeverity: 'good' | 'warn' | 'bad' | null = null;
@@ -108,6 +111,9 @@ export class FlightPhysics {
     this.stalled = false;
     this.crashed = false;
     this.crashReason = null;
+    this.crashSurface = null;
+    this.crashImpactSpeedMps = 0;
+    this.crashVelocity.set(0, 0, 0);
     this.pitchInputSmooth = 0;
     this.rollInputSmooth = 0;
     this.yawInputSmooth = 0;
@@ -164,20 +170,22 @@ export class FlightPhysics {
     elapsed: number,
     input: FlightInput,
     weatherId: WeatherPreset,
-    exploreMode = false
+    _exploreMode = false
   ): {
     justTouchedDown: boolean;
     touchdownSpeedFpm: number;
     passedWaypoint: boolean;
     justCrashed: boolean;
+    crashSurface: 'ground' | 'water' | 'building' | null;
   } {
     let justTouchedDown = false;
     let touchdownSpeedFpm = 0;
     let passedWaypoint = false;
     let justCrashed = false;
+    let crashSurface: 'ground' | 'water' | 'building' | null = null;
 
     if (this.crashed) {
-      return { justTouchedDown, touchdownSpeedFpm, passedWaypoint, justCrashed };
+      return { justTouchedDown, touchdownSpeedFpm, passedWaypoint, justCrashed, crashSurface };
     }
 
     const clampedDt = Math.min(dt, 0.05);
@@ -421,7 +429,7 @@ export class FlightPhysics {
       this.position.y,
       this.position.z,
       airHitRadius,
-      exploreMode
+      _exploreMode
     );
     if (bHit.hit) {
       const impactSpeed = this.velocity.length();
@@ -431,26 +439,27 @@ export class FlightPhysics {
       this.position.y = bHit.hy + bHit.ny * pushMag;
       this.position.z = bHit.hz + bHit.nz * pushMag;
 
-      if (exploreMode || (this.onGround && impactSpeed < 22)) {
-        // Forgiving deflection in Explore Mode or low-speed ground taxi bump
+      if (this.onGround && impactSpeed < 22) {
+        // Forgiving low-speed ground taxi bump
         const vn = this.velocity.x * bHit.nx + this.velocity.y * bHit.ny + this.velocity.z * bHit.nz;
         if (vn < 0) {
-          const bounce = exploreMode ? 1.55 : 1.15;
-          this.velocity.x -= bHit.nx * vn * bounce;
-          this.velocity.y -= bHit.ny * vn * bounce;
-          this.velocity.z -= bHit.nz * vn * bounce;
-        }
-        if (exploreMode && !this.onGround && this.velocity.y < 8) {
-          this.velocity.y = Math.max(this.velocity.y, 12);
+          this.velocity.x -= bHit.nx * vn * 1.15;
+          this.velocity.y -= bHit.ny * vn * 1.15;
+          this.velocity.z -= bHit.nz * vn * 1.15;
         }
         this.lastLandingMessage = bHit.label ? `Solid wall · ${bHit.label}` : 'Solid obstacle';
         this.lastLandingSeverity = 'warn';
         this.lastLandingTimer = 2.0;
       } else {
+        this.crashVelocity.copy(this.velocity);
+        this.crashImpactSpeedMps = impactSpeed;
+        this.crashSurface = 'building';
+        crashSurface = 'building';
         this.crashed = true;
+        this.autopilot = false;
         this.crashReason = bHit.label
-          ? `Collision with ${bHit.label}.`
-          : 'Building impact — pulled off course.';
+          ? `Collision with ${bHit.label} (${Math.round(impactSpeed * MPS_TO_KTS)} kts).`
+          : `Building impact (${Math.round(impactSpeed * MPS_TO_KTS)} kts).`;
         justCrashed = true;
       }
     }
@@ -493,41 +502,34 @@ export class FlightPhysics {
 
       this.position.y = minY;
 
-      if (exploreMode && !this.prevOnGround && (overWater || steepCliff || descentFpm > 950 || (!this.gearDown && spec.hasRetractableGear))) {
-        // Gentle Explore Mode bounce off mountains/water so sightseeing stays frustration-free
-        this.position.y = minY + 6;
-        this.velocity.x += surfNorm.x * 16;
-        this.velocity.z += surfNorm.z * 16;
-        this.velocity.y = Math.max(22, Math.abs(this.velocity.y) * 0.45);
-        this.onGround = false;
-        this._euler.x = Math.max(0.08, this._euler.x);
-        this._euler.z *= 0.4;
-        this.quaternion.setFromEuler(this._euler);
-        this.lastLandingMessage = overWater ? 'Skimmed water — pulled up' : 'Deflected off terrain — press L to land';
-        this.lastLandingSeverity = 'warn';
-        this.lastLandingTimer = 2.2;
-      } else if (!this.prevOnGround && descentFpm > 35) {
+      if (!this.prevOnGround && descentFpm > 35) {
+        const impactSpeed = this.velocity.length();
+        const triggerCrash = (surf: 'ground' | 'water', reason: string) => {
+          this.crashVelocity.copy(this.velocity);
+          this.crashImpactSpeedMps = impactSpeed;
+          this.crashSurface = surf;
+          crashSurface = surf;
+          this.crashed = true;
+          this.autopilot = false;
+          this.crashReason = reason;
+          justCrashed = true;
+        };
+
         if (overWater) {
-          this.crashed = true;
-          this.crashReason = 'Water impact — ditching outside runway.';
-          justCrashed = true;
+          triggerCrash('water', `Water impact — ocean ditching (${Math.round(impactSpeed * MPS_TO_KTS)} kts).`);
         } else if (steepCliff) {
-          this.crashed = true;
-          this.crashReason = 'Mountain terrain impact.';
-          justCrashed = true;
+          triggerCrash('ground', `Mountain terrain impact (${Math.round(impactSpeed * MPS_TO_KTS)} kts).`);
         } else if (!this.gearDown && spec.hasRetractableGear) {
-          this.crashed = true;
-          this.crashReason = 'Belly landing — landing gear was retracted.';
-          justCrashed = true;
+          triggerCrash('ground', 'Belly landing — landing gear was retracted.');
         } else if (bankDeg > 32 || pitchDeg > 30 || descentFpm > 1350) {
-          this.crashed = true;
-          this.crashReason =
+          triggerCrash(
+            'ground',
             bankDeg > 32
-              ? 'Excessive wing bank on touchdown.'
+              ? `Excessive wing bank on touchdown (${Math.round(bankDeg)}°).`
               : pitchDeg > 30
-                ? 'Steep nose impact with terrain.'
-                : `Hard impact (${Math.round(descentFpm)} fpm vertical speed).`;
-          justCrashed = true;
+                ? `Steep nose impact with terrain (${Math.round(pitchDeg)}°).`
+                : `Hard impact (${Math.round(descentFpm)} fpm vertical speed).`
+          );
         } else {
           justTouchedDown = true;
           touchdownSpeedFpm = descentFpm;
@@ -549,13 +551,7 @@ export class FlightPhysics {
         }
       }
 
-      if (!this.crashed && !exploreMode) {
-        if (this.velocity.y < 0) this.velocity.y = 0;
-        this.onGround = true;
-        this._euler.z = THREE.MathUtils.lerp(this._euler.z, 0, 1 - Math.exp(-10 * clampedDt));
-        if (this._euler.x < -0.02) this._euler.x = -0.02;
-        this.quaternion.setFromEuler(this._euler);
-      } else if (!this.crashed && exploreMode && this.position.y <= minY + 0.5) {
+      if (!this.crashed) {
         if (this.velocity.y < 0) this.velocity.y = 0;
         this.onGround = true;
         this._euler.z = THREE.MathUtils.lerp(this._euler.z, 0, 1 - Math.exp(-10 * clampedDt));
@@ -579,7 +575,7 @@ export class FlightPhysics {
       }
     }
 
-    return { justTouchedDown, touchdownSpeedFpm, passedWaypoint, justCrashed };
+    return { justTouchedDown, touchdownSpeedFpm, passedWaypoint, justCrashed, crashSurface };
   }
 
   public getTelemetry(weatherId: WeatherPreset): FlightTelemetry {
