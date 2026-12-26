@@ -189,7 +189,7 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
   scene.add(skyMesh);
 
   // 2. Animated Shimmering Ocean / Bay Water Plane
-  const waterGeo = new THREE.PlaneGeometry(34000, 34000, isSoftwareGl ? 36 : 72, isSoftwareGl ? 36 : 72);
+  const waterGeo = new THREE.PlaneGeometry(34000, 34000, isSoftwareGl ? 24 : 44, isSoftwareGl ? 24 : 44);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
     vertexShader: WATER_VERT,
@@ -222,7 +222,7 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     color: new THREE.Color('#f7f9fc'),
   });
   const cloudGeo = new THREE.PlaneGeometry(1, 1);
-  const cloudCount = isSoftwareGl ? 58 : 92;
+  const cloudCount = isSoftwareGl ? 30 : 46;
   const cloudData: Array<{
     mesh: THREE.Mesh;
     baseX: number;
@@ -240,8 +240,8 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     const baseX = Math.cos(angle) * radius;
     const baseZ = Math.sin(angle) * radius;
     const alt = i % 3 === 0 ? 1450 + (i % 7) * 95 : 880 + (i % 5) * 110;
-    const scaleX = 950 + ((i * 197) % 900);
-    const scaleY = 480 + ((i * 131) % 380);
+    const scaleX = 1100 + ((i * 197) % 900);
+    const scaleY = 560 + ((i * 131) % 380);
     const mesh = new THREE.Mesh(cloudGeo, cloudMat);
     mesh.position.set(baseX, alt, baseZ);
     mesh.scale.set(scaleX, scaleY, 1);
@@ -249,8 +249,8 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     mesh.rotation.z = (i * 1.17) % (Math.PI * 2);
     cloudGroup.add(mesh);
 
-    // Add a vertical soft cross puff on every other cloud for rich 3D parallax when flying through!
-    if (i % 2 === 0) {
+    // Add a vertical soft cross puff on every 3rd cloud for 3D parallax with much lower overdraw
+    if (i % 3 === 0) {
       const puff2 = new THREE.Mesh(cloudGeo, cloudMat);
       puff2.position.set(0, 0, 55);
       puff2.rotation.x = Math.PI / 2.2;
@@ -270,6 +270,8 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     });
   }
   scene.add(cloudGroup);
+  const _cloudDarkTmp = new THREE.Color('#5a6675');
+  const _cloudNightTmp = new THREE.Color('#1c2a3e');
 
   // 4. Rain particle volume around aircraft
   const rainCount = isSoftwareGl ? 600 : 1200;
@@ -398,13 +400,13 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     waterMat.uniforms.uFogColor.value.copy(_tempHorizon);
     waterMat.uniforms.uFogDensity.value = sceneFog.density;
 
-    // Update Clouds opacity, tint, and wind drift
+    // Update Clouds opacity, tint, and wind drift (zero per-frame Color allocations)
     cloudMat.opacity = weather.cloudOpacity * (0.35 + 0.65 * dayFactor + 0.2 * sunsetFactor);
-    const cloudShade = new THREE.Color('#f7f9fc')
+    cloudMat.color
+      .setHex(0xf7f9fc)
       .lerp(_sunSunset, sunsetFactor * 0.42)
-      .lerp(new THREE.Color('#5a6675'), weather.cloudDarkness * 0.85)
-      .lerp(new THREE.Color('#1c2a3e'), nightFactor * 0.88);
-    cloudMat.color.copy(cloudShade);
+      .lerp(_cloudDarkTmp, weather.cloudDarkness * 0.85)
+      .lerp(_cloudNightTmp, nightFactor * 0.88);
 
     const windRad = (weather.windDirDeg * Math.PI) / 180;
     const windVx = -Math.sin(windRad) * weather.windSpeedKts * 0.65;

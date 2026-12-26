@@ -94,7 +94,7 @@ export function buildArmoredCarModel(
   const accentMat = track(new THREE.MeshStandardMaterial({ color: style.accentHex, roughness: 0.38, metalness: 0.48 }));
   const trackMat = track(new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.94, metalness: 0.16 }));
   const steelMat = track(new THREE.MeshStandardMaterial({ color: 0x859099, roughness: 0.3, metalness: 0.84 }));
-  const glassMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0b1622, roughness: 0.08, metalness: 0.4, clearcoat: 1 }));
+  const glassMat = track(new THREE.MeshStandardMaterial({ color: 0x0b1622, roughness: 0.12, metalness: 0.65 }));
   const headLightMat = track(new THREE.MeshBasicMaterial({ color: 0xfff1c1 }));
   const tailLightMat = track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
 
@@ -112,7 +112,7 @@ export function buildArmoredCarModel(
         w.position.set(s * xSpan, radius, wz);
         const hub = new THREE.Mesh(hGeo, steelMat);
         w.add(hub);
-        w.castShadow = true;
+        w.castShadow = false;
         root.add(w);
         wheels.push(w);
       }
@@ -259,7 +259,7 @@ export function buildArmoredCarModel(
     for (const s of [-1, 1]) {
       const belt = new THREE.Mesh(trackGeo, trackMat);
       belt.position.set(s * 1.56 * scaleW, 0.56, 0);
-      belt.castShadow = true;
+      belt.castShadow = false;
       root.add(belt);
 
       const skirt = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.56, 5.7 * scaleL)), armorMat);
@@ -284,7 +284,7 @@ export function buildArmoredCarModel(
     if (ch === 'aa_flak' || ch === 'aa_sam') {
       const tBox = new THREE.Mesh(track(new THREE.BoxGeometry(2.55, 0.98, 2.5)), armorMat);
       tBox.position.set(0, 0.5, 0.15);
-      tBox.castShadow = true;
+      tBox.castShadow = false;
       turretPivot.add(tBox);
 
       // Rotating search radar bar
@@ -319,7 +319,7 @@ export function buildArmoredCarModel(
     } else if (isArty) {
       const tBox = new THREE.Mesh(track(new THREE.BoxGeometry(2.65, 1.45, 3.2)), armorMat);
       tBox.position.set(0, 0.72, 0.45);
-      tBox.castShadow = true;
+      tBox.castShadow = false;
       turretPivot.add(tBox);
       const idBand = new THREE.Mesh(track(new THREE.BoxGeometry(2.7, 0.18, 1.6)), accentMat);
       idBand.position.set(0, 0.95, 0.45);
@@ -333,7 +333,7 @@ export function buildArmoredCarModel(
     } else if (ch === 'ifv') {
       const tCore = new THREE.Mesh(track(new THREE.BoxGeometry(1.95, 0.68, 2.25)), armorMat);
       tCore.position.set(0, 0.36, 0.1);
-      tCore.castShadow = true;
+      tCore.castShadow = false;
       turretPivot.add(tCore);
       const towBox = new THREE.Mesh(track(new THREE.BoxGeometry(0.48, 0.52, 1.25)), accentMat);
       towBox.position.set(-1.18, 0.48, 0.1);
@@ -346,7 +346,7 @@ export function buildArmoredCarModel(
       const tw = isMammoth ? 1.26 : isLight ? 0.82 : 1.0;
       const turretCore = new THREE.Mesh(track(new THREE.BoxGeometry(2.38 * tw, 0.74 * tw, 2.9 * tw)), armorMat);
       turretCore.position.set(0, 0.4 * tw, 0.25);
-      turretCore.castShadow = true;
+      turretCore.castShadow = false;
       turretPivot.add(turretCore);
 
       const cheekL = new THREE.Mesh(track(new THREE.BoxGeometry(1.1 * tw, 0.62 * tw, 1.45)), armorMat);
@@ -500,11 +500,10 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   const skinMat = track(new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.82, metalness: 0.04 })); // balaclava cloth
   const accentMat = track(new THREE.MeshStandardMaterial({ color: sCol.accentHex, roughness: 0.36, metalness: 0.48 }));
   const visorMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: sCol.glowHex,
-      roughness: 0.08,
-      metalness: 0.7,
-      clearcoat: 1.0,
+      roughness: 0.12,
+      metalness: 0.8,
       emissive: sCol.glowHex,
       emissiveIntensity: 0.36,
     })
@@ -575,7 +574,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   // Tactical assault pack + radio whip antenna
   const pack = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.4, 0.19)), gearMat);
   pack.position.set(0, 0.42, 0.28);
-  pack.castShadow = true;
+  pack.castShadow = false;
   const packRoll = new THREE.Mesh(track(new THREE.CylinderGeometry(0.065, 0.065, 0.32, 8).rotateZ(Math.PI / 2)), trimMat);
   packRoll.position.set(0, 0.19, 0.31);
   const antenna = new THREE.Mesh(track(new THREE.CylinderGeometry(0.008, 0.014, 0.52, 5)), gunMat);
@@ -593,7 +592,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   const skull = new THREE.Mesh(track(new THREE.SphereGeometry(0.185, 14, 12)), skinMat);
   skull.scale.set(0.92, 1.06, 1.0);
   skull.position.y = 0.18;
-  skull.castShadow = true;
+  skull.castShadow = false;
 
   // High-cut ballistic FAST helmet dome
   const helmet = new THREE.Mesh(
@@ -603,7 +602,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   helmet.scale.set(1.02, 1.0, 1.1);
   helmet.position.set(0, 0.205, 0.015);
   helmet.rotation.x = -0.06;
-  helmet.castShadow = true;
+  helmet.castShadow = false;
 
   const helmetBand = new THREE.Mesh(track(new THREE.TorusGeometry(0.21, 0.02, 6, 18).rotateX(Math.PI / 2)), trimMat);
   helmetBand.scale.set(1.02, 1.1, 1);
@@ -649,7 +648,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
 
     const thigh = new THREE.Mesh(thighGeo, suitMat);
     thigh.position.set(0, -0.22, 0);
-    thigh.castShadow = true;
+    thigh.castShadow = false;
 
     const knee = new THREE.Mesh(kneeGeo, gearMat);
     knee.scale.set(1.05, 1.0, 0.72);
@@ -657,7 +656,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
 
     const shin = new THREE.Mesh(shinGeo, suitMat);
     shin.position.set(0, -0.66, 0.01);
-    shin.castShadow = true;
+    shin.castShadow = false;
 
     // Right thigh drop-leg sidearm holster
     if (side === 1) {
@@ -690,7 +689,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   leftArm.position.set(-0.33, 0.56, 0);
   const lUpper = new THREE.Mesh(upperArmGeo, suitMat);
   lUpper.position.set(0, -0.14, 0);
-  lUpper.castShadow = true;
+  lUpper.castShadow = false;
   const lFore = new THREE.Mesh(forearmGeo, suitMat);
   lFore.position.set(0.05, -0.34, -0.11);
   lFore.rotation.x = 0.72;
@@ -705,7 +704,7 @@ export function buildSoldierModel(faction: Faction, isPlayer = false, styleOverr
   rightArm.position.set(0.33, 0.56, 0);
   const rUpper = new THREE.Mesh(upperArmGeo, suitMat);
   rUpper.position.set(0, -0.14, 0);
-  rUpper.castShadow = true;
+  rUpper.castShadow = false;
   const rFore = new THREE.Mesh(forearmGeo, suitMat);
   rFore.position.set(-0.02, -0.31, -0.12);
   rFore.rotation.x = 0.85;
@@ -849,7 +848,7 @@ export function buildCombatJetModel(faction: Faction, styleOverride?: JetVisualS
 
   const hullMat = track(new THREE.MeshStandardMaterial({ color: jCol.hullHex, roughness: jCol.stealthChine ? 0.52 : 0.36, metalness: jCol.stealthChine ? 0.35 : 0.55 }));
   const darkMat = track(new THREE.MeshStandardMaterial({ color: jCol.secondaryHex, roughness: 0.44, metalness: 0.62 }));
-  const canopyMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.05, metalness: 0.45, clearcoat: 1 }));
+  const canopyMat = track(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.7 }));
   const glowMat = track(new THREE.MeshBasicMaterial({ color: jCol.glowHex }));
 
   const fuse = new THREE.Mesh(track(new THREE.CylinderGeometry(0.82, 0.6, 8.6, 10)).rotateX(Math.PI / 2), hullMat);

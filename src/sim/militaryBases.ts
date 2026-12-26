@@ -159,11 +159,11 @@ export function buildMilitaryBase(
   const sideGeo = track(new THREE.BoxGeometry(1.2, 9, 18));
   const leftWall = new THREE.Mesh(sideGeo, concreteMat);
   leftWall.position.set(-11.4, 4.5, 0);
-  leftWall.castShadow = true;
+  leftWall.castShadow = false;
   leftWall.receiveShadow = true;
   const rightWall = new THREE.Mesh(sideGeo, concreteMat);
   rightWall.position.set(11.4, 4.5, 0);
-  rightWall.castShadow = true;
+  rightWall.castShadow = false;
   rightWall.receiveShadow = true;
   group.add(leftWall, rightWall);
 
@@ -173,10 +173,10 @@ export function buildMilitaryBase(
     const wz = sz * 8.4;
     const pL = new THREE.Mesh(endPanelGeo, concreteMat);
     pL.position.set(-7.5, 4.5, wz);
-    pL.castShadow = true;
+    pL.castShadow = false;
     const pR = new THREE.Mesh(endPanelGeo, concreteMat);
     pR.position.set(7.5, 4.5, wz);
-    pR.castShadow = true;
+    pR.castShadow = false;
     const lintel = new THREE.Mesh(lintelGeo, concreteMat);
     lintel.position.set(0, 7.2, wz);
     group.add(pL, pR, lintel);
@@ -193,7 +193,7 @@ export function buildMilitaryBase(
 
   const bunkerRoof = new THREE.Mesh(track(new THREE.BoxGeometry(26, 1.5, 20)), camoMat);
   bunkerRoof.position.set(0, 9.6, 0);
-  bunkerRoof.castShadow = true;
+  bunkerRoof.castShadow = false;
   group.add(bunkerRoof);
 
   // Rotating Radar Dish on Bunker Roof
@@ -231,7 +231,7 @@ export function buildMilitaryBase(
     const tank = new THREE.Mesh(track(new THREE.CylinderGeometry(4.2, 4.2, 12, 12)), camoMat);
     tank.rotation.z = Math.PI / 2;
     tank.position.set(22, 4.2, -16 + i * 11);
-    tank.castShadow = true;
+    tank.castShadow = false;
     group.add(tank);
   }
 
@@ -259,7 +259,7 @@ export function buildMilitaryBase(
     const w = new THREE.Mesh(wallGeo, concreteMat);
     w.position.set(cx, 2.3, cz);
     w.rotation.y = ry;
-    w.castShadow = true;
+    w.castShadow = false;
     w.receiveShadow = true;
     group.add(w);
   }
@@ -480,7 +480,7 @@ export function buildMilitaryBase(
       const bx = bayX + side * (bayHalfW + bermW * 0.5);
       const berm = new THREE.Mesh(track(new THREE.BoxGeometry(bermW, 1.45, len)), dirtMat);
       berm.position.set(bx, 0.62, zMid);
-      berm.castShadow = true;
+      berm.castShadow = false;
       berm.receiveShadow = true;
       runwayGroup.add(berm);
 
@@ -576,13 +576,13 @@ export function buildMilitaryBase(
       for (const pz of [-5.8, 5.8]) {
         const support = new THREE.Mesh(dugoutPostGeo, timberMat);
         support.position.set(trenchCenterX + px, 1.38, dz + pz);
-        support.castShadow = true;
+        support.castShadow = false;
         runwayGroup.add(support);
       }
     }
     const roof = new THREE.Mesh(track(new THREE.BoxGeometry(8.6, 0.42, 13.5)), tinRoofMat);
     roof.position.set(trenchCenterX, 2.85, dz);
-    roof.castShadow = true;
+    roof.castShadow = false;
     runwayGroup.add(roof);
     const dirtTop = new THREE.Mesh(track(new THREE.BoxGeometry(8.2, 0.4, 12.8)), sandbagMat);
     dirtTop.position.set(trenchCenterX, 3.22, dz);
@@ -595,7 +595,7 @@ export function buildMilitaryBase(
   // Forward sandbagged shield wall right across the center entry gap for tactical cover
   const entryShield = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 1.85, 11.0)), sandbagMat);
   entryShield.position.set(trenchCenterX - 5.2, 0.88, 0);
-  entryShield.castShadow = true;
+  entryShield.castShadow = false;
   runwayGroup.add(entryShield);
   addTrenchCollider(trenchCenterX - 5.2, 0, 2.0, 11.0, 1.9);
 
@@ -603,7 +603,7 @@ export function buildMilitaryBase(
   for (const ez of [-77, 77]) {
     const cap = new THREE.Mesh(track(new THREE.BoxGeometry(9.6, 1.7, 2.1)), sandbagMat);
     cap.position.set(trenchCenterX, 0.82, ez);
-    cap.castShadow = true;
+    cap.castShadow = false;
     runwayGroup.add(cap);
     addTrenchCollider(trenchCenterX, ez, 9.6, 2.1, 1.75);
   }

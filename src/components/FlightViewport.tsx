@@ -1681,7 +1681,7 @@ export function FlightViewport({
         combatStep.telemetry.discoveredCount = discoveredCount;
       }
 
-      if (elapsed - lastTelemetryTime > 0.1) {
+      if (elapsed - lastTelemetryTime > 0.16) {
         lastTelemetryTime = elapsed;
         const tel = physics.getTelemetry(sim.weather);
         tel.braking = brake;

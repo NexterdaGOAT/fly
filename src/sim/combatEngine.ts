@@ -1977,7 +1977,7 @@ export class CombatEngine {
           Math.sin(groundInput.aimPitch),
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
-        this._tmpVec.copy(this.carPos).add(new THREE.Vector3(0, 3.1, 0)).addScaledVector(this._tmpDir, 2.8);
+        this._tmpVec.set(this.carPos.x, this.carPos.y + 3.1, this.carPos.z).addScaledVector(this._tmpDir, 2.8);
         this.fireProjectile(this._tmpVec, this._tmpDir, 210, 'ally', true, false, 18 * dmgMult * this.eqVehicle.gunDmgMult);
         events.firedGun = true;
       }
@@ -1988,7 +1988,7 @@ export class CombatEngine {
           Math.sin(groundInput.aimPitch) + 0.04,
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
-        this._tmpVec.copy(this.carPos).add(new THREE.Vector3(0, 3.2, 0)).addScaledVector(this._tmpDir, 3.2);
+        this._tmpVec.set(this.carPos.x, this.carPos.y + 3.2, this.carPos.z).addScaledVector(this._tmpDir, 3.2);
         this.fireProjectile(this._tmpVec, this._tmpDir, 155, 'ally', true, true, 65 * dmgMult * this.eqVehicle.shellDmgMult, this.currentLockId);
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.35);
@@ -2083,7 +2083,7 @@ export class CombatEngine {
           Math.sin(groundInput.aimPitch + spreadY),
           -Math.cos(groundInput.aimYaw + spreadX) * Math.cos(groundInput.aimPitch + spreadY)
         ).normalize();
-        this._tmpVec.copy(this.footPos).add(new THREE.Vector3(0, 1.62, 0)).addScaledVector(this._tmpDir, 1.1);
+        this._tmpVec.set(this.footPos.x, this.footPos.y + 1.62, this.footPos.z).addScaledVector(this._tmpDir, 1.1);
         this.fireProjectile(this._tmpVec, this._tmpDir, 260, 'ally', true, false, this.eqWeapon.damage * dmgMult);
         events.firedGun = true;
         events.fpsRecoilImpulse = Math.max(events.fpsRecoilImpulse, this.eqWeapon.recoil * 3.0);
@@ -2096,7 +2096,7 @@ export class CombatEngine {
           Math.sin(groundInput.aimPitch) + 0.06,
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
-        this._tmpVec.copy(this.footPos).add(new THREE.Vector3(0, 1.65, 0)).addScaledVector(this._tmpDir, 1.5);
+        this._tmpVec.set(this.footPos.x, this.footPos.y + 1.65, this.footPos.z).addScaledVector(this._tmpDir, 1.5);
         this.fireProjectile(this._tmpVec, this._tmpDir, 145, 'ally', true, true, 82 * dmgMult, this.currentLockId);
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.34);
@@ -2314,7 +2314,7 @@ export class CombatEngine {
         if (targetPos && targetDist < carFireRange) {
           const projSpd = 140 * (isEnemy ? ai.projectileSpeedMult : 1);
           const leadT = isEnemy && targetVel ? Math.min(1.4, targetDist / projSpd) * ai.leadAccuracy : 0;
-          this._tmpVec2.copy(targetPos).add(new THREE.Vector3(0, 1.5, 0));
+          this._tmpVec2.set(targetPos.x, targetPos.y + 1.5, targetPos.z);
           if (targetVel && leadT > 0) this._tmpVec2.addScaledVector(targetVel, leadT);
           const tYaw = Math.atan2(-(this._tmpVec2.x - u.position.x), -(this._tmpVec2.z - u.position.z));
           u.carRig.turretPivot.rotation.y = tYaw - u.yaw;
@@ -2323,7 +2323,7 @@ export class CombatEngine {
             u.fireCooldown = isEnemy ? Math.max(0.5, baseCd / ai.fireRateMult) : baseCd;
             const fireMissile = isEnemy && Math.random() < ai.missileChance * 0.7;
             this._tmpDir.copy(this._tmpVec2).sub(u.position).normalize();
-            this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 3.0, 0)).addScaledVector(this._tmpDir, 3);
+            this._tmpVec.set(u.position.x, u.position.y + 3.0, u.position.z).addScaledVector(this._tmpDir, 3);
             if (fireMissile) {
               this.fireProjectile(this._tmpVec, this._tmpDir, Math.max(135, projSpd * 0.9), u.faction, false, true, (targetIsPlayer ? 11 : 24) * tierDmgBoost, targetUnitId);
             } else {
@@ -2395,7 +2395,7 @@ export class CombatEngine {
           u.firingFlashTimer = 0.12;
           const projSpd = 125 * (isEnemy ? ai.projectileSpeedMult : 1);
           const leadT = isEnemy && targetVel ? Math.min(1.0, targetDist / projSpd) * ai.leadAccuracy : 0;
-          this._tmpVec2.copy(targetPos).add(new THREE.Vector3(0, 1.3, 0));
+          this._tmpVec2.set(targetPos.x, targetPos.y + 1.3, targetPos.z);
           if (targetVel && leadT > 0) this._tmpVec2.addScaledVector(targetVel, leadT);
           const bursts = isEnemy ? ai.burstCount : 1;
           for (let b = 0; b < bursts; b++) {
@@ -2407,7 +2407,7 @@ export class CombatEngine {
               this._tmpDir.z += (Math.random() - 0.5) * spread;
               this._tmpDir.normalize();
             }
-            this._tmpVec.copy(u.position).add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(this._tmpDir, 1.2 + b * 0.8);
+            this._tmpVec.set(u.position.x, u.position.y + 1.5, u.position.z).addScaledVector(this._tmpDir, 1.2 + b * 0.8);
             this.fireProjectile(this._tmpVec, this._tmpDir, projSpd, u.faction, false, false, (targetIsPlayer ? 3 : 8) * tierDmgBoost);
           }
         }
@@ -2453,10 +2453,12 @@ export class CombatEngine {
         if (coverHit.hit) {
           remove = true;
           if (p.isMissile) {
-            this.spawnExplosion(new THREE.Vector3(coverHit.hx, coverHit.hy, coverHit.hz), 0.95);
+            this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
+            this.spawnExplosion(this._tmpVec3, 0.95);
             events.explosion = true;
           } else if (p.fromPlayer && p.position.distanceTo(playerPos) < 420) {
-            this.spawnExplosion(new THREE.Vector3(coverHit.hx, coverHit.hy, coverHit.hz), 0.28);
+            this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
+            this.spawnExplosion(this._tmpVec3, 0.28);
           }
         }
       }

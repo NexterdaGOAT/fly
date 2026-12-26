@@ -72,7 +72,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   setActiveTerrainContinent('north_america');
 
   // 1. Procedural High-Detail Multi-Continent Biome Terrain Mesh
-  const segments = isSoftwareGl ? 150 : 220;
+  const segments = isSoftwareGl ? 120 : 160;
   const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -153,11 +153,10 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0xbac2ca, roughness: 0.88, metalness: 0.05 });
   const hangarRoofMat = new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.45, metalness: 0.6 });
-  const terminalGlassMat = new THREE.MeshPhysicalMaterial({
+  const terminalGlassMat = new THREE.MeshStandardMaterial({
     color: 0x1e3a5f,
-    roughness: 0.08,
-    metalness: 0.25,
-    clearcoat: 1.0,
+    roughness: 0.12,
+    metalness: 0.55,
     emissive: new THREE.Color('#476b99'),
     emissiveIntensity: 0.18,
   });
@@ -295,15 +294,15 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       hFound.position.y = -2.3;
       const backW = new THREE.Mesh(new THREE.BoxGeometry(wt, hh, hl), concreteMat);
       backW.position.set(hw * 0.5 - wt * 0.5, hh * 0.5, 0);
-      backW.castShadow = !isSoftwareGl;
+      backW.castShadow = false;
       backW.receiveShadow = true;
       const sideGeo = new THREE.BoxGeometry(hw, hh, wt);
       const sideL = new THREE.Mesh(sideGeo, concreteMat);
       sideL.position.set(0, hh * 0.5, -hl * 0.5 + wt * 0.5);
-      sideL.castShadow = !isSoftwareGl;
+      sideL.castShadow = false;
       const sideR = new THREE.Mesh(sideGeo, concreteMat);
       sideR.position.set(0, hh * 0.5, hl * 0.5 - wt * 0.5);
-      sideR.castShadow = !isSoftwareGl;
+      sideR.castShadow = false;
       const ceilLight = new THREE.Mesh(new THREE.BoxGeometry(16, 0.25, 2.2), hGlowMat);
       ceilLight.position.set(0, hh - 0.15, 0);
 
