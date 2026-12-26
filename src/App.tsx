@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Car, Compass, Globe, Home, Lock, Pause, Plane, RotateCcw, User, Volume2, VolumeX } from 'lucide-react';
+import { Award, Camera, Car, Compass, Globe, Home, Lock, Pause, Plane, RotateCcw, User, Volume2, VolumeX } from 'lucide-react';
 import { FlightViewport, type FlightViewportActions } from './components/FlightViewport';
 import { FlightHud } from './components/FlightHud';
 import { ControlDock } from './components/ControlDock';
@@ -1197,6 +1197,9 @@ export default function App() {
 
   const handleCameraCycle = useCallback(() => {
     setSimState((prev) => {
+      if (prev.playMode === 'foot') {
+        return { ...prev, camera: prev.camera === 'cockpit' ? 'chase' : 'cockpit' };
+      }
       const idx = CAMERA_CYCLE.indexOf(prev.camera);
       return { ...prev, camera: CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length] };
     });
@@ -1212,7 +1215,12 @@ export default function App() {
       if (res.message) showCareerBanner(res.message);
       return;
     }
-    setSimState((prev) => ({ ...prev, playMode: mode, paused: false }));
+    setSimState((prev) => ({
+      ...prev,
+      playMode: mode,
+      camera: mode === 'foot' && prev.playMode !== 'foot' ? 'chase' : prev.camera,
+      paused: false,
+    }));
     if (res?.message) showCareerBanner(res.message);
   }, [showCareerBanner]);
 
@@ -1780,6 +1788,7 @@ export default function App() {
               onUseBandage={handleUseBandage}
               onReload={() => actionsRef.current?.triggerReload()}
               onCycleCamera={handleCameraCycle}
+              cameraIsThirdPerson={simState.camera !== 'cockpit'}
             />
           )}
 
@@ -1823,6 +1832,24 @@ export default function App() {
                 </>
               )}
             </button>
+            {simState.playMode === 'foot' && (
+              <button
+                type="button"
+                onClick={handleCameraCycle}
+                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
+                  simState.camera !== 'cockpit'
+                    ? 'border-sky-400/70 text-sky-200 hover:text-white'
+                    : 'border-amber-400/60 text-amber-200 hover:text-white'
+                }`}
+                style={{
+                  background: simState.camera !== 'cockpit' ? 'rgba(12, 74, 110, 0.78)' : 'rgba(10, 18, 28, 0.82)',
+                }}
+                title="Switch between 3rd-Person and 1st-Person view (C)"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{simState.camera !== 'cockpit' ? '3P View' : '1P View'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleOpenArmoryTab(canOpenShop ? 'supplies' : 'planes')}

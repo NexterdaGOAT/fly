@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Camera, Car, Crosshair, Flame, HeartPulse, Plane, RefreshCw, Rocket, User } from 'lucide-react';
 import type { PlayMode } from '../sim/combatTypes';
 
@@ -38,6 +38,7 @@ interface MobileControlsProps {
   onUseBandage?: () => void;
   onReload?: () => void;
   onCycleCamera?: () => void;
+  cameraIsThirdPerson?: boolean;
 }
 
 export function MobileControls({
@@ -52,11 +53,20 @@ export function MobileControls({
   onUseBandage,
   onReload,
   onCycleCamera,
+  cameraIsThirdPerson = true,
 }: MobileControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const activePointerId = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [adsOn, setAdsOn] = useState(false);
   const maxRadius = 40;
+
+  useEffect(() => {
+    if (mode !== 'foot' || exploreMode) {
+      setAdsOn(false);
+      onChangeInput({ ads: false });
+    }
+  }, [mode, exploreMode, onChangeInput]);
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -225,6 +235,20 @@ export function MobileControls({
             </>
           ) : (
             <>
+              {mode === 'foot' && onCycleCamera && (
+                <button
+                  type="button"
+                  onPointerDown={tapStop(onCycleCamera)}
+                  className={`px-2.5 h-10 [@media(max-height:520px)]:h-9 rounded-xl border text-xs font-display font-bold flex items-center gap-1 active:bg-white/25 touch-none ${
+                    cameraIsThirdPerson ? 'border-sky-400/70 text-sky-200' : 'border-white/20 text-slate-200'
+                  }`}
+                  style={{ background: cameraIsThirdPerson ? 'rgba(12, 74, 110, 0.78)' : 'rgba(10, 18, 28, 0.72)' }}
+                  aria-label="Toggle 1st/3rd Person View"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{cameraIsThirdPerson ? '3P' : '1P'}</span>
+                </button>
+              )}
               {mode === 'foot' && onReload && !exploreMode && (
                 <button
                   type="button"
@@ -256,9 +280,20 @@ export function MobileControls({
               {mode === 'foot' && !exploreMode && (
                 <button
                   type="button"
-                  {...holdButtonProps('ads')}
-                  className="px-2.5 h-10 [@media(max-height:520px)]:h-9 rounded-xl border border-amber-400/60 text-amber-200 font-display font-bold text-xs active:bg-amber-500/35 touch-none"
-                  style={{ background: 'rgba(10, 18, 28, 0.72)' }}
+                  onPointerDown={tapStop(() => {
+                    setAdsOn((prev) => {
+                      const next = !prev;
+                      onChangeInput({ ads: next });
+                      return next;
+                    });
+                  })}
+                  className={`px-2.5 h-10 [@media(max-height:520px)]:h-9 rounded-xl border font-display font-bold text-xs touch-none transition-colors ${
+                    adsOn
+                      ? 'border-amber-300 text-slate-950'
+                      : 'border-amber-400/60 text-amber-200 active:bg-amber-500/35'
+                  }`}
+                  style={{ background: adsOn ? 'rgba(251, 191, 36, 0.92)' : 'rgba(10, 18, 28, 0.72)' }}
+                  aria-pressed={adsOn}
                 >
                   ADS
                 </button>

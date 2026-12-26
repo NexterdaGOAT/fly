@@ -841,6 +841,7 @@ export function FlightViewport({
     const keys = new Set<string>();
     let pointerPrimaryDown = false;
     let pointerSecondaryDown = false;
+    let adsToggled = false;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -909,7 +910,11 @@ export function FlightViewport({
     const onPointerDown = (e: PointerEvent) => {
       audio.unlock();
       if (e.button === 2) {
-        pointerSecondaryDown = true;
+        if (simRef.current.playMode === 'foot' && phaseRef.current === 'flying' && !simRef.current.paused) {
+          adsToggled = !adsToggled;
+        } else {
+          pointerSecondaryDown = true;
+        }
         return;
       }
       if (e.button === 0 || e.pointerType === 'touch') {
@@ -1081,6 +1086,9 @@ export function FlightViewport({
         } else if (combat.mode === 'car') {
           groundAimYaw = combat.carYaw;
           groundAimPitch = 0.04;
+          adsToggled = false;
+        } else {
+          adsToggled = false;
         }
         lastObservedCombatMode = combat.mode;
       }
@@ -1097,7 +1105,10 @@ export function FlightViewport({
 
       // Weapon fire inputs (keyboard / mouse / touch buttons)
       const isFootMode = sim.playMode === 'foot';
-      const adsActive = isActive && isFootMode && (pointerSecondaryDown || touch.ads);
+      if (!isActive || !isFootMode || combat.isParachuting) {
+        adsToggled = false;
+      }
+      const adsActive = isActive && isFootMode && (adsToggled || touch.ads);
       const firePrimary =
         isActive && !commercialModeActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
       // In MW3 Foot mode, Right-Click is ADS! Use V/Q/Mobile RPG button for RPG.
@@ -1322,7 +1333,51 @@ export function FlightViewport({
           camera.fov = THREE.MathUtils.lerp(camera.fov, 68, 1 - Math.exp(-8 * dt));
           camera.updateProjectionMatrix();
         }
+      } else if (sim.playMode === 'foot' && sim.camera !== 'cockpit') {
+        combat.thirdPersonFoot = true;
+        combat.footRig.root.visible = true;
+        combat.footRig.root.position.copy(combat.footPos);
+        combat.footRig.root.rotation.y = combat.footYaw;
+        // Tactical Over-the-Shoulder 3rd-Person Camera (smooth ADS zoom, sprint pullback, clear crosshair sightline)
+        const dist = adsActive ? 2.85 : gSprint && combat.footSpeed > 10 ? 5.35 : 4.6;
+        const shoulderRight = adsActive ? 0.68 : 0.78;
+        const shoulderUp = adsActive ? 1.88 : 2.15;
+        const sinY = Math.sin(groundAimYaw);
+        const cosY = Math.cos(groundAimYaw);
+        const cosP = Math.cos(groundAimPitch);
+        const sinP = Math.sin(groundAimPitch);
+
+        // Right vector perpendicular to aim yaw
+        const rx = cosY * shoulderRight;
+        const rz = -sinY * shoulderRight;
+        const backX = sinY * cosP * dist;
+        const backZ = cosY * cosP * dist;
+        const camY = combat.footPos.y + shoulderUp - sinP * dist * 0.68;
+
+        _camDesired.set(combat.footPos.x + rx + backX, camY, combat.footPos.z + rz + backZ);
+        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        _camDesired.y = Math.max(_camDesired.y, camGround + 0.85);
+
+        // Look downrange along the player's exact aim ray past the right shoulder
+        _fwd.set(-sinY * cosP, sinP, -cosY * cosP);
+        _camLook.set(
+          combat.footPos.x + rx * 0.5 + _fwd.x * 26,
+          combat.footPos.y + 1.66 + _fwd.y * 26,
+          combat.footPos.z + rz * 0.5 + _fwd.z * 26
+        );
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-14 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-18 * dt));
+        camera.position.copy(_camCurrentPos);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(_camCurrentLook);
+        const targetFov = adsActive ? 48 : gSprint && combat.footSpeed > 10 ? 74 : 66;
+        if (Math.abs(camera.fov - targetFov) > 0.15) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-14 * dt));
+          camera.updateProjectionMatrix();
+        }
       } else if (sim.playMode === 'foot') {
+        combat.thirdPersonFoot = false;
+        if (!combat.isParachuting) combat.footRig.root.visible = false;
         // MW3-style First-Person Eye Camera with smooth ADS FOV zoom & sprint head-bob
         const headBob = combat.footSpeed > 1 && combat.footGrounded ? Math.sin(elapsed * 12) * 0.055 : 0;
         const eyeY = combat.footPos.y + 1.66 + headBob;
@@ -1421,6 +1476,9 @@ export function FlightViewport({
         camera.updateProjectionMatrix();
       }
 
+      // Sync 3rd-person visibility so the full operator rig renders and animates in 3rd-person Foot mode
+      combat.thirdPersonFoot = isFootMode && sim.camera !== 'cockpit';
+
       // Step Combined-Arms Battlefield Simulation (always lively even behind menu!)
       const combatStep = combat.step(
         dt,
@@ -1513,11 +1571,11 @@ export function FlightViewport({
         isActive
       );
 
-      // Update MW3 First-Person Weapon Viewmodel directly attached to camera
+      // Update MW3 First-Person Weapon Viewmodel directly attached to camera (hidden in 3rd-person)
       fpsRig.update({
         dt,
         elapsed,
-        visible: isFootMode && !combat.isParachuting && curPhase === 'flying',
+        visible: isFootMode && !combat.isParachuting && sim.camera === 'cockpit' && curPhase === 'flying',
         ads: adsActive,
         moveSpeed: combat.footSpeed,
         firing: firePrimary && combat.ammo > 0 && !combatStep.telemetry.reloading,

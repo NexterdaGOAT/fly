@@ -162,6 +162,7 @@ export class CombatEngine {
   public footGrounded = true;
   public footSpeed = 0;
   public footRig: SoldierRig;
+  public thirdPersonFoot = false;
 
   // Parachute & parked vehicle persistence
   public isParachuting = false;
@@ -2028,9 +2029,18 @@ export class CombatEngine {
 
       this.footRig.root.position.copy(this.footPos);
       this.footRig.root.rotation.y = this.footYaw;
-      this.footRig.root.visible = this.isParachuting;
+      this.footRig.root.visible = this.isParachuting || this.thirdPersonFoot;
       this.parachuteRig.visible = this.isParachuting;
       this.carRig.root.visible = this.hasParkedCar;
+      if (this.footRig.root.visible) {
+        const isFiringFoot =
+          !this.isParachuting &&
+          !this.exploreMode &&
+          groundInput.firePrimary &&
+          this.ammo > 0 &&
+          !this.reloading;
+        this.footRig.animateWalk(this.isParachuting ? 0 : this.footSpeed, elapsed, isFiringFoot);
+      }
 
       if (!this.exploreMode && !this.isParachuting && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
         this.primaryCooldown = this.eqWeapon.fireInterval / rateMult;

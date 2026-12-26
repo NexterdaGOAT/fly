@@ -322,16 +322,39 @@ export function ControlDock({
             )}
 
             {activeTab === 'combat' && state.playMode !== 'air' && (
-              <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-slate-300">
                 <span>
                   {state.playMode === 'car'
                     ? 'Armored 4x4 · Roof Autocannon + Heavy Shell'
                     : 'Assault Trooper · Rifle + Anti-Air RPG'}
                 </span>
+                {state.playMode === 'foot' && (
+                  <div className="flex items-center gap-1">
+                    <Camera className="w-3.5 h-3.5 text-slate-400" />
+                    <button
+                      type="button"
+                      onClick={() => onChangeState({ camera: 'chase' })}
+                      className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer whitespace-nowrap ${
+                        state.camera !== 'cockpit' ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-white/10 text-slate-300'
+                      }`}
+                    >
+                      3rd Person
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeState({ camera: 'cockpit' })}
+                      className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer whitespace-nowrap ${
+                        state.camera === 'cockpit' ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-white/10 text-slate-300'
+                      }`}
+                    >
+                      1st Person
+                    </button>
+                  </div>
+                )}
                 <span className="text-slate-500">·</span>
                 <span><strong className="text-white">Click / F</strong> Fire</span>
                 <span><strong className="text-white">Right-Click / V</strong> {state.playMode === 'car' ? 'Heavy Shell' : 'RPG'}</span>
-                <span><strong className="text-white">Q/E or Drag</strong> Aim</span>
+                {state.playMode === 'foot' && <span><strong className="text-white">C</strong> View</span>}
                 <span><strong className="text-white">Shift</strong> {state.playMode === 'car' ? 'Boost' : 'Sprint'}</span>
               </div>
             )}
