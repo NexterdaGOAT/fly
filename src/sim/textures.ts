@@ -291,3 +291,111 @@ export function createAirlinerHullTexture(anisotropy: number): THREE.CanvasTextu
 
   return configureTexture(canvas, true, anisotropy);
 }
+
+/**
+ * 4-lane urban asphalt road texture (oriented along canvas Y / mesh Z).
+ * Includes asphalt micro-grain, subtle tire wear tracks, white shoulder edge lines,
+ * dashed white lane dividers, and a double-yellow center line.
+ */
+export function createCityRoadTexture(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 512;
+  const [canvas, ctx] = makeCanvas(w, h);
+
+  // Dark weathered urban asphalt base
+  ctx.fillStyle = '#2d3239';
+  ctx.fillRect(0, 0, w, h);
+
+  // Micro-grain asphalt texture
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const shade = 36 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgba(${shade},${shade + 2},${shade + 5},0.32)`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Faint tire wear tracks in each of the 4 lanes
+  const laneCenters = [w * 0.16, w * 0.36, w * 0.64, w * 0.84];
+  ctx.fillStyle = 'rgba(15,18,22,0.18)';
+  for (const cx of laneCenters) {
+    ctx.fillRect(cx - 12, 0, 8, h);
+    ctx.fillRect(cx + 4, 0, 8, h);
+  }
+
+  // Crisp white shoulder edge lines
+  ctx.fillStyle = '#e5e9ef';
+  ctx.fillRect(10, 0, 6, h);
+  ctx.fillRect(w - 16, 0, 6, h);
+
+  // Dashed white lane dividers (separating outer and inner lanes on both sides)
+  ctx.fillStyle = 'rgba(232,237,242,0.88)';
+  for (let y = 32; y < h; y += 128) {
+    ctx.fillRect(w * 0.26 - 2.5, y, 5, 64);
+    ctx.fillRect(w * 0.74 - 2.5, y, 5, 64);
+  }
+
+  // Double solid yellow center divider
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(w * 0.5 - 7, 0, 5, h);
+  ctx.fillRect(w * 0.5 + 2, 0, 5, h);
+
+  return configureTexture(canvas, true, anisotropy, 1, 1);
+}
+
+/**
+ * 4-way urban intersection texture with weathered asphalt, zebra crosswalk bars,
+ * and right-hand approach stop lines.
+ */
+export function createIntersectionTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const [canvas, ctx] = makeCanvas(size, size);
+
+  ctx.fillStyle = '#2d3239';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle asphalt grain
+  for (let i = 0; i < 8000; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const shade = 36 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgba(${shade},${shade + 2},${shade + 5},0.3)`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle darker worn center box
+  const wear = ctx.createRadialGradient(size / 2, size / 2, 24, size / 2, size / 2, 210);
+  wear.addColorStop(0, 'rgba(18,21,26,0.22)');
+  wear.addColorStop(1, 'rgba(18,21,26,0)');
+  ctx.fillStyle = wear;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle crosswalk zebra stripes on all 4 sides
+  ctx.fillStyle = '#e8edf2';
+  const stripeLen = 58;
+  const stripeW = 20;
+  const stripeStep = 44;
+  const inset = 14;
+  for (let pos = 54; pos <= size - 74; pos += stripeStep) {
+    // North & South crosswalks
+    ctx.fillRect(pos, inset, stripeW, stripeLen);
+    ctx.fillRect(pos, size - inset - stripeLen, stripeW, stripeLen);
+    // West & East crosswalks
+    ctx.fillRect(inset, pos, stripeLen, stripeW);
+    ctx.fillRect(size - inset - stripeLen, pos, stripeLen, stripeW);
+  }
+
+  // Matching corner edge ticks so shoulder lines terminate cleanly
+  ctx.fillStyle = 'rgba(229,233,239,0.75)';
+  ctx.fillRect(20, 0, 12, inset);
+  ctx.fillRect(size - 32, 0, 12, inset);
+  ctx.fillRect(20, size - inset, 12, inset);
+  ctx.fillRect(size - 32, size - inset, 12, inset);
+  ctx.fillRect(0, 20, inset, 12);
+  ctx.fillRect(0, size - 32, inset, 12);
+  ctx.fillRect(size - inset, 20, inset, 12);
+  ctx.fillRect(size - inset, size - 32, inset, 12);
+
+  return configureTexture(canvas, true, anisotropy, 1, 1);
+}
+

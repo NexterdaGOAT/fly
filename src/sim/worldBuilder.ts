@@ -14,7 +14,9 @@ import {
 } from './worldData';
 import {
   createBuildingFacadeTextures,
+  createCityRoadTexture,
   createGlowSpriteTexture,
+  createIntersectionTexture,
   createRunwayTexture,
   createTerrainDetailTexture,
 } from './textures';
@@ -465,7 +467,86 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   };
   rebuildAirports();
 
-  // 4. Enterable Coastal City Skyline (ground-floor lobbies open on street side, upper towers above 7m!)
+  // 4. Enterable Coastal City Skyline + Aligned 4-Lane Road Grid, Crosswalks, Sidewalks & Streetlights
+  const CITY_CX = -1250;
+  const CITY_CZ = -260;
+  const GRID_HALF = 7;
+  const BLOCK_PITCH = 96;
+  const ROAD_W = 20;
+  const LOT_SIZE = BLOCK_PITCH - ROAD_W; // 76m between asphalt edges
+  const ROAD_THICK = 2.4;
+  const ROAD_TOP_OFFSET = 0.24;
+  const SIDEWALK_THICK = 3.8;
+  const SIDEWALK_TOP_OFFSET = 0.38;
+  const MAX_INTERSECTIONS = (GRID_HALF * 2 + 1) * (GRID_HALF * 2 + 1); // 225
+  const MAX_ROAD_SEGS = 920;
+  const MAX_BLOCKS = GRID_HALF * 2 * (GRID_HALF * 2); // 196
+  const LAMPS_PER_BLOCK = isSoftwareGl ? 2 : 4;
+  const MAX_LAMPS = MAX_BLOCKS * LAMPS_PER_BLOCK;
+
+  const roadTex = createCityRoadTexture(anisotropy);
+  const intersectionTex = createIntersectionTexture(anisotropy);
+  const asphaltSideMat = new THREE.MeshStandardMaterial({ color: 0x262a31, roughness: 0.94, metalness: 0.02 });
+  const roadTopMat = new THREE.MeshStandardMaterial({
+    map: roadTex,
+    roughness: 0.88,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const intersectionTopMat = new THREE.MeshStandardMaterial({
+    map: intersectionTex,
+    roughness: 0.88,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    color: 0xc2c8d0,
+    roughness: 0.9,
+    metalness: 0.03,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const lampMetalMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.65 });
+  const lampHeadMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: new THREE.Color('#ffcf70'),
+    emissiveIntensity: 0.15,
+    roughness: 0.35,
+  });
+
+  const roadBoxGeo = new THREE.BoxGeometry(ROAD_W, ROAD_THICK, 1);
+  const interBoxGeo = new THREE.BoxGeometry(ROAD_W, ROAD_THICK, ROAD_W);
+  const sidewalkGeo = new THREE.BoxGeometry(LOT_SIZE, SIDEWALK_THICK, LOT_SIZE);
+  const lampPoleGeo = new THREE.CylinderGeometry(0.16, 0.24, 8.4, 6);
+  lampPoleGeo.translate(0, 4.2, 0);
+  const lampArmGeo = new THREE.BoxGeometry(0.18, 0.16, 2.5);
+  lampArmGeo.translate(0, 8.2, 1.15);
+  const lampHeadGeo = new THREE.BoxGeometry(0.5, 0.22, 0.82);
+  lampHeadGeo.translate(0, 8.08, 2.15);
+
+  const roadSegMesh = new THREE.InstancedMesh(
+    roadBoxGeo,
+    [asphaltSideMat, asphaltSideMat, roadTopMat, asphaltSideMat, asphaltSideMat, asphaltSideMat],
+    MAX_ROAD_SEGS
+  );
+  roadSegMesh.receiveShadow = true;
+  const intersectionMesh = new THREE.InstancedMesh(
+    interBoxGeo,
+    [asphaltSideMat, asphaltSideMat, intersectionTopMat, asphaltSideMat, asphaltSideMat, asphaltSideMat],
+    MAX_INTERSECTIONS
+  );
+  intersectionMesh.receiveShadow = true;
+  const sidewalkMesh = new THREE.InstancedMesh(sidewalkGeo, sidewalkMat, MAX_BLOCKS);
+  sidewalkMesh.receiveShadow = true;
+  const lampPoleMesh = new THREE.InstancedMesh(lampPoleGeo, lampMetalMat, MAX_LAMPS);
+  const lampArmMesh = new THREE.InstancedMesh(lampArmGeo, lampMetalMat, MAX_LAMPS);
+  const lampHeadMesh = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, MAX_LAMPS);
+
   const cityCount = isSoftwareGl ? 110 : 185;
   const lobbyH = 7.0;
   const cityUpperGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -500,58 +581,152 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     clearColliderGroup('city');
     setBuildingCrateSpots('world', airportInteriorSpots);
     const lobbySpots: BuildingCrateSpot[] = [];
-    let placedBuildings = 0;
     const wt = 1.4;
     const doorW = 6.2;
 
-    for (let i = 0; i < cityCount * 4 && placedBuildings < cityCount; i++) {
-      const bx = -1650 + Math.sin(i * 12.9898) * 620 + ((i * 73) % 850);
-      const bz = -680 + Math.cos(i * 78.233) * 900 + ((i * 41) % 700);
-      const bh = getSurfaceHeight(bx, bz);
-      if (bh < 6 || bh > 95 || isNearAnyAirport(bx, bz, 300)) continue;
-      let hitsBase = false;
+    const hitsAnyBase = (x: number, z: number, pad: number): boolean => {
       for (let bi = 0; bi < BATTLE_SECTORS.length; bi++) {
-        if (Math.hypot(bx - BATTLE_SECTORS[bi].x, bz - BATTLE_SECTORS[bi].z) < 130) {
-          hitsBase = true;
-          break;
-        }
+        if (Math.hypot(x - BATTLE_SECTORS[bi].x, z - BATTLE_SECTORS[bi].z) < pad) return true;
       }
-      if (hitsBase) continue;
+      return false;
+    };
 
-      const w = 22 + ((i * 19) % 34);
-      const d = 22 + ((i * 23) % 32);
-      const distCenter = Math.hypot(bx + 1250, bz + 260);
-      const tallBonus = Math.max(0, 1 - distCenter / 900);
-      const h = Math.max(24, 18 + Math.pow(((i * 37) % 100) / 100, 2) * (155 * tallBonus + 48));
-      const rotY = ((i * 17) % 4) * (Math.PI / 2);
+    const nodeX = (gx: number) => CITY_CX + gx * BLOCK_PITCH;
+    const nodeZ = (gz: number) => CITY_CZ + gz * BLOCK_PITCH;
+    const nodeHeightCache = new Map<string, number>();
+    const getNodeH = (gx: number, gz: number): number => {
+      const k = `${gx},${gz}`;
+      const cached = nodeHeightCache.get(k);
+      if (cached !== undefined) return cached;
+      const h = getSurfaceHeight(nodeX(gx), nodeZ(gz));
+      nodeHeightCache.set(k, h);
+      return h;
+    };
+
+    // Gather valid city blocks inside flattened plain, sorted downtown-outward
+    interface BlockCandidate {
+      gx: number;
+      gz: number;
+      bcx: number;
+      bcz: number;
+      bh: number;
+      dist: number;
+      seed: number;
+    }
+    const candidates: BlockCandidate[] = [];
+    for (let gx = -GRID_HALF; gx < GRID_HALF; gx++) {
+      for (let gz = -GRID_HALF; gz < GRID_HALF; gz++) {
+        const bcx = nodeX(gx) + BLOCK_PITCH * 0.5;
+        const bcz = nodeZ(gz) + BLOCK_PITCH * 0.5;
+        const dist = Math.hypot(bcx - CITY_CX, bcz - CITY_CZ);
+        if (dist > 690) continue;
+        const bh = getSurfaceHeight(bcx, bcz);
+        if (bh < 6 || bh > 95 || isNearAnyAirport(bcx, bcz, 288) || hitsAnyBase(bcx, bcz, 136)) continue;
+        const seed = Math.abs((gx * 73856093) ^ (gz * 19349663) ^ 4242);
+        candidates.push({ gx, gz, bcx, bcz, bh, dist, seed });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    const activeBlocks = candidates.slice(0, cityCount);
+
+    // Track intersections and road edges bordering active city blocks
+    const usedNodes = new Map<string, [number, number]>();
+    const usedEdgesX = new Map<string, [number, number]>();
+    const usedEdgesZ = new Map<string, [number, number]>();
+    const addNode = (gx: number, gz: number) => usedNodes.set(`${gx},${gz}`, [gx, gz]);
+    const addEdgeX = (gx: number, gz: number) => usedEdgesX.set(`${gx},${gz}`, [gx, gz]);
+    const addEdgeZ = (gx: number, gz: number) => usedEdgesZ.set(`${gx},${gz}`, [gx, gz]);
+
+    let placedBuildings = 0;
+    let placedSidewalks = 0;
+    let placedLamps = 0;
+
+    for (let idx = 0; idx < activeBlocks.length; idx++) {
+      const blk = activeBlocks[idx];
+      const { gx, gz, bcx, bcz, bh, dist, seed } = blk;
+
+      // Register the 4 surrounding intersections and 4 road spans of this block
+      addNode(gx, gz);
+      addNode(gx + 1, gz);
+      addNode(gx, gz + 1);
+      addNode(gx + 1, gz + 1);
+      addEdgeX(gx, gz);
+      addEdgeX(gx, gz + 1);
+      addEdgeZ(gx, gz);
+      addEdgeZ(gx + 1, gz);
+
+      // Concrete sidewalk / plaza base filling the block between the 4 road edges
+      const baseTopY = bh + SIDEWALK_TOP_OFFSET;
+      dummy.rotation.order = 'XYZ';
+      dummy.position.set(bcx, baseTopY - SIDEWALK_THICK * 0.5, bcz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      sidewalkMesh.setMatrixAt(placedSidewalks++, dummy.matrix);
+
+      // Streetlights at block corners overhanging the adjacent avenues
+      const lampCornerOffset = LOT_SIZE * 0.5 - 1.5;
+      const cornerDefs: Array<[number, number, number]> =
+        LAMPS_PER_BLOCK === 2
+          ? [
+              [-lampCornerOffset, -lampCornerOffset, Math.PI],
+              [lampCornerOffset, lampCornerOffset, 0],
+            ]
+          : [
+              [-lampCornerOffset, -lampCornerOffset, Math.PI],
+              [lampCornerOffset, -lampCornerOffset, Math.PI / 2],
+              [-lampCornerOffset, lampCornerOffset, -Math.PI / 2],
+              [lampCornerOffset, lampCornerOffset, 0],
+            ];
+      for (let c = 0; c < cornerDefs.length && placedLamps < MAX_LAMPS; c++) {
+        const [ox, oz, lyaw] = cornerDefs[c];
+        const lx = bcx + ox;
+        const lz = bcz + oz;
+        const lh = Math.max(bh, getSurfaceHeight(lx, lz)) + SIDEWALK_TOP_OFFSET - 0.04;
+        dummy.position.set(lx, lh, lz);
+        dummy.rotation.set(0, lyaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampPoleMesh.setMatrixAt(placedLamps, dummy.matrix);
+        lampArmMesh.setMatrixAt(placedLamps, dummy.matrix);
+        lampHeadMesh.setMatrixAt(placedLamps, dummy.matrix);
+        placedLamps++;
+      }
+
+      // Skyscraper neatly centered inside its block lot with generous sidewalk promenade
+      const w = 26 + ((seed * 19) % 24);
+      const d = 26 + ((seed * 23) % 24);
+      const tallBonus = Math.max(0, 1 - dist / 760);
+      const h = Math.max(26, 20 + Math.pow(((seed * 37) % 100) / 100, 1.75) * (155 * tallBonus + 44));
+      const rotY = ((seed * 17) % 4) * (Math.PI / 2);
       const cos = Math.cos(rotY);
       const sin = Math.sin(rotY);
       const toW = (lx: number, lz: number): [number, number] => [
-        bx + lx * cos + lz * sin,
-        bz - lx * sin + lz * cos,
+        bcx + lx * cos + lz * sin,
+        bcz - lx * sin + lz * cos,
       ];
 
       // Upper skyscraper tower sits cleanly on top of the enterable 7m lobby
-      dummy.position.set(bx, bh + lobbyH, bz);
+      dummy.position.set(bcx, baseTopY + lobbyH, bcz);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(w, h - lobbyH, d);
       dummy.updateMatrix();
       cityMesh.setMatrixAt(placedBuildings, dummy.matrix);
-      addBoxCollider('city', bx, bz, bh + lobbyH - 0.1, bh + h, w, d, rotY, 'Skyscraper');
+      addBoxCollider('city', bcx, bcz, baseTopY + lobbyH - 0.1, baseTopY + h, w, d, rotY, 'Skyscraper');
 
-      const tone = 0.72 + ((i * 13) % 28) * 0.01;
+      const tone = 0.72 + ((seed * 13) % 28) * 0.01;
       cTint.setRGB(tone, tone * 1.02, tone * 1.06);
       cityMesh.setColorAt(placedBuildings, cTint);
 
-      // Ground-floor hollow lobby walls with deep foundation skirt & open front doorway (+Z)
+      // Ground-floor hollow lobby walls with deep foundation skirt & open front doorway (+Z) facing street
       const putWall = (mesh: THREE.InstancedMesh, lx: number, lz: number, sw: number, sd: number) => {
         const [wx, wz] = toW(lx, lz);
-        dummy.position.set(wx, bh, wz);
+        dummy.position.set(wx, baseTopY, wz);
         dummy.rotation.set(0, rotY, 0);
         dummy.scale.set(sw, 1, sd);
         dummy.updateMatrix();
         mesh.setMatrixAt(placedBuildings, dummy.matrix);
-        addBoxCollider('city', wx, wz, bh - 2, bh + lobbyH, sw, sd, rotY, 'Lobby Wall');
+        addBoxCollider('city', wx, wz, baseTopY - 2, baseTopY + lobbyH, sw, sd, rotY, 'Lobby Wall');
       };
       const sideW = Math.max(2, (w - doorW) * 0.5);
       putWall(lobbyLeft, -w * 0.5 + wt * 0.5, 0, wt, d);
@@ -560,17 +735,100 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       putWall(lobbyFrontL, -(doorW * 0.5 + sideW * 0.5), d * 0.5 - wt * 0.5, sideW, wt);
       putWall(lobbyFrontR, doorW * 0.5 + sideW * 0.5, d * 0.5 - wt * 0.5, sideW, wt);
 
-      dummy.position.set(bx, bh, bz);
+      dummy.position.set(bcx, baseTopY, bcz);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(w, 1, d);
       dummy.updateMatrix();
       lobbyFloor.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyFound.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyGlow.setMatrixAt(placedBuildings, dummy.matrix);
-      lobbySpots.push({ x: bx, z: bz, y: bh + 0.3, kind: 'lobby' });
+      lobbySpots.push({ x: bcx, z: bcz, y: baseTopY + 0.3, kind: 'lobby' });
       placedBuildings++;
     }
+
+    // Place 4-way crosswalk intersections at every registered grid corner
+    let placedInters = 0;
+    usedNodes.forEach(([gx, gz]) => {
+      if (placedInters >= MAX_INTERSECTIONS) return;
+      const ix = nodeX(gx);
+      const iz = nodeZ(gz);
+      const ih = getNodeH(gx, gz);
+      dummy.rotation.order = 'XYZ';
+      dummy.position.set(ix, ih + ROAD_TOP_OFFSET - ROAD_THICK * 0.5, iz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      intersectionMesh.setMatrixAt(placedInters++, dummy.matrix);
+    });
+
+    // Helper: place a sloped 4-lane road sub-segment between two world endpoints
+    let placedRoads = 0;
+    const placeRoadSubSeg = (xA: number, yA: number, zA: number, xB: number, yB: number, zB: number, alongX: boolean) => {
+      if (placedRoads >= MAX_ROAD_SEGS) return;
+      const dx = xB - xA;
+      const dz = zB - zA;
+      const horiz = alongX ? dx : dz;
+      const dy = yB - yA;
+      const segLen = Math.hypot(horiz, dy) + 0.18;
+      dummy.rotation.order = 'YXZ';
+      dummy.position.set(
+        (xA + xB) * 0.5,
+        (yA + yB) * 0.5 + ROAD_TOP_OFFSET - ROAD_THICK * 0.5,
+        (zA + zB) * 0.5
+      );
+      dummy.rotation.set(-Math.atan2(dy, horiz), alongX ? Math.PI / 2 : 0, 0);
+      dummy.scale.set(1, 1, segLen);
+      dummy.updateMatrix();
+      roadSegMesh.setMatrixAt(placedRoads++, dummy.matrix);
+    };
+
+    const edgeInset = ROAD_W * 0.5 - 0.12;
+    // East–West (X-axis) road spans (2 terrain-hugging sub-segments per block edge)
+    usedEdgesX.forEach(([gx, gz]) => {
+      const x0 = nodeX(gx);
+      const x1 = nodeX(gx + 1);
+      const z = nodeZ(gz);
+      const h0 = getNodeH(gx, gz);
+      const h1 = getNodeH(gx + 1, gz);
+      const xm = (x0 + x1) * 0.5;
+      const hm = Math.max(getSurfaceHeight(xm, z), (h0 + h1) * 0.5);
+      placeRoadSubSeg(x0 + edgeInset, h0, z, xm, hm, z, true);
+      placeRoadSubSeg(xm, hm, z, x1 - edgeInset, h1, z, true);
+    });
+    // North–South (Z-axis) road spans
+    usedEdgesZ.forEach(([gx, gz]) => {
+      const x = nodeX(gx);
+      const z0 = nodeZ(gz);
+      const z1 = nodeZ(gz + 1);
+      const h0 = getNodeH(gx, gz);
+      const h1 = getNodeH(gx, gz + 1);
+      const zm = (z0 + z1) * 0.5;
+      const hm = Math.max(getSurfaceHeight(x, zm), (h0 + h1) * 0.5);
+      placeRoadSubSeg(x, h0, z0 + edgeInset, x, hm, zm, false);
+      placeRoadSubSeg(x, hm, zm, x, h1, z1 - edgeInset, false);
+    });
+
+    dummy.rotation.order = 'XYZ';
+
     setBuildingCrateSpots('city', lobbySpots);
+    roadSegMesh.count = placedRoads;
+    roadSegMesh.instanceMatrix.needsUpdate = true;
+    roadSegMesh.computeBoundingSphere();
+
+    intersectionMesh.count = placedInters;
+    intersectionMesh.instanceMatrix.needsUpdate = true;
+    intersectionMesh.computeBoundingSphere();
+
+    sidewalkMesh.count = placedSidewalks;
+    sidewalkMesh.instanceMatrix.needsUpdate = true;
+    sidewalkMesh.computeBoundingSphere();
+
+    for (const lm of [lampPoleMesh, lampArmMesh, lampHeadMesh]) {
+      lm.count = placedLamps;
+      lm.instanceMatrix.needsUpdate = true;
+      lm.computeBoundingSphere();
+    }
+
     cityMesh.count = placedBuildings;
     cityMesh.instanceMatrix.needsUpdate = true;
     if (cityMesh.instanceColor) cityMesh.instanceColor.needsUpdate = true;
@@ -583,8 +841,40 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   };
 
   rebuildCitySkyline();
-  group.add(cityMesh, ...lobbyParts);
-  disposables.push(cityUpperGeo, lobbyWallGeo, lobbyFloorGeo, lobbyFoundGeo, lobbyGlowGeo, lobbyWallMat, lobbyFloorMat, lobbyGlowMat);
+  group.add(
+    roadSegMesh,
+    intersectionMesh,
+    sidewalkMesh,
+    lampPoleMesh,
+    lampArmMesh,
+    lampHeadMesh,
+    cityMesh,
+    ...lobbyParts
+  );
+  disposables.push(
+    roadTex,
+    intersectionTex,
+    asphaltSideMat,
+    roadTopMat,
+    intersectionTopMat,
+    sidewalkMat,
+    lampMetalMat,
+    lampHeadMat,
+    roadBoxGeo,
+    interBoxGeo,
+    sidewalkGeo,
+    lampPoleGeo,
+    lampArmGeo,
+    lampHeadGeo,
+    cityUpperGeo,
+    lobbyWallGeo,
+    lobbyFloorGeo,
+    lobbyFoundGeo,
+    lobbyGlowGeo,
+    lobbyWallMat,
+    lobbyFloorMat,
+    lobbyGlowMat
+  );
 
   // 5. Continent-specific Forests, Log Cabins, Houses, Barns, Windmills, Rocks & Icebergs
   let activePropsRig: ContinentPropsRig = buildContinentProps('north_america', isSoftwareGl);
@@ -645,6 +935,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const update = (elapsed: number, isNight: boolean, activeWaypointIndex: number, showWaypoints: boolean) => {
     beaconGroup.rotation.y = elapsed * 2.2;
     cityEmissiveMat.emissiveIntensity = isNight ? 1.35 : 0.0;
+    lampHeadMat.emissiveIntensity = isNight ? 2.4 : 0.15;
     for (let i = 0; i < activePropsRig.windmillBlades.length; i++) {
       activePropsRig.windmillBlades[i].rotation.z = elapsed * (0.9 + (i % 3) * 0.18) + i;
     }
