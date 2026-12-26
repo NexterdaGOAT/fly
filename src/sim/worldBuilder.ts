@@ -555,10 +555,12 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   lobbyWallGeo.translate(0, lobbyH * 0.5, 0);
   const lobbyFloorGeo = new THREE.BoxGeometry(1, 0.3, 1);
   lobbyFloorGeo.translate(0, 0.15, 0);
+  const lobbyCeilGeo = new THREE.BoxGeometry(1, 0.35, 1);
+  lobbyCeilGeo.translate(0, lobbyH - 0.175, 0);
   const lobbyFoundGeo = new THREE.BoxGeometry(1, 5.2, 1);
   lobbyFoundGeo.translate(0, -2.6, 0);
   const lobbyGlowGeo = new THREE.BoxGeometry(0.55, 0.22, 0.55);
-  lobbyGlowGeo.translate(0, lobbyH - 0.15, 0);
+  lobbyGlowGeo.translate(0, lobbyH - 0.44, 0);
 
   const lobbyWallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.25 });
   const lobbyFloorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.1 });
@@ -570,9 +572,21 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
   const lobbyFrontL = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
   const lobbyFrontR = new THREE.InstancedMesh(lobbyWallGeo, lobbyWallMat, cityCount);
   const lobbyFloor = new THREE.InstancedMesh(lobbyFloorGeo, lobbyFloorMat, cityCount);
+  lobbyFloor.receiveShadow = true;
+  const lobbyCeil = new THREE.InstancedMesh(lobbyCeilGeo, concreteMat, cityCount);
   const lobbyFound = new THREE.InstancedMesh(lobbyFoundGeo, concreteMat, cityCount);
   const lobbyGlow = new THREE.InstancedMesh(lobbyGlowGeo, lobbyGlowMat, cityCount);
-  const lobbyParts = [lobbyLeft, lobbyRight, lobbyBack, lobbyFrontL, lobbyFrontR, lobbyFloor, lobbyFound, lobbyGlow];
+  const lobbyParts = [
+    lobbyLeft,
+    lobbyRight,
+    lobbyBack,
+    lobbyFrontL,
+    lobbyFrontR,
+    lobbyFloor,
+    lobbyCeil,
+    lobbyFound,
+    lobbyGlow,
+  ];
 
   const dummy = new THREE.Object3D();
   const cTint = new THREE.Color();
@@ -663,6 +677,19 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       sidewalkMesh.setMatrixAt(placedSidewalks++, dummy.matrix);
+      addBoxCollider(
+        'city',
+        bcx,
+        bcz,
+        baseTopY - SIDEWALK_THICK,
+        baseTopY,
+        LOT_SIZE,
+        LOT_SIZE,
+        0,
+        'City Sidewalk',
+        undefined,
+        { isFloorSlab: true, solidInExplore: true }
+      );
 
       // Streetlights at block corners overhanging the adjacent avenues
       const lampCornerOffset = LOT_SIZE * 0.5 - 1.5;
@@ -726,7 +753,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
         dummy.scale.set(sw, 1, sd);
         dummy.updateMatrix();
         mesh.setMatrixAt(placedBuildings, dummy.matrix);
-        addBoxCollider('city', wx, wz, baseTopY - 2, baseTopY + lobbyH, sw, sd, rotY, 'Lobby Wall');
+        addBoxCollider('city', wx, wz, baseTopY - 5.2, baseTopY + lobbyH, sw, sd, rotY, 'Lobby Wall');
       };
       const sideW = Math.max(2, (w - doorW) * 0.5);
       putWall(lobbyLeft, -w * 0.5 + wt * 0.5, 0, wt, d);
@@ -740,8 +767,22 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       dummy.scale.set(w, 1, d);
       dummy.updateMatrix();
       lobbyFloor.setMatrixAt(placedBuildings, dummy.matrix);
+      lobbyCeil.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyFound.setMatrixAt(placedBuildings, dummy.matrix);
       lobbyGlow.setMatrixAt(placedBuildings, dummy.matrix);
+      addBoxCollider(
+        'city',
+        bcx,
+        bcz,
+        baseTopY - 5.2,
+        baseTopY + 0.3,
+        w,
+        d,
+        rotY,
+        'Skyscraper Floor',
+        undefined,
+        { isFloorSlab: true, solidInExplore: true }
+      );
       lobbySpots.push({ x: bcx, z: bcz, y: baseTopY + 0.3, kind: 'lobby' });
       placedBuildings++;
     }
@@ -869,6 +910,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     cityUpperGeo,
     lobbyWallGeo,
     lobbyFloorGeo,
+    lobbyCeilGeo,
     lobbyFoundGeo,
     lobbyGlowGeo,
     lobbyWallMat,
