@@ -91,6 +91,21 @@ interface ExplosionFX {
   scaleBase: number;
 }
 
+export interface DestroyedUnitEvent {
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  quaternion?: THREE.Quaternion;
+  kind: UnitKind;
+  faction: Faction;
+  isBoss: boolean;
+  scale: number;
+  hullHex: number;
+  secondaryHex: number;
+  liveryHex: number;
+  surface: 'ground' | 'water';
+  distanceToPlayer: number;
+}
+
 export interface CombatEvents {
   firedGun: boolean;
   firedMissile: boolean;
@@ -104,6 +119,7 @@ export interface CombatEvents {
   playerHit: boolean;
   playerDied: boolean;
   killEvents: KillEvent[];
+  destroyedUnits: DestroyedUnitEvent[];
   shakeImpulse: number;
   fpsRecoilImpulse: number;
   raidStageCompleted: string | null;
@@ -1792,6 +1808,7 @@ export class CombatEngine {
       playerHit: false,
       playerDied: false,
       killEvents: [],
+      destroyedUnits: [],
       shakeImpulse: 0,
       fpsRecoilImpulse: 0,
       raidStageCompleted: null,
@@ -2448,13 +2465,61 @@ export class CombatEngine {
                 this.spawnExplosion(u.position, 0.26);
               } else {
                 if (obj) obj.visible = false;
-                this.spawnExplosion(u.position, u.isBoss ? 3.0 : u.kind === 'jet' ? 1.8 : 1.45);
-                events.explosion = true;
-              }
-              const expDist = p.position.distanceTo(playerPos);
-              if (expDist < 420 && u.kind !== 'soldier') {
-                events.explosionNear = true;
-                events.shakeImpulse = Math.max(events.shakeImpulse, u.isBoss ? 0.9 : 0.45 * (1 - expDist / 420));
+                const el = this.activeContinent.enemyLoadout;
+                const enemyPlane = PLANE_CATALOG.find((pl) => pl.id === el.planeId) || PLANE_CATALOG[0];
+                const enemyVehicle = VEHICLE_CATALOG.find((v) => v.id === el.vehicleId) || VEHICLE_CATALOG[0];
+                const isJet = u.kind === 'jet';
+                const isEnemyUnit = u.faction === 'enemy';
+                const hullHex = isJet
+                  ? isEnemyUnit
+                    ? enemyPlane.hullHex
+                    : 0xcbd5e1
+                  : isEnemyUnit
+                    ? enemyVehicle.paintHex
+                    : 0x4b5563;
+                const secondaryHex = isJet
+                  ? isEnemyUnit
+                    ? enemyPlane.secondaryHex
+                    : 0x334155
+                  : isEnemyUnit
+                    ? enemyVehicle.secondaryHex
+                    : 0x334155;
+                const liveryHex = u.isBoss
+                  ? 0xfbbf24
+                  : isJet
+                    ? isEnemyUnit
+                      ? enemyPlane.liveryHex
+                      : 0x38bdf8
+                    : isEnemyUnit
+                      ? enemyVehicle.accentHex
+                      : 0x38bdf8;
+                const unitPos = u.position.clone();
+                const rawGroundY = getSurfaceHeight(unitPos.x, unitPos.z);
+                const unitGroundY = Math.max(WATER_LEVEL, rawGroundY);
+                const unitSurface: 'ground' | 'water' =
+                  rawGroundY < WATER_LEVEL && unitPos.y - unitGroundY < 22 ? 'water' : 'ground';
+                const expDist = p.position.distanceTo(playerPos);
+                events.destroyedUnits.push({
+                  position: unitPos,
+                  velocity: u.velocity.clone(),
+                  quaternion: obj ? obj.quaternion.clone() : undefined,
+                  kind: u.kind,
+                  faction: u.faction,
+                  isBoss: Boolean(u.isBoss),
+                  scale: u.isBoss ? 1.65 : isJet ? 1.15 : 1.08,
+                  hullHex,
+                  secondaryHex,
+                  liveryHex,
+                  surface: unitSurface,
+                  distanceToPlayer: expDist,
+                });
+                if (expDist < 520) {
+                  events.explosionNear = true;
+                  events.shakeImpulse = Math.max(
+                    events.shakeImpulse,
+                    u.isBoss ? 1.15 : (isJet ? 0.65 : 0.55) * (1 - expDist / 520)
+                  );
+                }
               }
 
               const unitLabel = u.isBoss ? 'ACE JET' : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';

@@ -88,6 +88,11 @@ function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+export interface CrashEngineOptions {
+  useOwnLight?: boolean;
+  autoExpireSec?: number | null;
+}
+
 /**
  * Multi-stage crash physics, structural debris scatter, fireball/smoke/water-splash FX,
  * glowing embers, and persistent burning wreck site for Air, Armored, and Foot losses.
@@ -98,8 +103,11 @@ export class CrashEffectsEngine {
   public elapsed = 0;
   public surface: CrashSurface = 'ground';
   public readonly orbitCenter = new THREE.Vector3();
+  public readonly fireLightState = { position: new THREE.Vector3(), intensity: 0, color: 0xff7a1a };
 
   private readonly isSoftwareGl: boolean;
+  private readonly useOwnLight: boolean;
+  private readonly autoExpireSec: number | null;
   private readonly shardCount: number;
   private readonly smokeCount: number;
   private readonly sparkCount: number;
@@ -158,14 +166,19 @@ export class CrashEffectsEngine {
   private readonly colorHotSpark = new THREE.Color(0xfff3b0);
   private readonly colorScratch = new THREE.Color();
 
-  constructor(isSoftwareGl: boolean) {
+  constructor(isSoftwareGl: boolean, options?: CrashEngineOptions) {
     this.isSoftwareGl = isSoftwareGl;
+    this.useOwnLight = options?.useOwnLight ?? true;
+    this.autoExpireSec = options?.autoExpireSec ?? null;
     this.shardCount = isSoftwareGl ? 18 : 38;
     this.smokeCount = isSoftwareGl ? 24 : 46;
     this.sparkCount = isSoftwareGl ? 32 : 68;
 
     this.group.visible = false;
-    this.group.add(this.blastGroup, this.debrisGroup, this.fireLight);
+    this.group.add(this.blastGroup, this.debrisGroup);
+    if (this.useOwnLight) {
+      this.group.add(this.fireLight);
+    }
 
     this.blastGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 10 : 14, isSoftwareGl ? 8 : 12);
     this.ringGeo = new THREE.RingGeometry(0.62, 1.0, isSoftwareGl ? 20 : 32).rotateX(-Math.PI / 2);
@@ -303,6 +316,7 @@ export class CrashEffectsEngine {
     this.primaryDebris = null;
     this.group.visible = false;
     this.fireLight.intensity = 0;
+    this.fireLightState.intensity = 0;
 
     for (const bs of this.blastSpheres) {
       this.blastGroup.remove(bs.mesh);
@@ -377,8 +391,10 @@ export class CrashEffectsEngine {
       return;
     }
 
-    // 1. Shockwave rings & ground scorch decal
-    this.shockRing.position.set(origin.x, Math.max(groundY + 0.35, origin.y * 0.2 + groundY * 0.8), origin.z);
+    // 1. Shockwave rings & ground scorch decal (airburst keeps rings at blast altitude, skips ground scorch)
+    const isAirburst = !isWater && origin.y - groundY > 18;
+    const ringY = isAirburst ? origin.y : Math.max(groundY + 0.35, origin.y * 0.2 + groundY * 0.8);
+    this.shockRing.position.set(origin.x, ringY, origin.z);
     this.shockRingMat.color.setHex(isWater ? 0xe0f2fe : 0xfff0b3);
     this.shockRingMat.opacity = 0.92;
     this.shockRing.scale.setScalar(1);
@@ -390,7 +406,7 @@ export class CrashEffectsEngine {
     this.secondaryRing.scale.setScalar(0.8);
 
     this.scorchDecal.position.set(origin.x, groundY + 0.14, origin.z);
-    if (!isWater) {
+    if (!isWater && !isAirburst) {
       this.scorchMat.color.setHex(0x0b0d10);
       this.scorchMat.opacity = 0.72;
       this.scorchDecal.scale.setScalar(7.5 * this.crashScale);
@@ -444,9 +460,14 @@ export class CrashEffectsEngine {
     }
 
     // Dynamic firelight illuminating nearby wreckage
-    this.fireLight.color.setHex(isWater ? 0xffb36b : 0xff7a1a);
+    const lightCol = isWater ? 0xffb36b : 0xff7a1a;
+    const lightIntensity = 160 * this.crashScale;
+    this.fireLight.color.setHex(lightCol);
     this.fireLight.position.set(origin.x, origin.y + 4.5, origin.z);
-    this.fireLight.intensity = 160 * this.crashScale;
+    this.fireLight.intensity = lightIntensity;
+    this.fireLightState.color = lightCol;
+    this.fireLightState.position.copy(this.fireLight.position);
+    this.fireLightState.intensity = lightIntensity;
 
     // 3. Structural aircraft / vehicle debris chunks
     this.spawnStructuralDebris(info, origin, isWater);
@@ -855,19 +876,42 @@ export class CrashEffectsEngine {
       bs.mat.opacity = Math.max(0, (1 - localT * localT) * bs.baseOpacity);
     }
 
+    // Auto-expire pooled enemy wrecks cleanly after smoke & debris play out
+    if (this.autoExpireSec !== null && this.elapsed >= this.autoExpireSec) {
+      this.clear();
+      return;
+    }
+    const expireFade =
+      this.autoExpireSec !== null && this.elapsed > this.autoExpireSec - 3.0
+        ? Math.max(0, (this.autoExpireSec - this.elapsed) / 3.0)
+        : 1;
+    const stopEmitting = this.autoExpireSec !== null && this.elapsed > this.autoExpireSec - 3.5;
+
     // 3. Dynamic fire light flicker at wreck site (disabled for downed troopers)
     if (this.isTrooper) {
       this.fireLight.intensity = 0;
+      this.fireLightState.intensity = 0;
     } else {
       const wreck = this.primaryDebris ? this.primaryDebris.mesh.position : this.orbitCenter;
-      this.fireLight.position.set(wreck.x, Math.max(WATER_LEVEL + 2.5, wreck.y + 3.8), wreck.z);
+      const lx = wreck.x;
+      const ly = Math.max(WATER_LEVEL + 2.5, wreck.y + 3.8);
+      const lz = wreck.z;
+      let nextInt = 0;
       if (isWater) {
-        this.fireLight.intensity = Math.max(0, 140 * this.crashScale * (1 - this.elapsed / 1.4));
+        nextInt = Math.max(0, 140 * this.crashScale * (1 - this.elapsed / 1.4));
       } else {
         const blastDecay = Math.max(0, 1 - this.elapsed / 1.1) * 180 * this.crashScale;
         const flicker = 0.78 + Math.sin(this.elapsed * 23) * 0.14 + Math.cos(this.elapsed * 37) * 0.12;
-        this.fireLight.intensity = blastDecay + 24 * this.crashScale * flicker;
+        nextInt = (blastDecay + 24 * this.crashScale * flicker) * expireFade;
       }
+      this.fireLight.position.set(lx, ly, lz);
+      this.fireLight.intensity = nextInt;
+      this.fireLightState.position.set(lx, ly, lz);
+      this.fireLightState.intensity = nextInt;
+      this.fireLightState.color = isWater ? 0xffb36b : 0xff7a1a;
+    }
+    if (this.autoExpireSec !== null && this.scorchDecal.visible && expireFade < 1) {
+      this.scorchMat.opacity = 0.72 * expireFade;
     }
 
     // 4. Update structural debris bodies (gravity, terrain bounce, friction, water splash/sink)
@@ -979,8 +1023,8 @@ export class CrashEffectsEngine {
       this.orbitCenter.z = THREE.MathUtils.lerp(this.orbitCenter.z, tz, follow);
     }
 
-    // 5. Continuous burning wreck smoke/flame/ember emission (skipped for downed troopers)
-    if (!isWater && !this.isTrooper) {
+    // 5. Continuous burning wreck smoke/flame/ember emission (skipped for downed troopers & expiring pools)
+    if (!isWater && !this.isTrooper && !stopEmitting) {
       this.smokeEmitTimer += cdt;
       if (this.smokeEmitTimer > 0.11) {
         this.smokeEmitTimer = 0;
@@ -1177,5 +1221,72 @@ export class CrashEffectsEngine {
     this.puffMat.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
+  }
+}
+
+/**
+ * Reusable pool of full CrashEffectsEngine instances for enemy & allied AI aircraft/vehicle kills.
+ * Shares a single dynamic PointLight across all active AI explosions to preserve frame rate
+ * while delivering identical multi-stage fireballs, debris scatter, smoke, embers, and shockwaves.
+ */
+export class EnemyExplosionPool {
+  public readonly group = new THREE.Group();
+  private readonly slots: CrashEffectsEngine[] = [];
+  private readonly sharedLight = new THREE.PointLight(0xff7a1a, 0, 180, 1.35);
+
+  constructor(isSoftwareGl: boolean) {
+    const poolSize = isSoftwareGl ? 2 : 4;
+    for (let i = 0; i < poolSize; i++) {
+      const fx = new CrashEffectsEngine(isSoftwareGl, {
+        useOwnLight: false,
+        autoExpireSec: 11.5,
+      });
+      this.slots.push(fx);
+      this.group.add(fx.group);
+    }
+    this.group.add(this.sharedLight);
+  }
+
+  public trigger(info: CrashInfo): void {
+    // Prefer an inactive slot; otherwise recycle the oldest active wreck
+    let slot = this.slots.find((s) => !s.active);
+    if (!slot) {
+      slot = this.slots[0];
+      for (let i = 1; i < this.slots.length; i++) {
+        if (this.slots[i].elapsed > slot.elapsed) slot = this.slots[i];
+      }
+    }
+    slot.trigger(info);
+  }
+
+  public step(dt: number): void {
+    let bestInt = 0;
+    let bestSlot: CrashEffectsEngine | null = null;
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (!s.active) continue;
+      s.step(dt);
+      if (s.active && s.fireLightState.intensity > bestInt) {
+        bestInt = s.fireLightState.intensity;
+        bestSlot = s;
+      }
+    }
+    if (bestSlot) {
+      this.sharedLight.position.copy(bestSlot.fireLightState.position);
+      this.sharedLight.color.setHex(bestSlot.fireLightState.color);
+      this.sharedLight.intensity = bestInt;
+    } else {
+      this.sharedLight.intensity = 0;
+    }
+  }
+
+  public clear(): void {
+    for (const s of this.slots) s.clear();
+    this.sharedLight.intensity = 0;
+  }
+
+  public dispose(): void {
+    for (const s of this.slots) s.dispose();
+    this.sharedLight.intensity = 0;
   }
 }

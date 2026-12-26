@@ -203,7 +203,8 @@ export class FlightAudioEngine {
   public playCrashImpact(
     surface: 'ground' | 'water' | 'building',
     intensity = 1,
-    kind: 'aircraft' | 'vehicle' | 'trooper' = 'aircraft'
+    kind: 'aircraft' | 'vehicle' | 'trooper' = 'aircraft',
+    options?: { withFireAmbience?: boolean }
   ): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
@@ -309,7 +310,8 @@ export class FlightAudioEngine {
       }
     }
 
-    if (surface !== 'water') {
+    const withFire = options?.withFireAmbience ?? true;
+    if (withFire && surface !== 'water') {
       this.startFireAmbience();
     }
   }
