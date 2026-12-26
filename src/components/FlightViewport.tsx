@@ -33,7 +33,7 @@ import { EMPTY_TOUCH_INPUT, type TouchInputState } from './MobileControls';
 import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
 import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
 import { AIRPORTS, WATER_LEVEL } from '../sim/worldData';
-import { getSurfaceHeight } from '../sim/collision';
+import { getSolidSurfaceHeight, getSurfaceHeight } from '../sim/collision';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -1279,7 +1279,7 @@ export function FlightViewport({
           crashFx.orbitCenter.y + sinP * dist + 2.2,
           crashFx.orbitCenter.z + Math.cos(wreckOrbitYaw) * cosP * dist
         );
-        const groundFloor = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        const groundFloor = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
         _camDesired.y = Math.max(_camDesired.y, groundFloor + 2.8);
         _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-6.2 * dt));
         _camCurrentLook.lerp(crashFx.orbitCenter, 1 - Math.exp(-7.5 * dt));
@@ -1314,7 +1314,7 @@ export function FlightViewport({
           combat.carPos.y + 2.4 + groundAimPitch * 18,
           combat.carPos.z - Math.cos(groundAimYaw) * 28
         );
-        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
         _camDesired.y = Math.max(_camDesired.y, camGround + 2.2);
         _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-10 * dt));
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-12 * dt));
@@ -1328,7 +1328,7 @@ export function FlightViewport({
         const bz = Math.cos(groundAimYaw) * dist;
         _camDesired.set(combat.footPos.x + bx, combat.footPos.y + 8.6 - groundAimPitch * 6.5, combat.footPos.z + bz);
         _camLook.set(combat.footPos.x, combat.footPos.y + 2.6, combat.footPos.z);
-        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
         _camDesired.y = Math.max(_camDesired.y, camGround + 2.2);
         _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-9 * dt));
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-11 * dt));
@@ -1361,7 +1361,7 @@ export function FlightViewport({
         const camY = combat.footPos.y + shoulderUp - sinP * dist * 0.68;
 
         _camDesired.set(combat.footPos.x + rx + backX, camY, combat.footPos.z + rz + backZ);
-        const camGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
         _camDesired.y = Math.max(_camDesired.y, camGround + 0.85);
 
         // Look downrange along the player's exact aim ray past the right shoulder
@@ -1429,7 +1429,7 @@ export function FlightViewport({
           physics.position.y + _fwd.y * 6 + 0.8,
           physics.position.z + _fwd.z * 16
         );
-        const chaseGround = Math.max(WATER_LEVEL, getSurfaceHeight(_camDesired.x, _camDesired.z));
+        const chaseGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
         _camDesired.y = Math.max(_camDesired.y, chaseGround + 2.5);
         _camCurrentPos.lerp(_camDesired, damp);
         _camCurrentLook.lerp(_camLook, 1 - Math.exp(-10 * dt));

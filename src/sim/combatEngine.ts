@@ -42,6 +42,7 @@ import {
 import {
   addBoxCollider,
   clearColliderGroup,
+  getSolidSurfaceHeight,
   getSurfaceHeight,
   resolveGroundCollision,
   sweepSphereVsWorld,
@@ -1539,7 +1540,11 @@ export class CombatEngine {
         const fz = THREE.MathUtils.clamp(aircraftPos.z + sideZ, -6400, 6400);
         this.syncParkedColliders();
         const fCol = resolveGroundCollision(fx, groundAtPlane, fz, 0.9, 1.9, this.exploreMode);
-        this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
+        const exitFloorY =
+          fCol.topY > -Infinity
+            ? Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z), fCol.topY)
+            : Math.max(WATER_LEVEL + 0.1, getSolidSurfaceHeight(fCol.x, fCol.z, this.exploreMode));
+        this.footPos.set(fCol.x, exitFloorY, fCol.z);
         this.footVelY = 0;
         this.footYaw = airYaw;
         this.footGrounded = true;
@@ -1563,10 +1568,14 @@ export class CombatEngine {
       const sideZ = -Math.sin(this.carYaw) * 6.5;
       const fx = THREE.MathUtils.clamp(this.carPos.x + sideX, -6400, 6400);
       const fz = THREE.MathUtils.clamp(this.carPos.z + sideZ, -6400, 6400);
-      const gy = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fx, fz));
+      const gy = Math.max(WATER_LEVEL + 0.1, getSolidSurfaceHeight(fx, fz, this.exploreMode));
       this.syncParkedColliders();
       const fCol = resolveGroundCollision(fx, gy, fz, 0.9, 1.9, this.exploreMode);
-      this.footPos.set(fCol.x, Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z)), fCol.z);
+      const exitTankY =
+        fCol.topY > -Infinity
+          ? Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(fCol.x, fCol.z), fCol.topY)
+          : Math.max(WATER_LEVEL + 0.1, getSolidSurfaceHeight(fCol.x, fCol.z, this.exploreMode));
+      this.footPos.set(fCol.x, exitTankY, fCol.z);
       this.footVelY = 0;
       this.footYaw = this.carYaw;
       this.footGrounded = true;
@@ -1920,15 +1929,15 @@ export class CombatEngine {
       const nextX = THREE.MathUtils.clamp(this.carPos.x - Math.sin(this.carYaw) * this.carSpeed * clampedDt, -6500, 6500);
       const nextZ = THREE.MathUtils.clamp(this.carPos.z - Math.cos(this.carYaw) * this.carSpeed * clampedDt, -6500, 6500);
 
-      // Block driving into deep water
-      if (getSurfaceHeight(nextX, nextZ) > WATER_LEVEL - 0.8) {
+      // Block driving into deep water (solid concrete island decks stay drivable)
+      if (getSolidSurfaceHeight(nextX, nextZ, this.exploreMode) > WATER_LEVEL - 0.8) {
         this.carPos.x = nextX;
         this.carPos.z = nextZ;
       } else {
         this.carSpeed *= -0.25;
       }
 
-      // Resolve solid collisions against skyscrapers, hangars, landmarks & base walls (with smooth sliding!)
+      // Resolve solid collisions against skyscrapers, hangars, landmarks, base walls & retaining walls under base floors
       const col = resolveGroundCollision(this.carPos.x, this.carPos.y, this.carPos.z, 2.9, 3.2, this.exploreMode);
       if (col.hit) {
         this.carPos.x = col.x;
@@ -1939,9 +1948,12 @@ export class CombatEngine {
         this.carSpeed *= 0.62;
       }
 
-      const hC = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x, this.carPos.z));
-      const hF = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x - Math.sin(this.carYaw) * 2.8, this.carPos.z - Math.cos(this.carYaw) * 2.8));
-      const hR = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x + Math.cos(this.carYaw) * 2.0, this.carPos.z - Math.sin(this.carYaw) * 2.0));
+      const rawHC = Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(this.carPos.x, this.carPos.z));
+      const onDeck = col.topY > rawHC;
+      const hC = onDeck ? col.topY : rawHC;
+      const sampleTiltY = onDeck ? (sx: number, sz: number) => getSolidSurfaceHeight(sx, sz, this.exploreMode) : (sx: number, sz: number) => Math.max(WATER_LEVEL + 0.3, getSurfaceHeight(sx, sz));
+      const hF = sampleTiltY(this.carPos.x - Math.sin(this.carYaw) * 2.8, this.carPos.z - Math.cos(this.carYaw) * 2.8);
+      const hR = sampleTiltY(this.carPos.x + Math.cos(this.carYaw) * 2.0, this.carPos.z - Math.sin(this.carYaw) * 2.0);
       this.carPos.y = THREE.MathUtils.lerp(this.carPos.y, hC, 1 - Math.exp(-22 * clampedDt));
 
       this.carRig.root.position.copy(this.carPos);
@@ -1994,8 +2006,8 @@ export class CombatEngine {
       if (mLen > 0.05) {
         const nextX = THREE.MathUtils.clamp(this.footPos.x + (mx / mLen) * moveSpd * clampedDt, -6500, 6500);
         const nextZ = THREE.MathUtils.clamp(this.footPos.z + (mz / mLen) * moveSpd * clampedDt, -6500, 6500);
-        const curH = getSurfaceHeight(this.footPos.x, this.footPos.z);
-        const nextH = getSurfaceHeight(nextX, nextZ);
+        const curH = getSolidSurfaceHeight(this.footPos.x, this.footPos.z, this.exploreMode);
+        const nextH = getSolidSurfaceHeight(nextX, nextZ, this.exploreMode);
         if (this.isParachuting || nextH > WATER_LEVEL - 0.5 || nextH > curH) {
           this.footPos.x = nextX;
           this.footPos.z = nextZ;
@@ -2144,7 +2156,9 @@ export class CombatEngine {
             if (u.kind !== 'jet' && u.position.distanceTo(playerPos) > 1900) {
               const ang = (u.id * 2.399) % (Math.PI * 2);
               const r = 56 + ((u.id * 37) % 85);
-              u.position.set(nb.x + Math.cos(ang) * r, Math.max(WATER_LEVEL, getSurfaceHeight(nb.x, nb.z)), nb.z + Math.sin(ang) * r);
+              const rx = nb.x + Math.cos(ang) * r;
+              const rz = nb.z + Math.sin(ang) * r;
+              u.position.set(rx, getSolidSurfaceHeight(rx, rz, false), rz);
               const baseTierMult = (1 + (this.warTier - 1) * 0.16) * (1 + nb.tier * 0.18) * this.activeAIProfile.hpMult;
               u.maxHp = Math.round((u.kind === 'car' ? 108 : 42) * baseTierMult);
               u.hp = u.maxHp;
@@ -2277,15 +2291,18 @@ export class CombatEngine {
         const prevZ = u.position.z;
         const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
         const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
-        if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 1.5) {
+        let carTopY = -Infinity;
+        if (getSolidSurfaceHeight(nx, nz, false) > WATER_LEVEL + 1.5) {
           const c = resolveGroundCollision(nx, u.position.y, nz, 2.8, 3.0, false);
           u.position.x = c.x;
           u.position.z = c.z;
+          carTopY = c.topY;
           if (c.hit) u.yaw += 1.5 * clampedDt;
         } else {
           u.yaw += 1.6 * clampedDt;
         }
-        u.position.y = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(u.position.x, u.position.z));
+        const carTerrainY = Math.max(WATER_LEVEL + 0.2, getSurfaceHeight(u.position.x, u.position.z));
+        u.position.y = carTopY > carTerrainY ? carTopY : carTerrainY;
         u.velocity.set((u.position.x - prevX) / Math.max(0.008, clampedDt), 0, (u.position.z - prevZ) / Math.max(0.008, clampedDt));
         u.carRig.root.position.copy(u.position);
         u.carRig.root.rotation.y = u.yaw;
@@ -2328,16 +2345,18 @@ export class CombatEngine {
         let spd = 0;
         const prevX = u.position.x;
         const prevZ = u.position.z;
+        let soldierTopY = -Infinity;
         if (dGoal > 14 && !(targetPos && targetDist < 85)) {
           const moveYaw = Math.atan2(-(goalX - u.position.x), -(goalZ - u.position.z));
           u.yaw = moveYaw;
           spd = 6.2 * (isEnemy ? ai.speedMult : 1);
           const nx = u.position.x - Math.sin(u.yaw) * spd * clampedDt;
           const nz = u.position.z - Math.cos(u.yaw) * spd * clampedDt;
-          if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 0.8) {
+          if (getSolidSurfaceHeight(nx, nz, false) > WATER_LEVEL + 0.8) {
             const c = resolveGroundCollision(nx, u.position.y, nz, 0.8, 1.8, false);
             u.position.x = c.x;
             u.position.z = c.z;
+            soldierTopY = c.topY;
           }
         } else if (targetPos) {
           u.yaw = Math.atan2(-(targetPos.x - u.position.x), -(targetPos.z - u.position.z));
@@ -2347,14 +2366,21 @@ export class CombatEngine {
             spd = 5.0 * ai.speedMult * ai.evasionChance;
             const nx = u.position.x - Math.sin(strafeYaw) * spd * clampedDt;
             const nz = u.position.z - Math.cos(strafeYaw) * spd * clampedDt;
-            if (getSurfaceHeight(nx, nz) > WATER_LEVEL + 0.8) {
+            if (getSolidSurfaceHeight(nx, nz, false) > WATER_LEVEL + 0.8) {
               const c = resolveGroundCollision(nx, u.position.y, nz, 0.8, 1.8, false);
               u.position.x = c.x;
               u.position.z = c.z;
+              soldierTopY = c.topY;
             }
           }
+        } else {
+          const c = resolveGroundCollision(u.position.x, u.position.y, u.position.z, 0.8, 1.8, false);
+          u.position.x = c.x;
+          u.position.z = c.z;
+          soldierTopY = c.topY;
         }
-        u.position.y = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(u.position.x, u.position.z));
+        const sTerrainY = Math.max(WATER_LEVEL + 0.1, getSurfaceHeight(u.position.x, u.position.z));
+        u.position.y = soldierTopY > sTerrainY ? soldierTopY : sTerrainY;
         u.velocity.set((u.position.x - prevX) / Math.max(0.008, clampedDt), 0, (u.position.z - prevZ) / Math.max(0.008, clampedDt));
         u.soldierRig.root.position.copy(u.position);
         u.soldierRig.root.rotation.y = u.yaw;
@@ -2456,7 +2482,7 @@ export class CombatEngine {
               u.respawnTimer = u.isBoss ? 28 : u.kind === 'soldier' ? 11.5 : 9.5;
               const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
               if (u.kind === 'soldier' && u.soldierRig) {
-                const gy = Math.max(WATER_LEVEL, getSurfaceHeight(u.position.x, u.position.z));
+                const gy = Math.max(WATER_LEVEL, getSolidSurfaceHeight(u.position.x, u.position.z, false));
                 u.soldierRig.root.visible = !this.exploreMode;
                 u.soldierRig.root.position.set(u.position.x, gy + 0.24, u.position.z);
                 u.soldierRig.root.rotation.order = 'YXZ';

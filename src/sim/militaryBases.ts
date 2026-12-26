@@ -76,11 +76,23 @@ export function buildMilitaryBase(
   group.position.set(x, groundY, z);
   const bScale = tier >= 4 ? 1.18 : tier >= 2 ? 1.08 : 1;
   group.scale.setScalar(bScale);
+  const isOuterRunway = Boolean(rwCfg.isIsland || tier >= 4);
+
+  // Helper to convert runwayGroup local (lx, lz) into world (wx, wz)
+  const localToWorldXZ = (lx: number, lz: number): [number, number] => [
+    x + lx * rwCos - lz * rwSin,
+    z + lx * rwSin + lz * rwCos,
+  ];
+
+  // Solid compound foundation pad, courtyard floor, and hollow Command Bunker floor
+  addBoxCollider('base', x, z, groundY - 28.06 * bScale, groundY - 0.06 * bScale, 82 * bScale, 82 * bScale, 0, 'Base Foundation', baseIdx, { isFloorSlab: true });
+  addBoxCollider('base', x, z, groundY - 0.16 * bScale, groundY + 0.08 * bScale, 76 * bScale, 76 * bScale, 0, 'Base Floor', baseIdx, { isFloorSlab: true });
+  addBoxCollider('base', x, z, groundY - 0.2 * bScale, groundY + 0.3 * bScale, 24 * bScale, 18 * bScale, 0, 'Bunker Floor', baseIdx, { isFloorSlab: true });
 
   // Hollow Command Bunker colliders (24 x 18, wall thickness 1.2, open 6m front & back doorways along ±Z)
   const wT = 1.2 * bScale;
   const bunkerMaxY = groundY + 10.6 * bScale;
-  const wallMinY = groundY - 2;
+  const wallMinY = groundY - 64;
   // Left & Right side walls
   addBoxCollider('base', x - 11.4 * bScale, z, wallMinY, bunkerMaxY, wT, 18 * bScale, 0, 'Bunker Wall', baseIdx);
   addBoxCollider('base', x + 11.4 * bScale, z, wallMinY, bunkerMaxY, wT, 18 * bScale, 0, 'Bunker Wall', baseIdx);
@@ -292,6 +304,17 @@ export function buildMilitaryBase(
   skirt.receiveShadow = true;
   runwayGroup.add(skirt);
 
+  // Solid colliders for the entire base floor slab and outer retaining wall underneath the floor
+  const [deckWX, deckWZ] = localToWorldXZ(deckCX, 0);
+  addBoxCollider('base', deckWX, deckWZ, groundY - 64.12, groundY - 0.12, deckW, deckL, -rwRad, 'Base Floor', baseIdx, {
+    isFloorSlab: true,
+    solidInExplore: isOuterRunway,
+  });
+  addBoxCollider('base', deckWX, deckWZ, groundY - 64.12, groundY - 2.6, deckW + 28, deckL + 28, -rwRad, 'Base Retaining Wall', baseIdx, {
+    isFloorSlab: true,
+    solidInExplore: isOuterRunway,
+  });
+
   // Clean graded turf/gravel shoulder surface inside the concrete curb
   const shoulderMat = track(
     new THREE.MeshStandardMaterial({
@@ -325,6 +348,11 @@ export function buildMilitaryBase(
   rwMesh.position.set(rwCfg.offsetX, 0.16, 0);
   rwMesh.receiveShadow = true;
   runwayGroup.add(rwMesh);
+  const [rwWX, rwWZ] = localToWorldXZ(rwCfg.offsetX, 0);
+  addBoxCollider('base', rwWX, rwWZ, groundY - 0.5, groundY + 0.16, rwCfg.width, rwCfg.length, -rwRad, 'Runway Surface', baseIdx, {
+    isFloorSlab: true,
+    solidInExplore: isOuterRunway,
+  });
 
   // Clean paved taxiway apron linking base courtyard smoothly to runway centerline
   const taxiStart = 38;
@@ -334,6 +362,11 @@ export function buildMilitaryBase(
   taxi.position.set(taxiStart + taxiLen * 0.5, -0.02, 0);
   taxi.receiveShadow = true;
   runwayGroup.add(taxi);
+  const [taxiWX, taxiWZ] = localToWorldXZ(taxiStart + taxiLen * 0.5, 0);
+  addBoxCollider('base', taxiWX, taxiWZ, groundY - 0.2, groundY + 0.09, taxiLen, 34, -rwRad, 'Taxiway Surface', baseIdx, {
+    isFloorSlab: true,
+    solidInExplore: isOuterRunway,
+  });
 
   // Painted yellow taxiway centerline & apron safety stripes
   const taxiLine = new THREE.Mesh(track(new THREE.PlaneGeometry(taxiLen - 4, 0.75).rotateX(-Math.PI / 2)), paintYellowMat);
@@ -345,6 +378,11 @@ export function buildMilitaryBase(
   heliApron.position.set(22, -0.02, -76);
   heliApron.receiveShadow = true;
   runwayGroup.add(heliApron);
+  const [heliWX, heliWZ] = localToWorldXZ(22, -76);
+  addBoxCollider('base', heliWX, heliWZ, groundY - 0.2, groundY + 0.09, 46, 46, -rwRad, 'Helipad Surface', baseIdx, {
+    isFloorSlab: true,
+    solidInExplore: isOuterRunway,
+  });
   const heliRing = new THREE.Mesh(track(new THREE.RingGeometry(13.5, 15.2, 24).rotateX(-Math.PI / 2)), paintWhiteMat);
   heliRing.position.set(22, 0.13, -76);
   runwayGroup.add(heliRing);
@@ -386,6 +424,10 @@ export function buildMilitaryBase(
     const seaWall = new THREE.Mesh(seaWallGeo, track(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9, metalness: 0.08 })));
     seaWall.position.set(deckCX, -24.35, 0);
     runwayGroup.add(seaWall);
+    addBoxCollider('base', deckWX, deckWZ, groundY - 64.12, groundY - 0.35, deckW + 22, deckL + 22, -rwRad, 'Base Seawall', baseIdx, {
+      isFloorSlab: true,
+      solidInExplore: isOuterRunway,
+    });
   }
 
   // Fortified Walkable Military Trench Network along the open west flank of the base deck

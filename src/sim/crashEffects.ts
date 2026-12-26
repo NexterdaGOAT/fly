@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getSurfaceHeight, getSurfaceNormal } from './collision';
+import { getSolidSurfaceHeight, getSurfaceHeight, getSurfaceNormal, testSphereVsWorld } from './collision';
 import { buildDownedTrooperModel } from './combatModels';
 import { WATER_LEVEL } from './worldData';
 
@@ -356,7 +356,7 @@ export class CrashEffectsEngine {
     this.crashScale = this.isTrooper ? 1.0 : info.scale * (0.85 + speedFactor * 0.35);
 
     const origin = info.position.clone();
-    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(origin.x, origin.z));
+    const groundY = getSolidSurfaceHeight(origin.x, origin.z, false);
     if (origin.y < groundY + (this.isTrooper ? 0.25 : 1.2)) {
       origin.y = groundY + (this.isTrooper ? 0.25 : 1.2);
     }
@@ -922,13 +922,30 @@ export class CrashEffectsEngine {
       const gx = d.mesh.position.x;
       const gz = d.mesh.position.z;
       const rawGround = getSurfaceHeight(gx, gz);
-      const overWater = rawGround < WATER_LEVEL;
-      const surfY = Math.max(WATER_LEVEL, rawGround) + d.radius;
+      const solidFloor = getSolidSurfaceHeight(gx, gz, false);
+      const onFloorDeck = solidFloor > Math.max(WATER_LEVEL, rawGround) + 0.05;
+      const overWater = !onFloorDeck && rawGround < WATER_LEVEL;
+      const surfY = solidFloor + d.radius;
 
       if (!d.sinking) {
         d.vel.y -= gravity * cdt;
         d.vel.multiplyScalar(Math.pow(0.992, cdt * 60));
         d.mesh.position.addScaledVector(d.vel, cdt);
+
+        // Deflect debris off vertical base retaining walls under the floor & solid building walls
+        const wallHit = testSphereVsWorld(d.mesh.position.x, d.mesh.position.y, d.mesh.position.z, d.radius, false, true);
+        if (wallHit.hit) {
+          d.mesh.position.x += wallHit.nx * (wallHit.pushDist + 0.05);
+          d.mesh.position.y += wallHit.ny * (wallHit.pushDist + 0.05);
+          d.mesh.position.z += wallHit.nz * (wallHit.pushDist + 0.05);
+          const vnWall = d.vel.x * wallHit.nx + d.vel.y * wallHit.ny + d.vel.z * wallHit.nz;
+          if (vnWall < 0) {
+            d.vel.x -= wallHit.nx * vnWall * (1 + d.restitution);
+            d.vel.y -= wallHit.ny * vnWall * (1 + d.restitution);
+            d.vel.z -= wallHit.nz * vnWall * (1 + d.restitution);
+            d.vel.multiplyScalar(0.72);
+          }
+        }
 
         const angSpeed = d.angVel.length();
         if (angSpeed > 0.01) {
@@ -956,7 +973,13 @@ export class CrashEffectsEngine {
             d.angVel.multiplyScalar(0.35);
             d.sinking = true;
           } else {
-            getSurfaceNormal(gx, gz, _norm);
+            if (onFloorDeck) {
+              _norm.x = 0;
+              _norm.y = 1;
+              _norm.z = 0;
+            } else {
+              getSurfaceNormal(gx, gz, _norm);
+            }
             const vn = d.vel.x * _norm.x + d.vel.y * _norm.y + d.vel.z * _norm.z;
             if (vn < -1.2 && d.bounces < 4) {
               d.vel.x -= _norm.x * vn * (1 + d.restitution);
@@ -1084,11 +1107,22 @@ export class CrashEffectsEngine {
       shardsDirty = true;
       if (!s.settled) {
         const rawG = getSurfaceHeight(s.pos.x, s.pos.z);
-        const ow = rawG < WATER_LEVEL;
-        const floorY = Math.max(WATER_LEVEL, rawG) + 0.16;
+        const solidG = getSolidSurfaceHeight(s.pos.x, s.pos.z, false);
+        const ow = solidG <= Math.max(WATER_LEVEL, rawG) + 0.05 && rawG < WATER_LEVEL;
+        const floorY = solidG + 0.16;
         if (!s.sinking) {
           s.vel.y -= gravity * cdt;
           s.pos.addScaledVector(s.vel, cdt);
+          const sw = testSphereVsWorld(s.pos.x, s.pos.y, s.pos.z, 0.25, false, true);
+          if (sw.hit) {
+            s.pos.x += sw.nx * (sw.pushDist + 0.04);
+            s.pos.z += sw.nz * (sw.pushDist + 0.04);
+            const vnW = s.vel.x * sw.nx + s.vel.z * sw.nz;
+            if (vnW < 0) {
+              s.vel.x -= sw.nx * vnW * 1.35;
+              s.vel.z -= sw.nz * vnW * 1.35;
+            }
+          }
           s.rot.x += s.angVel.x * cdt;
           s.rot.y += s.angVel.y * cdt;
           s.rot.z += s.angVel.z * cdt;

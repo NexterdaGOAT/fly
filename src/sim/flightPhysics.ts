@@ -17,7 +17,7 @@ import {
   WAYPOINTS,
   isOnAnyRunway,
 } from './worldData';
-import { getSurfaceHeight, getSurfaceNormal, sweepSphereVsWorld } from './collision';
+import { getSolidSurfaceHeight, getSurfaceHeight, getSurfaceNormal, sweepSphereVsWorld } from './collision';
 
 export interface FlightInput {
   pitch: number; // -1 nose down .. +1 nose up
@@ -332,7 +332,7 @@ export class FlightPhysics {
     const thrustAccel = (this.actualThrust * spec.maxThrust) / spec.mass;
 
     // Lift curve: scales with v^2, AoA, flaps, and subtle ground effect
-    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(this.position.x, this.position.z));
+    const groundY = getSolidSurfaceHeight(this.position.x, this.position.z, _exploreMode);
     const agl = Math.max(0, this.position.y - groundY - spec.gearHeight);
     const groundEffect = 1 + 0.16 * Math.exp(-agl / 14);
     const flapLift = this.flaps * 0.24;
@@ -429,7 +429,8 @@ export class FlightPhysics {
       this.position.y,
       this.position.z,
       airHitRadius,
-      _exploreMode
+      _exploreMode,
+      true
     );
     if (bHit.hit) {
       const impactSpeed = this.velocity.length();
@@ -464,8 +465,9 @@ export class FlightPhysics {
       }
     }
 
-    // 2. Swept Terrain / Cliff & Water Contact / Touchdown Rating / Crash Detection
+    // 2. Swept Terrain / Base Floor / Cliff & Water Contact / Touchdown Rating / Crash Detection
     let rawTerrain = getSurfaceHeight(this.position.x, this.position.z);
+    let solidFloor = getSolidSurfaceHeight(this.position.x, this.position.z, _exploreMode);
     if (!this.crashed && !this.onGround) {
       const stepDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
       const tSamples = Math.max(1, Math.min(8, Math.ceil(stepDist / 14)));
@@ -474,18 +476,20 @@ export class FlightPhysics {
         const sx = prevX + (this.position.x - prevX) * t;
         const sy = prevY + (this.position.y - prevY) * t;
         const sz = prevZ + (this.position.z - prevZ) * t;
-        const sH = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
+        const sH = getSolidSurfaceHeight(sx, sz, _exploreMode);
         if (sy <= sH + spec.gearHeight) {
           this.position.x = sx;
           this.position.z = sz;
           this.position.y = sH + spec.gearHeight;
           rawTerrain = getSurfaceHeight(sx, sz);
+          solidFloor = sH;
           break;
         }
       }
     }
-    const overWater = rawTerrain < WATER_LEVEL;
-    const surfaceY = Math.max(WATER_LEVEL, rawTerrain);
+    const onSolidFloorDeck = solidFloor > Math.max(WATER_LEVEL, rawTerrain) + 0.05;
+    const overWater = !onSolidFloorDeck && rawTerrain < WATER_LEVEL;
+    const surfaceY = solidFloor;
     const minY = surfaceY + spec.gearHeight;
 
     this.prevOnGround = this.onGround;
@@ -495,10 +499,10 @@ export class FlightPhysics {
       this._euler.setFromQuaternion(this.quaternion, 'YXZ');
       const bankDeg = Math.abs(THREE.MathUtils.radToDeg(this._euler.z));
       const pitchDeg = Math.abs(THREE.MathUtils.radToDeg(this._euler.x));
-      const onRunway = isOnAnyRunway(this.position.x, this.position.z);
+      const onRunway = onSolidFloorDeck || isOnAnyRunway(this.position.x, this.position.z);
       const surfNorm = { x: 0, y: 1, z: 0 };
-      if (!overWater) getSurfaceNormal(this.position.x, this.position.z, surfNorm);
-      const steepCliff = !overWater && surfNorm.y < 0.72 && !this.prevOnGround;
+      if (!overWater && !onSolidFloorDeck) getSurfaceNormal(this.position.x, this.position.z, surfNorm);
+      const steepCliff = !overWater && !onSolidFloorDeck && surfNorm.y < 0.72 && !this.prevOnGround;
 
       this.position.y = minY;
 
@@ -580,7 +584,7 @@ export class FlightPhysics {
 
   public getTelemetry(weatherId: WeatherPreset): FlightTelemetry {
     const weather = WEATHER_PRESETS[weatherId];
-    const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(this.position.x, this.position.z));
+    const groundY = getSolidSurfaceHeight(this.position.x, this.position.z, false);
     const spec = AIRCRAFT_SPECS[this.aircraftId];
     this._euler.setFromQuaternion(this.quaternion, 'YXZ');
 

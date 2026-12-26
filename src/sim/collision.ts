@@ -12,6 +12,8 @@ interface ColliderBase {
   maxZ: number;
   label?: string;
   baseIdx?: number;
+  isFloorSlab?: boolean;
+  solidInExplore?: boolean;
 }
 
 export interface BoxCollider extends ColliderBase {
@@ -34,6 +36,7 @@ export interface CylCollider extends ColliderBase {
 export type WorldCollider = BoxCollider | CylCollider;
 
 const colliders: WorldCollider[] = [];
+const floorSlabs: BoxCollider[] = [];
 
 // Exact rendered terrain height grid (bilinear + diagonal triangle-matched to Three.js PlaneGeometry)
 let gridWorldSize = 0;
@@ -102,6 +105,36 @@ export function clearColliderGroup(group: ColliderGroup): void {
   for (let i = colliders.length - 1; i >= 0; i--) {
     if (colliders[i].group === group) colliders.splice(i, 1);
   }
+  for (let i = floorSlabs.length - 1; i >= 0; i--) {
+    if (floorSlabs[i].group === group) floorSlabs.splice(i, 1);
+  }
+}
+
+/**
+ * Returns the highest solid walkable/landable surface at (x, z), including terrain,
+ * water level, and solid base floor/deck/bunker slabs (never sinking into raised decks or island bases).
+ */
+export function getSolidSurfaceHeight(x: number, z: number, ignoreBases = false): number {
+  let best = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+  for (let i = 0; i < floorSlabs.length; i++) {
+    const c = floorSlabs[i];
+    if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
+    if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
+    if (c.maxY <= best) continue;
+    const dx = x - c.cx;
+    const dz = z - c.cz;
+    const lx = dx * c.cos - dz * c.sin;
+    const lz = dx * c.sin + dz * c.cos;
+    if (Math.abs(lx) <= c.halfW && Math.abs(lz) <= c.halfD) {
+      best = c.maxY;
+    }
+  }
+  return best;
+}
+
+export interface BoxColliderOptions {
+  isFloorSlab?: boolean;
+  solidInExplore?: boolean;
 }
 
 export function addBoxCollider(
@@ -114,7 +147,8 @@ export function addBoxCollider(
   depth: number,
   rotY = 0,
   label?: string,
-  baseIdx?: number
+  baseIdx?: number,
+  opts?: BoxColliderOptions
 ): void {
   const halfW = Math.max(0.25, width * 0.5);
   const halfD = Math.max(0.25, depth * 0.5);
@@ -122,7 +156,7 @@ export function addBoxCollider(
   const sin = Math.sin(rotY);
   const extX = Math.abs(cos) * halfW + Math.abs(sin) * halfD;
   const extZ = Math.abs(sin) * halfW + Math.abs(cos) * halfD;
-  colliders.push({
+  const box: BoxCollider = {
     kind: 'box',
     group,
     cx,
@@ -139,7 +173,13 @@ export function addBoxCollider(
     maxZ: cz + extZ,
     label,
     baseIdx,
-  });
+    isFloorSlab: opts?.isFloorSlab,
+    solidInExplore: opts?.solidInExplore,
+  };
+  colliders.push(box);
+  if (box.isFloorSlab) {
+    floorSlabs.push(box);
+  }
 }
 
 export function addCylCollider(
@@ -206,7 +246,7 @@ export function resolveGroundCollision(
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
-      if (ignoreBases && c.group === 'base') continue;
+      if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
       if (rx + radius < c.minX || rx - radius > c.maxX || rz + radius < c.minZ || rz - radius > c.maxZ) {
         continue;
       }
@@ -306,11 +346,13 @@ export function testSphereVsWorld(
   y: number,
   z: number,
   radius: number,
-  ignoreBases = false
+  ignoreBases = false,
+  ignoreFloorTops = false
 ): SphereHitResult {
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
-    if (ignoreBases && c.group === 'base') continue;
+    if (ignoreBases && c.group === 'base' && !c.solidInExplore) continue;
+    if (ignoreFloorTops && c.isFloorSlab && y >= c.maxY - 0.5) continue;
     if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) {
       continue;
     }
@@ -402,7 +444,8 @@ export function sweepSphereVsWorld(
   y1: number,
   z1: number,
   radius: number,
-  ignoreBases = false
+  ignoreBases = false,
+  ignoreFloorTops = false
 ): SphereHitResult & { hx: number; hy: number; hz: number; t: number } {
   const dist = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
   const stepSize = Math.max(4, radius * 0.9);
@@ -412,7 +455,7 @@ export function sweepSphereVsWorld(
     const x = x0 + (x1 - x0) * t;
     const y = y0 + (y1 - y0) * t;
     const z = z0 + (z1 - z0) * t;
-    const res = testSphereVsWorld(x, y, z, radius, ignoreBases);
+    const res = testSphereVsWorld(x, y, z, radius, ignoreBases, ignoreFloorTops);
     if (res.hit) {
       return { ...res, hx: x, hy: y, hz: z, t };
     }
