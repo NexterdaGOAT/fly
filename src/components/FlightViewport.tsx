@@ -1458,6 +1458,18 @@ export function FlightViewport({
               secondaryHex: 0x334155,
               liveryHex: activeLiveryHex,
             });
+            combat.applyBlastDamage(
+              impPos,
+              78,
+              120,
+              'environment',
+              true,
+              pPosNow,
+              physics.quaternion,
+              undefined,
+              undefined,
+              isActive
+            );
             if (distToPlayer < 2200) {
               const distScale = THREE.MathUtils.clamp(1 - distToPlayer / 2200, 0.25, 1.0);
               audio.playCrashImpact(surf, distScale * 1.2, 'aircraft', { withFireAmbience: false });

@@ -165,6 +165,11 @@ export class CombatEngine {
   public battleResult: 'victory' | 'defeat' | null = null;
   public bossDefeated = false;
   private allBasesAceWarned = false;
+  private pendingBlastKills: KillEvent[] = [];
+  private pendingBlastDestroyed: DestroyedUnitEvent[] = [];
+  private pendingBlastPlayerHit = false;
+  private pendingBlastPlayerDied = false;
+  private pendingBlastShake = 0;
   public lastEvent: string | null = null;
   public lastEventTimer = 0;
   public hitMarkerTimer = 0;
@@ -1879,6 +1884,299 @@ export class CombatEngine {
     });
   }
 
+  private registerUnitKill(
+    u: AIUnit,
+    killerFaction: Faction | 'environment',
+    fromPlayer: boolean,
+    playerPos: THREE.Vector3,
+    events: CombatEvents,
+    isBlastKill = false
+  ): void {
+    u.alive = false;
+    if (u.isBoss && u.faction === 'enemy') {
+      this.bossDefeated = true;
+      u.respawnTimer = 999999;
+      const ace = getBossAceProfile(this.activeContinent.id);
+      this.lastEvent =
+        this.enemyScore > 0
+          ? `${ace.callsign} defeated! Secure the remaining ${this.enemyScore} base${this.enemyScore === 1 ? '' : 's'} to advance.`
+          : `${ace.callsign} defeated! ${this.activeContinent.name} liberated!`;
+      this.lastEventTimer = 5.0;
+    } else {
+      u.respawnTimer = u.kind === 'soldier' ? 11.5 : 9.5;
+    }
+
+    const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+    if (u.kind === 'soldier' && u.soldierRig) {
+      const gy = Math.max(WATER_LEVEL, getSolidSurfaceHeight(u.position.x, u.position.z, false));
+      u.soldierRig.root.visible = !this.exploreMode;
+      u.soldierRig.root.position.set(u.position.x, gy + 0.24, u.position.z);
+      u.soldierRig.root.rotation.order = 'YXZ';
+      u.soldierRig.root.rotation.set(-Math.PI / 2, u.yaw + (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.25);
+      u.soldierRig.setDowned?.(true);
+      this.spawnExplosion(u.position, 0.26);
+    } else {
+      if (obj) obj.visible = false;
+      const el = this.activeContinent.enemyLoadout;
+      const enemyPlane = PLANE_CATALOG.find((pl) => pl.id === el.planeId) || PLANE_CATALOG[0];
+      const enemyVehicle = VEHICLE_CATALOG.find((v) => v.id === el.vehicleId) || VEHICLE_CATALOG[0];
+      const isJet = u.kind === 'jet';
+      const isEnemyUnit = u.faction === 'enemy';
+      const hullHex = isJet
+        ? isEnemyUnit
+          ? enemyPlane.hullHex
+          : 0xcbd5e1
+        : isEnemyUnit
+          ? enemyVehicle.paintHex
+          : 0x4b5563;
+      const secondaryHex = isJet
+        ? isEnemyUnit
+          ? enemyPlane.secondaryHex
+          : 0x334155
+        : isEnemyUnit
+          ? enemyVehicle.secondaryHex
+          : 0x334155;
+      const liveryHex = u.isBoss
+        ? 0xfbbf24
+        : isJet
+          ? isEnemyUnit
+            ? enemyPlane.liveryHex
+            : 0x38bdf8
+          : isEnemyUnit
+            ? enemyVehicle.accentHex
+            : 0x38bdf8;
+      const unitPos = u.position.clone();
+      const rawGroundY = getSurfaceHeight(unitPos.x, unitPos.z);
+      const unitGroundY = Math.max(WATER_LEVEL, rawGroundY);
+      const unitSurface: 'ground' | 'water' =
+        rawGroundY < WATER_LEVEL && unitPos.y - unitGroundY < 22 ? 'water' : 'ground';
+      const expDist = unitPos.distanceTo(playerPos);
+      events.destroyedUnits.push({
+        position: unitPos,
+        velocity: u.velocity.clone(),
+        quaternion: obj ? obj.quaternion.clone() : undefined,
+        kind: u.kind,
+        faction: u.faction,
+        isBoss: Boolean(u.isBoss),
+        scale: u.isBoss ? 1.65 : isJet ? 1.15 : 1.08,
+        hullHex,
+        secondaryHex,
+        liveryHex,
+        surface: unitSurface,
+        distanceToPlayer: expDist,
+      });
+      if (expDist < 520) {
+        events.explosionNear = true;
+        events.shakeImpulse = Math.max(
+          events.shakeImpulse,
+          u.isBoss ? 1.15 : (isJet ? 0.65 : 0.55) * (1 - expDist / 520)
+        );
+      }
+    }
+
+    const unitLabel = u.isBoss ? 'ACE JET' : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
+    const killerLabel =
+      fromPlayer && isBlastKill
+        ? 'BLAST'
+        : fromPlayer
+          ? 'YOU'
+          : killerFaction === 'ally'
+            ? 'ALLY'
+            : killerFaction === 'environment'
+              ? 'CRASH'
+              : 'OPFOR';
+    this.killFeed = [
+      {
+        id: this.killFeedSeq++,
+        text: `${killerLabel} ▸ ${unitLabel}`,
+        faction: killerFaction === 'environment' ? 'ally' : killerFaction,
+        isPlayer: Boolean(fromPlayer),
+      },
+      ...this.killFeed,
+    ].slice(0, 4);
+
+    if (u.faction === 'enemy') {
+      let hitBaseIdx = -1;
+      let hitBaseDist = 680;
+      for (let bi = 1; bi < this.sectorMeshes.length; bi++) {
+        const sm = this.sectorMeshes[bi];
+        if (sm.state.owner === 'ally' || sm.state.garrisonAlive <= 0) continue;
+        const db = Math.hypot(u.position.x - sm.state.x, u.position.z - sm.state.z);
+        if (db < hitBaseDist) {
+          hitBaseDist = db;
+          hitBaseIdx = bi;
+        }
+      }
+      if (hitBaseIdx >= 1) {
+        const hitSm = this.sectorMeshes[hitBaseIdx];
+        hitSm.state.garrisonAlive = Math.max(0, hitSm.state.garrisonAlive - 1);
+        if (hitSm.state.garrisonAlive === 0 && fromPlayer) {
+          this.lastEvent = `${hitSm.state.code} garrison cleared — move inside to capture!`;
+          this.lastEventTimer = 4.0;
+        }
+      }
+
+      if (fromPlayer) {
+        this.kills++;
+        this.streakCount++;
+        this.streakTimer = 12;
+        this.hitKillFlash = 0.45;
+        this.hitCallout = u.isBoss ? 'ACE DESTROYED' : isBlastKill ? 'BLAST KILL' : 'TARGET DESTROYED';
+        this.hitCalloutTimer = 2.0;
+        const lbl = u.isBoss ? 'BOSS ACE DESTROYED' : getStreakLabel(this.streakCount);
+        if (lbl) {
+          this.comboLabel = lbl;
+          this.comboLabelTimer = 2.6;
+        }
+        events.killEvents.push({
+          mode: this.mode,
+          kind: u.kind,
+          isBoss: Boolean(u.isBoss),
+          streak: this.streakCount,
+        });
+      }
+    }
+  }
+
+  public applyBlastDamage(
+    center: THREE.Vector3,
+    radius: number,
+    maxDamage: number,
+    sourceFaction: Faction | 'environment',
+    fromPlayer: boolean,
+    playerPos: THREE.Vector3,
+    playerQuat: THREE.Quaternion,
+    events?: CombatEvents,
+    excludeUnitId?: number,
+    active = true,
+    depth = 0
+  ): void {
+    if (this.exploreMode || radius <= 0 || maxDamage <= 0) return;
+
+    const targetEvents: CombatEvents = events ?? {
+      firedGun: false,
+      firedMissile: false,
+      explosion: false,
+      explosionNear: false,
+      hitConfirmed: false,
+      sectorCaptured: false,
+      allyBaseCaptured: false,
+      baseCaptures: [],
+      lootPickups: [],
+      playerHit: false,
+      playerDied: false,
+      killEvents: [],
+      destroyedUnits: [],
+      shakeImpulse: 0,
+      fpsRecoilImpulse: 0,
+      raidStageCompleted: null,
+    };
+
+    const distToPlayer = center.distanceTo(playerPos);
+    if (distToPlayer < Math.max(radius * 3.5, 180)) {
+      targetEvents.explosionNear = true;
+      targetEvents.shakeImpulse = Math.max(
+        targetEvents.shakeImpulse,
+        Math.min(1.0, (1 - distToPlayer / Math.max(radius * 3.5, 180)) * 0.85)
+      );
+    }
+
+    // 1. Splash damage to nearby AI units
+    const chainKills: AIUnit[] = [];
+    for (let j = 0; j < this.units.length; j++) {
+      const u = this.units[j];
+      if (!u.alive) continue;
+      if (excludeUnitId !== undefined && u.id === excludeUnitId) continue;
+      if (sourceFaction !== 'environment' && u.faction === sourceFaction) continue;
+      const dist = center.distanceTo(u.position);
+      const unitRad = u.kind === 'jet' ? 8 : u.kind === 'car' ? 5 : 2.5;
+      if (dist > radius + unitRad) continue;
+      const t = Math.max(0, Math.min(1, dist / (radius + unitRad)));
+      const falloff = Math.max(0.18, 1 - Math.pow(t, 1.35));
+      const dmg = maxDamage * falloff;
+      u.hp -= dmg;
+      if (fromPlayer && u.faction === 'enemy') {
+        this.hitMarkerTimer = 0.22;
+        targetEvents.hitConfirmed = true;
+      }
+      if (u.hp <= 0) {
+        this.registerUnitKill(u, sourceFaction, fromPlayer, playerPos, targetEvents, true);
+        if (depth < 2 && u.kind !== 'soldier') {
+          chainKills.push(u);
+        }
+      }
+    }
+
+    // 2. Splash damage to the player (if in range & not already dead)
+    if (active && this.playerHp > 0 && distToPlayer < radius + (this.mode === 'air' ? 9 : this.mode === 'car' ? 4 : 2)) {
+      const t = Math.max(0, Math.min(1, distToPlayer / (radius + 9)));
+      const falloff = Math.max(0.15, 1 - Math.pow(t, 1.35));
+      const mult =
+        sourceFaction === 'environment'
+          ? 0.85
+          : sourceFaction === 'enemy'
+            ? this.enemyDamageMult
+            : fromPlayer
+              ? 0.45
+              : 0;
+      const dmg = maxDamage * falloff * mult;
+      if (dmg > 0.5) {
+        this.playerHp = Math.max(0, this.playerHp - dmg);
+        const dx = center.x - playerPos.x;
+        const dz = center.z - playerPos.z;
+        const worldAngle = Math.atan2(dx, -dz);
+        this._tmpDir.set(0, 0, -1).applyQuaternion(playerQuat);
+        const playerYaw =
+          this.mode === 'air'
+            ? Math.atan2(-this._tmpDir.x, -this._tmpDir.z)
+            : this.mode === 'car'
+              ? this.carYaw
+              : this.footYaw;
+        this.hitFromAngleDeg = ((THREE.MathUtils.radToDeg(worldAngle - playerYaw) % 360) + 360) % 360;
+        this.hitFromTimer = 0.72;
+        targetEvents.playerHit = true;
+        targetEvents.shakeImpulse = Math.max(targetEvents.shakeImpulse, Math.min(1.0, 0.35 + falloff * 0.55));
+        if (this.playerHp <= 0) {
+          this.spawnExplosion(playerPos, 1.9);
+          this.streakCount = 0;
+          this.streakTimer = 0;
+          targetEvents.explosion = true;
+          targetEvents.playerDied = true;
+          targetEvents.shakeImpulse = 1.0;
+        }
+      }
+    }
+
+    // 3. Chain-reaction blasts from destroyed jets / tanks / aces (capped at depth < 2)
+    for (const ck of chainKills) {
+      const ckRad = ck.isBoss ? 65 : ck.kind === 'jet' ? 46 : 34;
+      const ckDmg = ck.isBoss ? 95 : ck.kind === 'jet' ? 65 : 52;
+      this.spawnExplosion(ck.position, ck.isBoss ? 1.7 : ck.kind === 'jet' ? 1.25 : 0.95);
+      this.applyBlastDamage(
+        ck.position,
+        ckRad,
+        ckDmg,
+        sourceFaction,
+        fromPlayer,
+        playerPos,
+        playerQuat,
+        targetEvents,
+        ck.id,
+        active,
+        depth + 1
+      );
+    }
+
+    // Buffer external call results so step() emits them cleanly next frame
+    if (!events) {
+      if (targetEvents.killEvents.length > 0) this.pendingBlastKills.push(...targetEvents.killEvents);
+      if (targetEvents.destroyedUnits.length > 0) this.pendingBlastDestroyed.push(...targetEvents.destroyedUnits);
+      if (targetEvents.playerHit) this.pendingBlastPlayerHit = true;
+      if (targetEvents.playerDied) this.pendingBlastPlayerDied = true;
+      this.pendingBlastShake = Math.max(this.pendingBlastShake, targetEvents.shakeImpulse);
+    }
+  }
+
   public step(
     dt: number,
     elapsed: number,
@@ -1908,6 +2206,27 @@ export class CombatEngine {
       fpsRecoilImpulse: 0,
       raidStageCompleted: null,
     };
+
+    if (this.pendingBlastKills.length > 0) {
+      events.killEvents.push(...this.pendingBlastKills);
+      this.pendingBlastKills.length = 0;
+    }
+    if (this.pendingBlastDestroyed.length > 0) {
+      events.destroyedUnits.push(...this.pendingBlastDestroyed);
+      this.pendingBlastDestroyed.length = 0;
+    }
+    if (this.pendingBlastPlayerHit) {
+      events.playerHit = true;
+      this.pendingBlastPlayerHit = false;
+    }
+    if (this.pendingBlastPlayerDied) {
+      events.playerDied = true;
+      this.pendingBlastPlayerDied = false;
+    }
+    if (this.pendingBlastShake > 0) {
+      events.shakeImpulse = Math.max(events.shakeImpulse, this.pendingBlastShake);
+      this.pendingBlastShake = 0;
+    }
 
     const clampedDt = Math.min(dt, 0.05);
     this.primaryCooldown = Math.max(0, this.primaryCooldown - clampedDt);
@@ -2571,6 +2890,7 @@ export class CombatEngine {
       p.mesh.lookAt(this._tmpVec);
 
       let remove = p.life <= 0 || p.position.y < Math.max(WATER_LEVEL, getSurfaceHeight(p.position.x, p.position.z));
+      let blastTriggered = false;
 
       // Check solid building/bunker/mountain cover impact
       if (!remove) {
@@ -2578,9 +2898,22 @@ export class CombatEngine {
         if (coverHit.hit) {
           remove = true;
           if (p.isMissile) {
+            blastTriggered = true;
             this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
             this.spawnExplosion(this._tmpVec3, 0.95);
             events.explosion = true;
+            this.applyBlastDamage(
+              this._tmpVec3,
+              34,
+              Math.max(55, p.damage * 0.85),
+              p.faction,
+              Boolean(p.fromPlayer),
+              playerPos,
+              aircraftQuat,
+              events,
+              undefined,
+              active
+            );
           } else if (p.fromPlayer && p.position.distanceTo(playerPos) < 420) {
             this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
             this.spawnExplosion(this._tmpVec3, 0.28);
@@ -2608,144 +2941,40 @@ export class CombatEngine {
               }
             }
             if (u.hp <= 0) {
-              u.alive = false;
-              if (u.isBoss && u.faction === 'enemy') {
-                this.bossDefeated = true;
-                u.respawnTimer = 999999;
-                const ace = getBossAceProfile(this.activeContinent.id);
-                this.lastEvent =
-                  this.enemyScore > 0
-                    ? `${ace.callsign} defeated! Secure the remaining ${this.enemyScore} base${this.enemyScore === 1 ? '' : 's'} to advance.`
-                    : `${ace.callsign} defeated! ${this.activeContinent.name} liberated!`;
-                this.lastEventTimer = 5.0;
-              } else {
-                u.respawnTimer = u.kind === 'soldier' ? 11.5 : 9.5;
-              }
-              const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
-              if (u.kind === 'soldier' && u.soldierRig) {
-                const gy = Math.max(WATER_LEVEL, getSolidSurfaceHeight(u.position.x, u.position.z, false));
-                u.soldierRig.root.visible = !this.exploreMode;
-                u.soldierRig.root.position.set(u.position.x, gy + 0.24, u.position.z);
-                u.soldierRig.root.rotation.order = 'YXZ';
-                u.soldierRig.root.rotation.set(-Math.PI / 2, u.yaw + (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.25);
-                u.soldierRig.setDowned?.(true);
-                this.spawnExplosion(u.position, 0.26);
-              } else {
-                if (obj) obj.visible = false;
-                const el = this.activeContinent.enemyLoadout;
-                const enemyPlane = PLANE_CATALOG.find((pl) => pl.id === el.planeId) || PLANE_CATALOG[0];
-                const enemyVehicle = VEHICLE_CATALOG.find((v) => v.id === el.vehicleId) || VEHICLE_CATALOG[0];
-                const isJet = u.kind === 'jet';
-                const isEnemyUnit = u.faction === 'enemy';
-                const hullHex = isJet
-                  ? isEnemyUnit
-                    ? enemyPlane.hullHex
-                    : 0xcbd5e1
-                  : isEnemyUnit
-                    ? enemyVehicle.paintHex
-                    : 0x4b5563;
-                const secondaryHex = isJet
-                  ? isEnemyUnit
-                    ? enemyPlane.secondaryHex
-                    : 0x334155
-                  : isEnemyUnit
-                    ? enemyVehicle.secondaryHex
-                    : 0x334155;
-                const liveryHex = u.isBoss
-                  ? 0xfbbf24
-                  : isJet
-                    ? isEnemyUnit
-                      ? enemyPlane.liveryHex
-                      : 0x38bdf8
-                    : isEnemyUnit
-                      ? enemyVehicle.accentHex
-                      : 0x38bdf8;
-                const unitPos = u.position.clone();
-                const rawGroundY = getSurfaceHeight(unitPos.x, unitPos.z);
-                const unitGroundY = Math.max(WATER_LEVEL, rawGroundY);
-                const unitSurface: 'ground' | 'water' =
-                  rawGroundY < WATER_LEVEL && unitPos.y - unitGroundY < 22 ? 'water' : 'ground';
-                const expDist = p.position.distanceTo(playerPos);
-                events.destroyedUnits.push({
-                  position: unitPos,
-                  velocity: u.velocity.clone(),
-                  quaternion: obj ? obj.quaternion.clone() : undefined,
-                  kind: u.kind,
-                  faction: u.faction,
-                  isBoss: Boolean(u.isBoss),
-                  scale: u.isBoss ? 1.65 : isJet ? 1.15 : 1.08,
-                  hullHex,
-                  secondaryHex,
-                  liveryHex,
-                  surface: unitSurface,
-                  distanceToPlayer: expDist,
-                });
-                if (expDist < 520) {
-                  events.explosionNear = true;
-                  events.shakeImpulse = Math.max(
-                    events.shakeImpulse,
-                    u.isBoss ? 1.15 : (isJet ? 0.65 : 0.55) * (1 - expDist / 520)
-                  );
-                }
-              }
-
-              const unitLabel = u.isBoss ? 'ACE JET' : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
-              const killerLabel = p.fromPlayer ? 'YOU' : p.faction === 'ally' ? 'ALLY' : 'OPFOR';
-              this.killFeed = [
-                {
-                  id: this.killFeedSeq++,
-                  text: `${killerLabel} ▸ ${unitLabel}`,
-                  faction: p.faction,
-                  isPlayer: Boolean(p.fromPlayer),
-                },
-                ...this.killFeed,
-              ].slice(0, 4);
-
-              if (u.faction === 'enemy') {
-                // Decrement garrison count on the nearest enemy base to the destroyed unit!
-                let hitBaseIdx = -1;
-                let hitBaseDist = 680;
-                for (let bi = 1; bi < this.sectorMeshes.length; bi++) {
-                  const sm = this.sectorMeshes[bi];
-                  if (sm.state.owner === 'ally' || sm.state.garrisonAlive <= 0) continue;
-                  const db = Math.hypot(u.position.x - sm.state.x, u.position.z - sm.state.z);
-                  if (db < hitBaseDist) {
-                    hitBaseDist = db;
-                    hitBaseIdx = bi;
-                  }
-                }
-                if (hitBaseIdx >= 1) {
-                  const hitSm = this.sectorMeshes[hitBaseIdx];
-                  hitSm.state.garrisonAlive = Math.max(0, hitSm.state.garrisonAlive - 1);
-                  if (hitSm.state.garrisonAlive === 0 && p.fromPlayer) {
-                    this.lastEvent = `${hitSm.state.code} garrison cleared — move inside to capture!`;
-                    this.lastEventTimer = 4.0;
-                  }
-                }
-
-                if (p.fromPlayer) {
-                  this.kills++;
-                  this.streakCount++;
-                  this.streakTimer = 12;
-                  this.hitKillFlash = 0.45;
-                  this.hitCallout = u.isBoss ? 'ACE DESTROYED' : 'TARGET DESTROYED';
-                  this.hitCalloutTimer = 2.0;
-                  const lbl = u.isBoss ? 'BOSS ACE DESTROYED' : getStreakLabel(this.streakCount);
-                  if (lbl) {
-                    this.comboLabel = lbl;
-                    this.comboLabelTimer = 2.6;
-                  }
-                  events.killEvents.push({
-                    mode: this.mode,
-                    kind: u.kind,
-                    isBoss: Boolean(u.isBoss),
-                    streak: this.streakCount,
-                  });
-                }
+              this.registerUnitKill(u, p.faction, Boolean(p.fromPlayer), playerPos, events, false);
+              if (u.kind !== 'soldier') {
+                blastTriggered = true;
+                const blastRad = u.isBoss ? 65 : u.kind === 'jet' ? 46 : 34;
+                const blastDmg = u.isBoss ? 95 : u.kind === 'jet' ? 65 : 52;
+                this.applyBlastDamage(
+                  u.position,
+                  blastRad,
+                  blastDmg,
+                  p.faction,
+                  Boolean(p.fromPlayer),
+                  playerPos,
+                  aircraftQuat,
+                  events,
+                  u.id,
+                  active
+                );
               }
             } else if (p.isMissile) {
+              blastTriggered = true;
               this.spawnExplosion(p.position, 0.9);
               events.explosion = true;
+              this.applyBlastDamage(
+                p.position,
+                30,
+                Math.max(48, p.damage * 0.65),
+                p.faction,
+                Boolean(p.fromPlayer),
+                playerPos,
+                aircraftQuat,
+                events,
+                u.id,
+                active
+              );
             }
             break;
           }
@@ -2777,9 +3006,21 @@ export class CombatEngine {
       }
 
       if (remove) {
-        if (p.isMissile) {
+        if (p.isMissile && !blastTriggered) {
           this.spawnExplosion(p.position, 1.1);
           events.explosion = true;
+          this.applyBlastDamage(
+            p.position,
+            34,
+            Math.max(55, p.damage * 0.85),
+            p.faction,
+            Boolean(p.fromPlayer),
+            playerPos,
+            aircraftQuat,
+            events,
+            undefined,
+            active
+          );
         }
         this.group.remove(p.mesh);
         this.projectiles.splice(i, 1);
