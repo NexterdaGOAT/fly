@@ -35,6 +35,8 @@ interface MenuOverlayProps {
   onStartCommercial: () => void;
   activeUsername: string | null;
   onOpenAccount: () => void;
+  gamepadConnected?: boolean;
+  gamepadLabel?: string;
 }
 
 const TIME_PRESETS = [
@@ -71,6 +73,8 @@ export function MenuOverlay({
   onStartCommercial,
   activeUsername,
   onOpenAccount,
+  gamepadConnected = false,
+  gamepadLabel = '',
 }: MenuOverlayProps) {
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
   const featuredPlanes = [
@@ -155,7 +159,8 @@ export function MenuOverlay({
         </div>
       </div>
 
-      <div className="pointer-events-auto flex flex-col lg:flex-row lg:items-end justify-between gap-2.5 sm:gap-4">
+      <div className="pointer-events-auto flex flex-col gap-1.5">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2.5 sm:gap-4">
         <div
           className="rounded-xl border border-white/15 p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 max-w-4xl"
           style={{ background: 'rgba(9, 16, 26, 0.86)' }}
@@ -309,6 +314,16 @@ export function MenuOverlay({
             {playMode === 'air' ? <Plane className="w-4 h-4 sm:w-5 sm:h-5" /> : playMode === 'car' ? <Car className="w-4 h-4 sm:w-5 sm:h-5" /> : <User className="w-4 h-4 sm:w-5 sm:h-5" />}
             To Battle
           </button>
+        </div>
+        </div>
+
+        <div className="hidden sm:flex items-center justify-between text-[11px] font-mono-num text-slate-300/75 px-0.5 [@media(max-height:520px)]:hidden">
+          <span>
+            {gamepadConnected
+              ? `Controller ready${gamepadLabel ? ` · ${gamepadLabel.slice(0, 32)}` : ''}`
+              : 'F Fire · V Missile · X Flares · 1–3 Wingman · Esc Pause'}
+          </span>
+          <span className="text-slate-400/80">War Tier {warTier}</span>
         </div>
       </div>
     </div>

@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Award, CheckCircle2, Lock, X } from 'lucide-react';
+import { CONTINENTS } from '../sim/continents';
 import { MEDAL_DEFS, getRankInfo, type CareerStats } from '../sim/progression';
 
 interface AchievementsModalProps {
   career: CareerStats;
   conqueredCount: number;
+  bestTimesSec?: Partial<Record<string, number>>;
   onClose: () => void;
 }
 
@@ -39,10 +41,19 @@ function getMedalProgress(id: string, c: CareerStats): { current: number; target
   }
 }
 
-export function AchievementsModal({ career, conqueredCount, onClose }: AchievementsModalProps) {
+function formatBestTime(sec: number): string {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const s = Math.floor(Math.max(0, sec) % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function AchievementsModal({ career, conqueredCount, bestTimesSec, onClose }: AchievementsModalProps) {
   const [filter, setFilter] = useState<FilterMode>('all');
   const rank = getRankInfo(career.xp);
   const unlockedSet = new Set(career.medals);
+  const recordedTheaters = bestTimesSec
+    ? CONTINENTS.filter((c) => typeof bestTimesSec[c.id] === 'number' && Number.isFinite(bestTimesSec[c.id]!))
+    : [];
 
   const visibleMedals = MEDAL_DEFS.filter((m) => {
     const unlocked = unlockedSet.has(m.id);
@@ -95,6 +106,22 @@ export function AchievementsModal({ career, conqueredCount, onClose }: Achieveme
               </div>
             ))}
           </div>
+
+          {recordedTheaters.length > 0 && (
+            <div className="pt-1 pb-2 border-b border-white/10">
+              <div className="text-[11px] font-medium text-slate-400 mb-2">Best Theater Times</div>
+              <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
+                {recordedTheaters.map((cont) => (
+                  <span key={cont.id} className="text-slate-300">
+                    {cont.name}{' '}
+                    <strong className="font-mono-num text-emerald-300 ml-1">
+                      {formatBestTime(bestTimesSec![cont.id]!)}
+                    </strong>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Filter Tabs */}
           <div className="flex items-center justify-between gap-2">

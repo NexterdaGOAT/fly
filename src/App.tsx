@@ -11,6 +11,7 @@ import { PauseSettingsModal } from './components/PauseSettingsModal';
 import { SortieBriefingModal } from './components/SortieBriefingModal';
 import { DebriefModal } from './components/DebriefModal';
 import { AchievementsModal } from './components/AchievementsModal';
+import { AchievementToast, type AchievementToastItem } from './components/AchievementToast';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
 import { getBossAceProfile, loadGameSettings, saveGameSettings, type GameSettings } from './sim/gameSettings';
@@ -78,9 +79,26 @@ import type { AtlasLocation } from './sim/worldAtlas';
 const CAMERA_CYCLE: CameraMode[] = ['chase', 'cockpit', 'wing', 'orbit', 'tower'];
 const CAMPAIGN_STORAGE_KEY = 'skyline_world_campaign_v1';
 const CAREER_STORAGE_KEY = 'skyline_career_v2';
+const BEST_TIMES_STORAGE_KEY = 'skyline_best_times_v1';
 const COMMERCIAL_PLANES = ['p_horizon', 'p_turkish_a350'] as const;
 const COMMERCIAL_CRASH_FINE = 400;
 const COMMERCIAL_CIRCUIT_BONUS = 500;
+
+function loadBestTimes(): Partial<Record<string, number>> {
+  try {
+    const raw = localStorage.getItem(BEST_TIMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Partial<Record<string, number>> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 interface CommercialRouteState {
   originId: string;
@@ -502,6 +520,41 @@ export default function App() {
     setGamepadLabel(label);
   }, []);
 
+  const [bestTimesSec, setBestTimesSec] = useState<Partial<Record<string, number>>>(() => loadBestTimes());
+  const [sortieIsNewBest, setSortieIsNewBest] = useState(false);
+  const bestTimesRef = useRef<Partial<Record<string, number>>>(bestTimesSec);
+  bestTimesRef.current = bestTimesSec;
+  const [activeToast, setActiveToast] = useState<AchievementToastItem | null>(null);
+  const toastQueueRef = useRef<AchievementToastItem[]>([]);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(1);
+
+  const pumpToastQueue = useCallback(() => {
+    if (toastTimerRef.current !== null) return;
+    const next = toastQueueRef.current.shift() || null;
+    setActiveToast(next);
+    if (!next) return;
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      pumpToastQueue();
+    }, 3400);
+  }, []);
+
+  const enqueueToast = useCallback(
+    (kind: AchievementToastItem['kind'], title: string, subtitle: string) => {
+      toastQueueRef.current.push({ id: toastSeqRef.current++, kind, title, subtitle });
+      pumpToastQueue();
+    },
+    [pumpToastQueue]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
   const showCareerBanner = useCallback((msg: string) => {
     setCareerBanner(msg);
     if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
@@ -627,6 +680,8 @@ export default function App() {
         let missionsCompleted = draft.missionsCompleted;
         const notices: string[] = [];
 
+        const completedContracts: Array<{ title: string; rewardCredits: number; rewardXp: number }> = [];
+
         if (missionEvent) {
           for (const ev of missionEvent) {
             const res = applyMissionProgress(missions, ev, draft.warTier);
@@ -636,6 +691,7 @@ export default function App() {
               bonusXp += c.rewardXp;
               bonusCr += c.rewardCredits;
               notices.push(`Contract Complete: ${c.title} (+${c.rewardCredits} CR)`);
+              completedContracts.push({ title: c.title, rewardCredits: c.rewardCredits, rewardXp: c.rewardXp });
             }
           }
         }
@@ -649,10 +705,10 @@ export default function App() {
         };
 
         const tripleThreat = battleModesKilledRef.current.size >= 3;
-        const newMedals: string[] = [];
+        const newMedals: Array<{ id: string; name: string; rewardCredits: number; rewardXp: number }> = [];
         for (const med of MEDAL_DEFS) {
           if (!updated.medals.includes(med.id) && med.condition(updated, { tripleThreat })) {
-            newMedals.push(med.id);
+            newMedals.push({ id: med.id, name: med.name, rewardCredits: med.rewardCredits, rewardXp: med.rewardXp });
             updated = {
               ...updated,
               xp: updated.xp + med.rewardXp,
@@ -666,18 +722,24 @@ export default function App() {
         const nextRank = getRankInfo(updated.xp);
         if (nextRank.level > prevLevel) {
           actionsRef.current?.playFanfare('level');
-          showCareerBanner(`Promoted to Lv.${nextRank.level} ${nextRank.title}!`);
-        } else if (newMedals.length > 0 || notices.length > 0) {
+          enqueueToast('level', `Rank Lv.${nextRank.level} ${nextRank.title}`, 'New command clearance unlocked');
+        }
+        for (const med of newMedals) {
+          enqueueToast('medal', med.name, `+${med.rewardCredits} CR · +${med.rewardXp} XP`);
+        }
+        for (const c of completedContracts) {
+          enqueueToast('contract', c.title, `+${c.rewardCredits} CR · +${c.rewardXp} XP`);
+        }
+        if (nextRank.level <= prevLevel && (newMedals.length > 0 || notices.length > 0)) {
           actionsRef.current?.playFanfare('medal');
-          showCareerBanner(notices[0]);
         }
         return updated;
       });
     },
-    [showCareerBanner]
+    [enqueueToast]
   );
 
-  // Automatically record continent conquest on victory
+  // Automatically record continent conquest & best theater completion time on victory
   useEffect(() => {
     if (combat.battleResult === 'victory' && !victoryRecordedRef.current) {
       victoryRecordedRef.current = true;
@@ -685,6 +747,20 @@ export default function App() {
       const isNewContinent = !prevConquered.includes(campaign.activeContinent);
       const nextCount = isNewContinent ? prevConquered.length + 1 : prevConquered.length;
       const completedSweep = isNewContinent && nextCount >= CONTINENTS.length;
+      const durationSec = Math.max(1, (Date.now() - sortieStartRef.current) / 1000);
+      const prevBest = bestTimesRef.current[campaign.activeContinent];
+      const isBetter = typeof prevBest !== 'number' || durationSec < prevBest;
+      setSortieIsNewBest(isBetter);
+      if (isBetter) {
+        const nextBest = { ...bestTimesRef.current, [campaign.activeContinent]: durationSec };
+        bestTimesRef.current = nextBest;
+        setBestTimesSec(nextBest);
+        try {
+          localStorage.setItem(BEST_TIMES_STORAGE_KEY, JSON.stringify(nextBest));
+        } catch {
+          // ignore storage errors
+        }
+      }
 
       setCampaign((prev) => ({
         ...prev,
@@ -706,6 +782,7 @@ export default function App() {
       }));
     } else if (!combat.battleResult) {
       victoryRecordedRef.current = false;
+      setSortieIsNewBest(false);
     }
   }, [combat.battleResult, combat.kills, campaign.conquered, campaign.activeContinent, applyCareerUpdate]);
 
@@ -1824,6 +1901,8 @@ export default function App() {
           onStartCommercial={handleStartCommercial}
           activeUsername={activeUsername}
           onOpenAccount={() => setAccountModalOpen(true)}
+          gamepadConnected={gamepadConnected}
+          gamepadLabel={gamepadLabel}
         />
       )}
 
@@ -2097,6 +2176,8 @@ export default function App() {
                 bossAceDefeated: sortieStatsRef.current.bossDowned,
                 bossCallsign: getBossAceProfile(activeDef.id).callsign,
                 hasNextTheater: Boolean(nextUnconquered || worldDominated),
+                bestTimeSec: bestTimesSec[activeDef.id] ?? null,
+                isNewBestTime: sortieIsNewBest,
               }}
               rank={getRankInfo(career.xp)}
               onNextTheater={() => {
@@ -2233,6 +2314,7 @@ export default function App() {
         <AchievementsModal
           career={career}
           conqueredCount={campaign.conquered.length}
+          bestTimesSec={bestTimesSec}
           onClose={() => setAchievementsOpen(false)}
         />
       )}
@@ -2493,6 +2575,8 @@ export default function App() {
           onClose={() => setAccountModalOpen(false)}
         />
       )}
+
+      <AchievementToast item={activeToast} />
     </div>
   );
 }

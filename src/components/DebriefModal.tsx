@@ -20,6 +20,8 @@ export interface DebriefSummary {
   bossAceDefeated: boolean;
   bossCallsign: string;
   hasNextTheater: boolean;
+  bestTimeSec?: number | null;
+  isNewBestTime?: boolean;
 }
 
 interface DebriefModalProps {
@@ -75,8 +77,15 @@ export function DebriefModal({
             >
               {isVictory ? 'Theater Liberated' : 'Sortie Lost'}
             </h2>
-            <div className="font-mono-num text-sm text-slate-200">
-              {formatDuration(summary.durationSec)}
+            <div className="text-right shrink-0">
+              <div className="font-mono-num text-sm text-slate-200">
+                {formatDuration(summary.durationSec)}
+              </div>
+              {isVictory && (summary.isNewBestTime || typeof summary.bestTimeSec === 'number') && (
+                <div className={`font-mono-num text-[10px] ${summary.isNewBestTime ? 'text-amber-300 font-semibold' : 'text-slate-400'}`}>
+                  {summary.isNewBestTime ? 'NEW BEST' : `BEST ${formatDuration(summary.bestTimeSec!)}`}
+                </div>
+              )}
             </div>
           </div>
         </div>

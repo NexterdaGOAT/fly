@@ -93,6 +93,18 @@ export function FlightHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 text-slate-100">
+      {/* High-speed subtle edge vignette in Air mode */}
+      {isAir && t.airspeedKts > 250 && (
+        <div
+          className="fixed inset-0 pointer-events-none transition-opacity duration-200"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 58%, rgba(2, 6, 23, 0.38) 100%)',
+            opacity: Math.min(1, (t.airspeedKts - 250) / 140),
+          }}
+        />
+      )}
+
       {/* Low-HP subtle crimson edge vignette */}
       {!c.exploreMode && hpPct < 32 && (
         <div

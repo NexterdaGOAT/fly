@@ -1476,6 +1476,10 @@ export function FlightViewport({
       const activePlayerPos = combat.getPlayerPosition(physics.position);
 
       atmosphere.update(dt, elapsed, sim.timeOfDay, weatherSpec, activePlayerPos, fog);
+      // Apply viewDistance preference via fog density so camera.far always keeps the 22000-unit sky dome visible
+      const viewDistMult =
+        curSettings.viewDistance === 'short' ? 1.48 : curSettings.viewDistance === 'far' ? 0.72 : 1.0;
+      fog.density *= viewDistMult;
       world.update(
         elapsed,
         atmosphere.isNight,
@@ -1697,8 +1701,10 @@ export function FlightViewport({
         camera.up.set(0, 1, 0);
         camera.lookAt(_camCurrentLook);
 
-        const speedNorm = THREE.MathUtils.clamp((physics.airspeedMps * 1.94384) / spec.maxKts, 0, 1);
-        const targetFov = 58 + speedNorm * 14;
+        const airspeedKts = physics.airspeedMps * 1.94384;
+        const speedBoost = THREE.MathUtils.clamp((airspeedKts - 140) / 220, 0, 1) * 11;
+        const afterburnerBoost = physics.actualThrust > 0.92 ? 3.5 : 0;
+        const targetFov = THREE.MathUtils.clamp(curSettings.fov + speedBoost + afterburnerBoost, 50, 92);
         if (Math.abs(camera.fov - targetFov) > 0.1) {
           camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * dt));
           camera.updateProjectionMatrix();
@@ -1710,8 +1716,9 @@ export function FlightViewport({
         _camUp.set(0, 1, 0).applyQuaternion(physics.quaternion);
         camera.up.copy(_camUp);
         camera.lookAt(camera.position.x + _fwd.x * 200, camera.position.y + _fwd.y * 200, camera.position.z + _fwd.z * 200);
-        if (Math.abs(camera.fov - 64) > 0.2) {
-          camera.fov = 64;
+        const cockpitFov = THREE.MathUtils.clamp(curSettings.fov + 4 + (physics.airspeedMps * 1.94384 > 220 ? 3.5 : 0), 54, 88);
+        if (Math.abs(camera.fov - cockpitFov) > 0.15) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, cockpitFov, 1 - Math.exp(-5 * dt));
           camera.updateProjectionMatrix();
         }
       } else if (camMode === 'wing') {
