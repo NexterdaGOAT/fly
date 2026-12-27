@@ -1839,7 +1839,7 @@ export function FlightViewport({
         for (const ke of combatStep.events.killEvents) {
           if (ke.isBoss) {
             audio.playBossKill();
-            radioCbRef.current?.('COMMAND', 'Hostile ace confirmed splashed! Great flying.', 'high', 'boss_down');
+            radioCbRef.current?.('COMMAND', `${combatStep.telemetry.bossCallsign} confirmed splashed! Great flying.`, 'high', 'boss_down');
           } else if (ke.streak >= 2) {
             audio.playKillStreak(ke.streak);
           }

@@ -229,7 +229,7 @@ export function FlightHud({
             >
               {(tgt.locked || tgt.isBoss) && (
                 <div className="absolute -top-4 left-1/2 -translate-x-1/2 font-mono-num text-[9px] font-semibold text-amber-300 whitespace-nowrap">
-                  {tgt.isBoss ? `ACE ${tgt.distM}m` : `LOCK ${tgt.distM}m`}
+                  {tgt.isBoss ? `${c.bossCallsign} ${tgt.distM}m` : `LOCK ${tgt.distM}m`}
                 </div>
               )}
               <div className={`w-1 h-1 ${tgt.isBoss ? 'bg-amber-300' : 'bg-red-400'}`} />
@@ -355,7 +355,7 @@ export function FlightHud({
             ) : c.bossDefeated ? (
               <span className="font-mono-num text-[10px] text-emerald-300 font-semibold">ALL SECURED</span>
             ) : (
-              <span className="font-mono-num text-[10px] text-amber-300 font-semibold">DEFEAT ACE</span>
+              <span className="font-mono-num text-[10px] text-amber-300 font-semibold">DEFEAT {c.bossCallsign}</span>
             )}
           </div>
         )}

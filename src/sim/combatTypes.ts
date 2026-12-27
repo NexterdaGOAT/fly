@@ -448,6 +448,7 @@ export interface CombatTelemetry {
   hitFromAngleDeg: number | null;
   hitKillFlash: number;
   activeBoss: { name: string; hpPct: number; distM: number } | null;
+  bossCallsign: string;
   bossDefeated: boolean;
   shotsFired: number;
   shotsHit: number;
@@ -533,6 +534,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   hitFromAngleDeg: null,
   hitKillFlash: 0,
   activeBoss: null,
+  bossCallsign: 'VIPER-1',
   bossDefeated: false,
   shotsFired: 0,
   shotsHit: 0,

@@ -1335,7 +1335,7 @@ export class CombatEngine {
     this.killFeed = [];
     this.hitCallout = null;
     this.hitCalloutTimer = 0;
-    this.lastEvent = 'Battle reset — Capture all 15 bases & defeat the continent Ace!';
+    this.lastEvent = `Battle reset — Capture all 15 bases & defeat ${getBossAceProfile(this.activeContinent.id).callsign}!`;
     this.lastEventTimer = 3.2;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
@@ -1974,7 +1974,8 @@ export class CombatEngine {
       }
     }
 
-    const unitLabel = u.isBoss ? 'ACE JET' : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
+    const aceCallsign = u.isBoss ? getBossAceProfile(this.activeContinent.id).callsign : '';
+    const unitLabel = u.isBoss ? aceCallsign : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
     const killerLabel =
       fromPlayer && isBlastKill
         ? 'BLAST'
@@ -2021,9 +2022,9 @@ export class CombatEngine {
         this.streakCount++;
         this.streakTimer = 12;
         this.hitKillFlash = 0.45;
-        this.hitCallout = u.isBoss ? 'ACE DESTROYED' : isBlastKill ? 'BLAST KILL' : 'TARGET DESTROYED';
+        this.hitCallout = u.isBoss ? `${aceCallsign} DOWN` : isBlastKill ? 'BLAST KILL' : 'TARGET DESTROYED';
         this.hitCalloutTimer = 2.0;
-        const lbl = u.isBoss ? 'BOSS ACE DESTROYED' : getStreakLabel(this.streakCount);
+        const lbl = u.isBoss ? `${aceCallsign} DESTROYED` : getStreakLabel(this.streakCount);
         if (lbl) {
           this.comboLabel = lbl;
           this.comboLabelTimer = 2.6;
@@ -3458,6 +3459,7 @@ export class CombatEngine {
         hitFromAngleDeg: this.hitFromAngleDeg,
         hitKillFlash: this.hitKillFlash,
         activeBoss,
+        bossCallsign: getBossAceProfile(this.activeContinent.id).callsign,
         bossDefeated: this.bossDefeated,
         shotsFired: this.shotsFired,
         shotsHit: this.shotsHit,
