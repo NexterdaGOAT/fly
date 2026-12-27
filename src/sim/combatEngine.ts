@@ -29,6 +29,8 @@ import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './contin
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
 import { getArmoryMultipliers, getStreakLabel, type ArmoryMultipliers } from './progression';
+import { getBossAceProfile } from './gameSettings';
+import type { WingmanOrder } from './gamepadInput';
 import {
   DUTY_CATALOG,
   PLANE_CATALOG,
@@ -253,6 +255,17 @@ export class CombatEngine {
   private primaryCooldown = 0;
   private missileCooldown = 0;
   private readonly missileCooldownMax = 2.8;
+  private flareCooldown = 0;
+  private readonly flareCooldownMax = 6.0;
+  private flareDecoys: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; life: number }> = [];
+  private readonly flareGeo = new THREE.SphereGeometry(1.1, 6, 6);
+  private readonly flareMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  private wingmanOrder: WingmanOrder = 'follow';
+  private hitFromAngleDeg: number | null = null;
+  private hitFromTimer = 0;
+  private hitKillFlash = 0;
+  public shotsFired = 0;
+  public shotsHit = 0;
   private reloadTimer = 0;
   private currentLockId: number | null = null;
 
@@ -1289,6 +1302,12 @@ export class CombatEngine {
     this.planeFuel = 100;
     this.tankFuel = 100;
     this.missileCooldown = 0;
+    this.flareCooldown = 0;
+    this.hitFromAngleDeg = null;
+    this.hitFromTimer = 0;
+    this.hitKillFlash = 0;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
     this.reloading = false;
     this.killFeed = [];
     this.hitCallout = null;
@@ -1755,6 +1774,55 @@ export class CombatEngine {
       life: isMissile ? 6.5 : 2.3,
       targetId,
     });
+    if (fromPlayer) {
+      this.shotsFired++;
+    }
+  }
+
+  public setWingmanOrder(order: WingmanOrder): void {
+    this.wingmanOrder = order;
+    const label =
+      order === 'attack'
+        ? 'Wing 1: Weapons free on your target'
+        : order === 'defend'
+          ? 'Wing 1: Holding defensive perimeter over HQ'
+          : 'Wing 1: Forming on your wing';
+    this.lastEvent = label;
+    this.lastEventTimer = 2.6;
+  }
+
+  public deployFlares(origin: THREE.Vector3, forward: THREE.Vector3): { deployed: boolean; brokeLocks: number } {
+    if (this.flareCooldown > 0) return { deployed: false, brokeLocks: 0 };
+    this.flareCooldown = this.flareCooldownMax;
+
+    // Spawn bright decoy flare puffs aft/sideways
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(this.flareGeo, this.flareMat);
+      m.position.copy(origin);
+      const side = (i % 2 === 0 ? 1 : -1) * (10 + Math.random() * 14);
+      const vel = new THREE.Vector3(
+        -forward.x * (18 + Math.random() * 14) + side,
+        -6 - Math.random() * 10,
+        -forward.z * (18 + Math.random() * 14) + (Math.random() - 0.5) * 14
+      );
+      this.group.add(m);
+      this.flareDecoys.push({ mesh: m, vel, life: 2.2 + Math.random() * 0.6 });
+    }
+
+    // Break tracking on incoming enemy missiles aimed at the player
+    let brokeLocks = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (p.isMissile && p.faction === 'enemy' && p.targetId === -1) {
+        p.targetId = null;
+        // Deflect missile off course slightly toward the flare cloud
+        p.velocity.x += (Math.random() - 0.5) * 55;
+        p.velocity.y -= 18;
+        p.velocity.z += (Math.random() - 0.5) * 55;
+        brokeLocks++;
+      }
+    }
+    return { deployed: true, brokeLocks };
   }
 
   private spawnExplosion(pos: THREE.Vector3, scale = 1.0): void {
@@ -1826,7 +1894,26 @@ export class CombatEngine {
     const clampedDt = Math.min(dt, 0.05);
     this.primaryCooldown = Math.max(0, this.primaryCooldown - clampedDt);
     this.missileCooldown = Math.max(0, this.missileCooldown - clampedDt);
+    this.flareCooldown = Math.max(0, this.flareCooldown - clampedDt);
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - clampedDt);
+    this.hitKillFlash = Math.max(0, this.hitKillFlash - clampedDt);
+    if (this.hitFromTimer > 0) {
+      this.hitFromTimer -= clampedDt;
+      if (this.hitFromTimer <= 0) this.hitFromAngleDeg = null;
+    }
+    for (let fi = this.flareDecoys.length - 1; fi >= 0; fi--) {
+      const fl = this.flareDecoys[fi];
+      fl.life -= clampedDt;
+      fl.vel.y -= 9.5 * clampedDt;
+      fl.vel.multiplyScalar(Math.max(0.9, 1 - 0.8 * clampedDt));
+      fl.mesh.position.addScaledVector(fl.vel, clampedDt);
+      const s = Math.max(0.15, (fl.life / 2.6) * 1.45);
+      fl.mesh.scale.setScalar(s);
+      if (fl.life <= 0) {
+        this.group.remove(fl.mesh);
+        this.flareDecoys.splice(fi, 1);
+      }
+    }
     if (this.streakTimer > 0) {
       this.streakTimer -= clampedDt;
       if (this.streakTimer <= 0) this.streakCount = 0;
@@ -2195,7 +2282,10 @@ export class CombatEngine {
         const other = this.units[j];
         if (!other.alive || other.faction === u.faction) continue;
         const d = u.position.distanceTo(other.position);
-        const weight = other.kind === u.kind ? 0.72 : 1.0;
+        let weight = other.kind === u.kind ? 0.72 : 1.0;
+        if (!isEnemy && this.wingmanOrder === 'attack' && this.currentLockId === other.id) {
+          weight = 0.25;
+        }
         if (d * weight < targetDist) {
           targetDist = d * weight;
           targetPos = other.position;
@@ -2205,13 +2295,27 @@ export class CombatEngine {
         }
       }
 
-      const secIdx = isEnemy ? this.getActiveEnemySectorIdx(u) : Math.max(0, this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z));
+      const secIdx = isEnemy
+        ? this.getActiveEnemySectorIdx(u)
+        : this.wingmanOrder === 'defend'
+          ? 0
+          : Math.max(0, this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z));
       const sector = BATTLE_SECTORS[secIdx];
       const tierDmgBoost = isEnemy ? 1 + sector.tier * 0.12 : 1;
 
       if (u.kind === 'jet' && u.jetRig) {
-        let goalX = targetPos ? targetPos.x : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 520;
-        let goalZ = targetPos ? targetPos.z : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 520;
+        let goalX =
+          !isEnemy && this.wingmanOrder === 'follow' && !targetPos
+            ? playerPos.x + Math.cos(elapsed * 0.55 + u.orbitPhase) * 190
+            : targetPos
+              ? targetPos.x
+              : sector.x + Math.cos(elapsed * 0.4 + u.orbitPhase) * 520;
+        let goalZ =
+          !isEnemy && this.wingmanOrder === 'follow' && !targetPos
+            ? playerPos.z + Math.sin(elapsed * 0.55 + u.orbitPhase) * 190
+            : targetPos
+              ? targetPos.z
+              : sector.z + Math.sin(elapsed * 0.4 + u.orbitPhase) * 520;
         const terrainAt = Math.max(WATER_LEVEL, getSurfaceHeight(u.position.x, u.position.z));
         let desiredAlt = Math.max(terrainAt + 145, targetPos ? Math.max(targetPos.y, 190) : 290 + Math.sin(elapsed + u.orbitPhase) * 70);
 
@@ -2474,6 +2578,7 @@ export class CombatEngine {
             remove = true;
             if (p.fromPlayer) {
               this.hitMarkerTimer = 0.22;
+              this.shotsHit++;
               events.hitConfirmed = true;
               if (u.hp > 0) {
                 const isCrit = p.isMissile || u.hp < u.maxHp * 0.4;
@@ -2590,6 +2695,7 @@ export class CombatEngine {
                   this.kills++;
                   this.streakCount++;
                   this.streakTimer = 12;
+                  this.hitKillFlash = 0.45;
                   this.hitCallout = u.isBoss ? 'ACE DESTROYED' : 'TARGET DESTROYED';
                   this.hitCalloutTimer = 2.0;
                   const lbl = u.isBoss ? 'BOSS ACE DESTROYED' : getStreakLabel(this.streakCount);
@@ -2619,8 +2725,13 @@ export class CombatEngine {
         const pHitRad = this.mode === 'air' ? 9.5 : this.mode === 'car' ? 4.2 : 1.9;
         if (p.position.distanceTo(playerPos) < pHitRad) {
           this.playerHp = Math.max(0, this.playerHp - p.damage * this.enemyDamageMult);
+          const worldAngle = Math.atan2(-p.velocity.x, -p.velocity.z);
+          this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat);
+          const playerYaw = this.mode === 'air' ? Math.atan2(-this._tmpDir.x, -this._tmpDir.z) : this.mode === 'car' ? this.carYaw : this.footYaw;
+          this.hitFromAngleDeg = ((THREE.MathUtils.radToDeg(worldAngle - playerYaw) % 360) + 360) % 360;
+          this.hitFromTimer = 0.72;
           events.playerHit = true;
-          events.shakeImpulse = Math.max(events.shakeImpulse, 0.35);
+          events.shakeImpulse = Math.max(events.shakeImpulse, 0.38);
           remove = true;
           if (this.playerHp <= 0) {
             this.spawnExplosion(playerPos, 1.9);
@@ -2968,6 +3079,37 @@ export class CombatEngine {
       crew: Math.round(Math.min(1, hpRatio * 1.18) * 100),
     };
 
+    let incomingCount = 0;
+    let closestMissileDist = Infinity;
+    let closestMissileBearing = 0;
+    for (let mi = 0; mi < this.projectiles.length; mi++) {
+      const mp = this.projectiles[mi];
+      if (mp.isMissile && mp.faction === 'enemy' && mp.targetId === -1) {
+        incomingCount++;
+        const md = mp.position.distanceTo(playerPos);
+        if (md < closestMissileDist) {
+          closestMissileDist = md;
+          const mWorld = Math.atan2(mp.position.x - playerPos.x, mp.position.z - playerPos.z);
+          this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat);
+          const pYaw = this.mode === 'air' ? Math.atan2(-this._tmpDir.x, -this._tmpDir.z) : this.mode === 'car' ? this.carYaw : this.footYaw;
+          closestMissileBearing = ((THREE.MathUtils.radToDeg(mWorld - pYaw) % 360) + 360) % 360;
+        }
+      }
+    }
+
+    let activeBoss: { name: string; hpPct: number; distM: number } | null = null;
+    if (!this.exploreMode) {
+      const bossUnit = this.units.find((u) => u.isBoss && u.alive && u.faction === 'enemy');
+      if (bossUnit) {
+        const ace = getBossAceProfile(this.activeContinent.id);
+        activeBoss = {
+          name: `${ace.callsign} · ${ace.title}`,
+          hpPct: Math.max(0, Math.min(100, Math.round((bossUnit.hp / Math.max(1, bossUnit.maxHp)) * 100))),
+          distM: Math.round(bossUnit.position.distanceTo(playerPos)),
+        };
+      }
+    }
+
     return {
       events,
       telemetry: {
@@ -3024,6 +3166,20 @@ export class CombatEngine {
         hitCallout: this.hitCallout,
         modules,
         killFeed: this.killFeed,
+        wingmanOrder: this.wingmanOrder,
+        flaresReady: this.flareCooldown <= 0,
+        flareCooldownPct: THREE.MathUtils.clamp(this.flareCooldown / this.flareCooldownMax, 0, 1),
+        missileWarning: {
+          active: incomingCount > 0,
+          count: incomingCount,
+          bearingDeg: Math.round(closestMissileBearing),
+          distM: incomingCount > 0 ? Math.round(closestMissileDist) : 0,
+        },
+        hitFromAngleDeg: this.hitFromAngleDeg,
+        hitKillFlash: this.hitKillFlash,
+        activeBoss,
+        shotsFired: this.shotsFired,
+        shotsHit: this.shotsHit,
       },
     };
   }
@@ -3062,5 +3218,7 @@ export class CombatEngine {
     this.crateJackpotRingMat.dispose();
     this.crateStdPillarMat.dispose();
     this.crateJackpotPillarMat.dispose();
+    this.flareGeo.dispose();
+    this.flareMat.dispose();
   }
 }

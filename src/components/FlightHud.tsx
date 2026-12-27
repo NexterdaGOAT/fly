@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { AIRCRAFT_SPECS, type AircraftId, type FlightTelemetry } from '../sim/types';
 import type { CombatTelemetry } from '../sim/combatTypes';
+import type { RadioMessage } from '../sim/radioComms';
+import type { WingmanOrder } from '../sim/gamepadInput';
 import { AIRPORTS, WAYPOINTS } from '../sim/worldData';
 
 interface FlightHudProps {
@@ -28,6 +30,9 @@ interface FlightHudProps {
     visitedIds: string[];
     continentName?: string;
   } | null;
+  radioMessage?: RadioMessage | null;
+  onDeployFlares?: () => void;
+  onSetWingmanOrder?: (order: WingmanOrder) => void;
 }
 
 const COMPASS_LABELS: Record<number, string> = {
@@ -57,6 +62,9 @@ export function FlightHud({
   onLandOrTakeoff,
   onNextLandmark,
   commercial,
+  radioMessage,
+  onDeployFlares,
+  onSetWingmanOrder,
 }: FlightHudProps) {
   const spec = AIRCRAFT_SPECS[aircraftId];
   const isAir = c.mode === 'air';
@@ -85,6 +93,114 @@ export function FlightHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 text-slate-100">
+      {/* Low-HP subtle crimson edge vignette */}
+      {!c.exploreMode && hpPct < 32 && (
+        <div
+          className="fixed inset-0 pointer-events-none transition-opacity duration-200"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 52%, rgba(220, 38, 38, 0.34) 100%)',
+            opacity: Math.min(1, (32 - hpPct) / 22),
+          }}
+        />
+      )}
+
+      {/* Center Hitmarker / Kill Cross Flash */}
+      {!c.exploreMode && (c.hitMarkerTimer > 0 || c.hitKillFlash > 0) && (
+        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+          <svg
+            width="44"
+            height="44"
+            viewBox="0 0 44 44"
+            className="transition-transform duration-100"
+            style={{ transform: c.hitKillFlash > 0 ? 'scale(1.22)' : 'scale(1)' }}
+          >
+            {[
+              [8, 8, 16, 16],
+              [36, 8, 28, 16],
+              [8, 36, 16, 28],
+              [36, 36, 28, 28],
+            ].map(([x1, y1, x2, y2], idx) => (
+              <line
+                key={idx}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={c.hitKillFlash > 0 ? '#ef4444' : '#f8fafc'}
+                strokeWidth={c.hitKillFlash > 0 ? 3 : 2.2}
+                strokeLinecap="round"
+              />
+            ))}
+          </svg>
+        </div>
+      )}
+
+      {/* Directional Damage Arc */}
+      {!c.exploreMode && c.hitFromAngleDeg !== null && (
+        <div
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-56 h-56 pointer-events-none"
+          style={{ transform: `translate(-50%, -50%) rotate(${c.hitFromAngleDeg}deg)` }}
+        >
+          <svg width="224" height="224" viewBox="0 0 224 224">
+            <path
+              d="M 68 32 A 92 92 0 0 1 156 32"
+              fill="none"
+              stroke="rgba(239, 68, 68, 0.9)"
+              strokeWidth="6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* Active Boss Ace Health Bar */}
+      {!c.exploreMode && !commercial && c.activeBoss && (
+        <div className="fixed left-1/2 -translate-x-1/2 top-[calc(max(10px,env(safe-area-inset-top))+78px)] max-sm:top-[calc(max(10px,env(safe-area-inset-top))+106px)] w-64 sm:w-80 pointer-events-none">
+          <div className="flex items-center justify-between text-[10px] font-mono-num text-amber-200 mb-0.5 px-1">
+            <span className="truncate font-semibold">{c.activeBoss.name}</span>
+            <span>{c.activeBoss.distM}m</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-slate-950/75 border border-amber-400/40 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-red-500 to-amber-400 transition-all duration-150"
+              style={{ width: `${c.activeBoss.hpPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* RWR Incoming Missile Warning */}
+      {!c.exploreMode && c.missileWarning.active && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-28 sm:bottom-32 pointer-events-none">
+          <div className="px-4 py-1.5 rounded-lg border border-red-400/80 bg-red-950/85 text-red-100 font-mono-num text-xs font-bold tracking-wider shadow-lg flex items-center gap-2">
+            <span>MISSILE LOCK</span>
+            <span className="text-amber-300">{c.missileWarning.distM}m</span>
+            <span className="text-white/90">FLARE [X]</span>
+          </div>
+        </div>
+      )}
+
+      {/* Tactical Radio Comms Caption */}
+      {radioMessage && (
+        <div className="fixed left-3 sm:left-5 bottom-36 sm:bottom-40 max-w-[290px] sm:max-w-xs pointer-events-none">
+          <div className="px-3.5 py-2 rounded-lg border border-white/15 bg-slate-950/82 backdrop-blur-sm shadow-lg">
+            <div
+              className={`text-[10px] font-mono-num font-bold tracking-wider ${
+                radioMessage.priority === 'critical'
+                  ? 'text-red-300'
+                  : radioMessage.priority === 'high'
+                    ? 'text-amber-300'
+                    : 'text-sky-300'
+              }`}
+            >
+              {radioMessage.speaker}
+            </div>
+            <div className="text-xs text-slate-100 leading-snug mt-0.5">{radioMessage.text}</div>
+          </div>
+        </div>
+      )}
+
       {/* Screen-Space Enemy Target Brackets, Lock-On & War Thunder Ballistic Lead Indicator */}
       {!c.exploreMode && c.targets.map((tgt) => (
         <div key={tgt.id}>
@@ -1121,6 +1237,46 @@ export function FlightHud({
               >
                 {t.autopilot ? 'AUTOPILOT ON (P)' : 'AUTOPILOT (P)'}
               </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {onDeployFlares && (
+              <button
+                type="button"
+                onClick={onDeployFlares}
+                disabled={!c.flaresReady}
+                className={`pointer-events-auto px-2 py-0.5 rounded border text-[9px] font-semibold transition-colors ${
+                  c.flaresReady
+                    ? 'border-amber-400/70 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 cursor-pointer'
+                    : 'border-white/10 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                {c.flaresReady ? 'FLARES (X)' : `FLARE ${Math.round((1 - c.flareCooldownPct) * 100)}%`}
+              </button>
+            )}
+            {onSetWingmanOrder && (
+              <div className="flex items-center gap-0.5 pointer-events-auto">
+                {(
+                  [
+                    { id: 'follow', label: '1 FLW' },
+                    { id: 'attack', label: '2 ATK' },
+                    { id: 'defend', label: '3 DEF' },
+                  ] as const
+                ).map((ord) => (
+                  <button
+                    key={ord.id}
+                    type="button"
+                    onClick={() => onSetWingmanOrder(ord.id)}
+                    className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold cursor-pointer transition-colors ${
+                      c.wingmanOrder === ord.id
+                        ? 'border-sky-400 text-sky-100 bg-sky-500/25'
+                        : 'border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {ord.label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>

@@ -34,6 +34,9 @@ import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
 import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
 import { AIRPORTS, WATER_LEVEL } from '../sim/worldData';
 import { getSolidSurfaceHeight, getSurfaceHeight } from '../sim/collision';
+import { buildCityTraffic } from '../sim/cityTraffic';
+import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../sim/gameSettings';
+import { pollGamepad, triggerGamepadRumble, type WingmanOrder } from '../sim/gamepadInput';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -70,12 +73,18 @@ export interface FlightViewportActions {
   refillFuelPercent: (pct: number) => number;
   landOrTakeoff: () => void;
   flyToNextLandmark: () => void;
+  deployFlares: () => void;
+  setWingmanOrder: (order: WingmanOrder) => void;
+  captureScreenshot: () => void;
 }
 
 interface FlightViewportProps {
   simState: SimControlState;
   phase: FlightPhase;
   initialSpawn: SpawnId;
+  settings?: GameSettings;
+  photoMode?: boolean;
+  photoFov?: number;
   onTelemetry: (t: FlightTelemetry) => void;
   onCombatTelemetry: (ct: CombatTelemetry) => void;
   onAllyBaseCaptured: (ev?: BaseCaptureEvent) => void;
@@ -90,6 +99,8 @@ interface FlightViewportProps {
   onTogglePause: () => void;
   onToggleHud: () => void;
   onToggleMute: () => void;
+  onGamepadStatus?: (connected: boolean, label: string) => void;
+  onRadioEvent?: (speaker: 'COMMAND' | 'WING 1' | 'AWACS' | 'RWR', text: string, priority: 'low' | 'medium' | 'high' | 'critical', key: string) => void;
   onActionsReady: (actions: FlightViewportActions) => void;
 }
 
@@ -112,6 +123,9 @@ export function FlightViewport({
   simState,
   phase,
   initialSpawn,
+  settings = DEFAULT_GAME_SETTINGS,
+  photoMode = false,
+  photoFov = 60,
   onTelemetry,
   onCombatTelemetry,
   onAllyBaseCaptured,
@@ -126,6 +140,8 @@ export function FlightViewport({
   onTogglePause,
   onToggleHud,
   onToggleMute,
+  onGamepadStatus,
+  onRadioEvent,
   onActionsReady,
 }: FlightViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -134,6 +150,9 @@ export function FlightViewport({
 
   const simRef = useRef(simState);
   const phaseRef = useRef(phase);
+  const settingsRef = useRef(settings);
+  const photoModeRef = useRef(photoMode);
+  const photoFovRef = useRef(photoFov);
   const telemetryCbRef = useRef(onTelemetry);
   const combatCbRef = useRef(onCombatTelemetry);
   const baseCapCbRef = useRef(onAllyBaseCaptured);
@@ -148,11 +167,16 @@ export function FlightViewport({
   const pauseRef = useRef(onTogglePause);
   const hudRef = useRef(onToggleHud);
   const muteRef = useRef(onToggleMute);
+  const gamepadCbRef = useRef(onGamepadStatus);
+  const radioCbRef = useRef(onRadioEvent);
   const initialSpawnRef = useRef(initialSpawn);
   const touchRef = useRef<TouchInputState>({ ...EMPTY_TOUCH_INPUT });
 
   simRef.current = simState;
   phaseRef.current = phase;
+  settingsRef.current = settings;
+  photoModeRef.current = photoMode;
+  photoFovRef.current = photoFov;
   telemetryCbRef.current = onTelemetry;
   combatCbRef.current = onCombatTelemetry;
   baseCapCbRef.current = onAllyBaseCaptured;
@@ -167,6 +191,8 @@ export function FlightViewport({
   pauseRef.current = onTogglePause;
   hudRef.current = onToggleHud;
   muteRef.current = onToggleMute;
+  gamepadCbRef.current = onGamepadStatus;
+  radioCbRef.current = onRadioEvent;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -241,6 +267,11 @@ export function FlightViewport({
     const world = buildWorld(maxAniso, isSoftwareGl);
     scene.add(world.group);
 
+    // Living City Traffic Pool (batched InstancedMesh on 15x15 city road grid)
+    const cityTraffic = buildCityTraffic();
+    cityTraffic.setDensity(isSoftwareGl ? 0 : settingsRef.current.trafficDensity);
+    scene.add(cityTraffic.group);
+
     // Combined-Arms Battlefield Engine (Allies vs Enemy Nation in Air, Car, & On Foot)
     const combat = new CombatEngine(isSoftwareGl);
     scene.add(combat.group);
@@ -267,6 +298,7 @@ export function FlightViewport({
     trailPoints.frustumCulled = false;
     scene.add(trailPoints);
     let trailIdx = 0;
+    let lastGamepadConnected = false;
 
     // Aircraft model manager
     let activeAircraftId: AircraftId = simRef.current.aircraft;
@@ -644,6 +676,41 @@ export function FlightViewport({
         if (kind === 'level') audio.playLevelUp();
         else audio.playMedalChime();
       },
+      deployFlares: () => {
+        const pPos = combat.getPlayerPosition(physics.position);
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(physics.quaternion);
+        const res = combat.deployFlares(pPos, fwd);
+        if (res.deployed) {
+          audio.playFlareDeploy();
+          triggerGamepadRumble(settingsRef.current.rumbleEnabled, 0.35, 0.55, 160);
+          if (res.brokeLocks > 0) {
+            radioCbRef.current?.('RWR', 'Countermeasures effective — missile lock broken.', 'medium', 'flare_ok',);
+          }
+        }
+      },
+      setWingmanOrder: (order: WingmanOrder) => {
+        combat.setWingmanOrder(order);
+        audio.playWingmanAck();
+        const msg =
+          order === 'attack'
+            ? 'Copy, engaging your priority target.'
+            : order === 'defend'
+              ? 'Copy, holding defensive cap over HQ.'
+              : 'Copy, forming on your wing.';
+        radioCbRef.current?.('WING 1', msg, 'medium', 'wing_ack');
+      },
+      captureScreenshot: () => {
+        try {
+          renderer.render(scene, camera);
+          const dataUrl = renderer.domElement.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `skyline-thunder-${Date.now()}.png`;
+          a.click();
+        } catch {
+          // ignore export failure
+        }
+      },
       setTouchInput: (patch: Partial<TouchInputState>) => {
         touchRef.current = { ...touchRef.current, ...patch };
       },
@@ -870,9 +937,21 @@ export function FlightViewport({
         physics.cycleFlaps(-1);
         audio.playGearClick();
       }
-      if ((code === 'BracketRight' || code === 'KeyX') && simRef.current.playMode === 'air') {
+      if (code === 'BracketRight' && simRef.current.playMode === 'air') {
         physics.cycleFlaps(1);
         audio.playGearClick();
+      }
+      if (code === 'KeyX' && phaseRef.current === 'flying' && !simRef.current.paused) {
+        actions.deployFlares();
+      }
+      if (code === 'Digit1' && phaseRef.current === 'flying' && !simRef.current.paused) {
+        actions.setWingmanOrder('follow');
+      }
+      if (code === 'Digit2' && phaseRef.current === 'flying' && !simRef.current.paused) {
+        actions.setWingmanOrder('attack');
+      }
+      if (code === 'Digit3' && phaseRef.current === 'flying' && !simRef.current.paused) {
+        actions.setWingmanOrder('defend');
       }
       if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
       if (code === 'KeyL') actions.landOrTakeoff();
@@ -974,23 +1053,27 @@ export function FlightViewport({
       lastPtrX = e.clientX;
       lastPtrY = e.clientY;
 
+      const sens = settingsRef.current.mouseSensitivity;
       if (isLocked || isDesktopFootFreeLook) {
         // No drag needed in 1st-person! Just move the mouse to look around smoothly.
-        groundAimYaw -= dx * 0.0034;
-        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.003, -0.85, 0.85);
+        groundAimYaw -= dx * 0.0034 * sens;
+        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.003 * sens * (settingsRef.current.invertPitch ? -1 : 1), -0.85, 0.85);
         return;
       }
 
       const touchBoost = e.pointerType === 'touch' ? 1.35 : 1;
-      if (phaseRef.current === 'crashed') {
+      if (photoModeRef.current) {
+        orbitYaw -= dx * 0.0065 * touchBoost;
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005 * touchBoost, -0.35, 1.3);
+      } else if (phaseRef.current === 'crashed') {
         wreckOrbitYaw -= dx * 0.0068 * touchBoost;
         wreckOrbitPitch = THREE.MathUtils.clamp(wreckOrbitPitch + dy * 0.0052 * touchBoost, 0.06, 1.32);
       } else if (simRef.current.playMode === 'air') {
-        orbitYaw -= dx * 0.006 * touchBoost;
-        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005 * touchBoost, -0.35, 1.25);
+        orbitYaw -= dx * 0.006 * touchBoost * sens;
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005 * touchBoost * sens, -0.35, 1.25);
       } else {
-        groundAimYaw -= dx * 0.0055 * touchBoost;
-        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.0045 * touchBoost, -0.65, 0.78);
+        groundAimYaw -= dx * 0.0055 * touchBoost * sens;
+        groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - dy * 0.0045 * touchBoost * sens, -0.65, 0.78);
       }
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -1102,27 +1185,68 @@ export function FlightViewport({
       }
       lastObservedParachuting = combat.isParachuting;
       aircraftRig.root.visible = !crashHidAircraft && (sim.playMode === 'air' || combat.hasParkedPlane);
+      const curSettings = settingsRef.current;
       audio.setMuted(sim.muted);
+      audio.setVolumeMix({
+        master: curSettings.masterVolume,
+        engines: curSettings.engineVolume,
+        sfx: curSettings.sfxVolume,
+        music: curSettings.musicVolume,
+      });
+
+      // Live graphics preset application (cheap equality guards)
+      const desiredRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, curSettings.pixelRatioScale);
+      if (Math.abs(renderer.getPixelRatio() - desiredRatio) > 0.04) {
+        renderer.setPixelRatio(desiredRatio);
+      }
+      const desiredShadows = !isSoftwareGl && curSettings.shadowsEnabled;
+      if (renderer.shadowMap.enabled !== desiredShadows) {
+        renderer.shadowMap.enabled = desiredShadows;
+      }
+      // Keep camera.far safely beyond the 22000-unit sky dome so it never clips to black
+      if (camera.far < 28000) {
+        camera.far = 28000;
+        camera.updateProjectionMatrix();
+      }
+      cityTraffic.setDensity(isSoftwareGl ? 0 : curSettings.trafficDensity);
+
+      // Unified Gamepad polling (PC & Steam Deck ready)
+      const gp = pollGamepad(curSettings.controllerSensitivity, curSettings.invertPitch);
+      if (gp.connected !== lastGamepadConnected) {
+        lastGamepadConnected = gp.connected;
+        gamepadCbRef.current?.(gp.connected, gp.label);
+      }
+      if (gp.pausePressed && (curPhase === 'flying' || sim.paused)) pauseRef.current();
+      if (gp.cameraPressed && curPhase === 'flying') camCycleRef.current();
+      if (gp.modeCyclePressed && curPhase === 'flying' && !sim.paused) {
+        const order: PlayMode[] = ['air', 'car', 'foot'];
+        const next = order[(order.indexOf(sim.playMode) + 1) % order.length];
+        modeSwitchRef.current(next);
+      }
+      if (gp.flarePressed && curPhase === 'flying' && !sim.paused) actions.deployFlares();
+      if (gp.wingOrder && curPhase === 'flying' && !sim.paused) actions.setWingmanOrder(gp.wingOrder);
+      if (gp.gearPressed && curPhase === 'flying' && sim.playMode === 'air') actions.toggleGear();
+      if (gp.healPressed && curPhase === 'flying' && !sim.paused) bandageCbRef.current?.();
 
       const isActive = curPhase === 'flying' && !sim.paused;
 
       const touch = touchRef.current;
 
-      // Weapon fire inputs (keyboard / mouse / touch buttons)
+      // Weapon fire inputs (keyboard / mouse / touch / gamepad)
       const isFootMode = sim.playMode === 'foot';
       if (!isActive || !isFootMode || combat.isParachuting) {
         adsToggled = false;
       }
-      const adsActive = isActive && isFootMode && (adsToggled || touch.ads);
+      const adsActive = isActive && isFootMode && (adsToggled || touch.ads || gp.adsHeld);
       const firePrimary =
-        isActive && !commercialModeActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary);
-      // In MW3 Foot mode, Right-Click is ADS! Use V/Q/Mobile RPG button for RPG.
+        isActive && !commercialModeActive && (keys.has('KeyF') || pointerPrimaryDown || touch.firePrimary || (isFootMode ? gp.fireHeld : gp.fireHeld));
+      // In MW3 Foot mode, Right-Click is ADS! Use V/Q/Mobile RPG button or LB for RPG/Missile.
       const fireSecondary =
         isActive &&
         !commercialModeActive &&
         (isFootMode
-          ? keys.has('KeyV') || touch.fireSecondary
-          : keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary);
+          ? keys.has('KeyV') || touch.fireSecondary || gp.missilePressed
+          : keys.has('KeyV') || pointerSecondaryDown || touch.fireSecondary || gp.missilePressed);
 
       // Flight physics when in Air mode
       let pitch = 0;
@@ -1138,10 +1262,15 @@ export function FlightViewport({
         if (keys.has('KeyD') || keys.has('ArrowRight')) roll += 1;
         if (Math.abs(touch.moveY) > 0.08) pitch -= touch.moveY;
         if (Math.abs(touch.moveX) > 0.08) roll += touch.moveX;
+        if (Math.abs(gp.leftY) > 0.01) pitch += gp.leftY;
+        if (Math.abs(gp.leftX) > 0.01) roll += gp.leftX;
         if (keys.has('KeyQ')) yaw -= 1;
         if (keys.has('KeyE')) yaw += 1;
         if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyR') || touch.throttleUp) throttleDelta += 1;
         if (keys.has('ControlLeft') || keys.has('ControlRight') || touch.throttleDown) throttleDelta -= 1;
+        if (gp.throttleUp > 0.15) throttleDelta += gp.throttleUp;
+        if (gp.throttleDown > 0.15) throttleDelta -= gp.throttleDown;
+        if (curSettings.invertPitch) pitch = -pitch;
 
         pitch = THREE.MathUtils.clamp(pitch, -1, 1);
         roll = THREE.MathUtils.clamp(roll, -1, 1);
@@ -1182,23 +1311,25 @@ export function FlightViewport({
         }
       }
 
-      // Ground Car / Soldier inputs (merged with mobile joystick)
+      // Ground Car / Soldier inputs (merged with mobile joystick + gamepad)
       const kbForward =
         (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
         (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
       const kbStrafe =
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      const gForward = THREE.MathUtils.clamp(kbForward + (Math.abs(touch.moveY) > 0.08 ? touch.moveY : 0), -1, 1);
-      const gStrafe = THREE.MathUtils.clamp(kbStrafe + (Math.abs(touch.moveX) > 0.08 ? touch.moveX : 0), -1, 1);
+      const gForward = THREE.MathUtils.clamp(kbForward + (Math.abs(touch.moveY) > 0.08 ? touch.moveY : 0) - gp.leftY, -1, 1);
+      const gStrafe = THREE.MathUtils.clamp(kbStrafe + (Math.abs(touch.moveX) > 0.08 ? touch.moveX : 0) + gp.leftX, -1, 1);
       const gSprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost;
-      const gJump = keys.has('Space') || touch.action;
+      const gJump = keys.has('Space') || touch.action || gp.jumpPressed;
 
-      // Allow Q/E to rotate turret/aim smoothly without dragging
+      // Allow Q/E or Right Stick to rotate turret/aim smoothly without dragging
       if (sim.playMode !== 'air') {
         if (keys.has('KeyQ')) groundAimYaw += 1.9 * dt;
         if (keys.has('KeyE')) groundAimYaw -= 1.9 * dt;
-        if (sim.playMode === 'car' && !isDragging) {
+        if (Math.abs(gp.rightX) > 0.01) groundAimYaw -= gp.rightX * 2.4 * dt;
+        if (Math.abs(gp.rightY) > 0.01) groundAimPitch = THREE.MathUtils.clamp(groundAimPitch - gp.rightY * 1.8 * dt, -0.75, 0.78);
+        if (sim.playMode === 'car' && !isDragging && Math.abs(gp.rightX) < 0.01) {
           // Gently keep turret facing car forward when driving
           const diff = ((combat.carYaw - groundAimYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
           groundAimYaw += diff * (1 - Math.exp(-2.6 * dt));
@@ -1225,6 +1356,9 @@ export function FlightViewport({
         physics.waypointsPassed,
         sim.waypointsEnabled && curPhase === 'flying' && sim.playMode === 'air'
       );
+      if (!sim.paused) {
+        cityTraffic.update(dt, atmosphere.isNight);
+      }
 
       aircraftRig.updateVisuals({
         dt,
@@ -1535,11 +1669,22 @@ export function FlightViewport({
           }
         }
       }
-      if (combatStep.events.explosion) audio.playExplosion(combatStep.events.explosionNear);
-      if (combatStep.events.hitConfirmed) audio.playHitTick();
+      if (combatStep.events.explosion) {
+        audio.playExplosion(combatStep.events.explosionNear);
+        if (combatStep.events.explosionNear) triggerGamepadRumble(curSettings.rumbleEnabled, 0.55, 0.4, 180);
+      }
+      if (combatStep.events.hitConfirmed) {
+        audio.playHitTick();
+        triggerGamepadRumble(curSettings.rumbleEnabled, 0.15, 0.3, 60);
+      }
+      if (combatStep.events.playerHit) {
+        audio.playIncomingHit();
+        triggerGamepadRumble(curSettings.rumbleEnabled, 0.7, 0.5, 170);
+      }
       if (combatStep.events.sectorCaptured) audio.playSectorCapture();
       if (combatStep.events.baseCaptures.length > 0) {
         for (const bc of combatStep.events.baseCaptures) {
+          radioCbRef.current?.('COMMAND', `${bc.code} ${bc.name} secured! +${bc.rewardCredits} CR`, 'high', `cap_${bc.code}`);
           baseCapCbRef.current(bc);
         }
       } else if (combatStep.events.allyBaseCaptured) {
@@ -1547,8 +1692,12 @@ export function FlightViewport({
       }
       if (combatStep.events.killEvents.length > 0) {
         for (const ke of combatStep.events.killEvents) {
-          if (ke.isBoss) audio.playBossKill();
-          else if (ke.streak >= 2) audio.playKillStreak(ke.streak);
+          if (ke.isBoss) {
+            audio.playBossKill();
+            radioCbRef.current?.('COMMAND', 'Hostile ace confirmed splashed! Great flying.', 'high', 'boss_down');
+          } else if (ke.streak >= 2) {
+            audio.playKillStreak(ke.streak);
+          }
         }
         killCbRef.current(combatStep.events.killEvents);
       }
@@ -1556,14 +1705,30 @@ export function FlightViewport({
         audio.playMedalChime();
         lootCbRef.current?.(combatStep.events.lootPickups);
       }
+      // RWR missile lock audio & radio warning
+      const missileWarn = combatStep.telemetry.missileWarning;
+      audio.playRwrLockTick(dt, isActive && missileWarn.active && !exploreModeActive, missileWarn.distM < 320 ? 0.9 : 0.45);
+      if (isActive && missileWarn.active && !exploreModeActive) {
+        radioCbRef.current?.('RWR', `Incoming missile lock at ${missileWarn.distM}m — pop flares [X]!`, 'critical', 'rwr_lock');
+      }
+      // Adaptive music pulse intensity
+      const musicIntensity = exploreModeActive || commercialModeActive
+        ? 0.15
+        : missileWarn.active
+          ? 0.95
+          : combatStep.telemetry.activeBoss && combatStep.telemetry.activeBoss.distM < 1300
+            ? 0.85
+            : 0.52;
+      audio.updateAdaptiveMusic(dt, isActive, musicIntensity);
+
       if (crashShakePending > 0) {
         shakeAmount = Math.max(shakeAmount, crashShakePending);
         crashShakePending = 0;
       }
-      if (combatStep.events.shakeImpulse > 0) {
+      if (combatStep.events.shakeImpulse > 0 && curSettings.screenShake) {
         shakeAmount = Math.min(2.2, shakeAmount + combatStep.events.shakeImpulse);
       }
-      if (shakeAmount > 0.008 && (isActive || curPhase === 'crashed')) {
+      if (shakeAmount > 0.008 && curSettings.screenShake && (isActive || curPhase === 'crashed')) {
         const s = shakeAmount * (curPhase === 'crashed' ? 1.15 : 0.55);
         camera.position.x += (Math.random() - 0.5) * s;
         camera.position.y += (Math.random() - 0.5) * s;
@@ -1571,6 +1736,23 @@ export function FlightViewport({
         shakeAmount *= Math.pow(curPhase === 'crashed' ? 0.91 : 0.86, dt * 60);
       } else {
         shakeAmount = 0;
+      }
+
+      // Live Photo Mode free orbit camera while paused
+      if (photoModeRef.current) {
+        const focus = combat.getPlayerPosition(physics.position);
+        const dist = (sim.playMode === 'foot' ? 10 : 28) * orbitDistScale;
+        camera.position.set(
+          focus.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * dist,
+          Math.max(getSolidSurfaceHeight(focus.x, focus.z, true) + 1.4, focus.y + 3.5 + Math.sin(orbitPitch) * dist),
+          focus.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * dist
+        );
+        camera.up.set(0, 1, 0);
+        camera.lookAt(focus.x, focus.y + 1.8, focus.z);
+        if (Math.abs(camera.fov - photoFovRef.current) > 0.15) {
+          camera.fov = photoFovRef.current;
+          camera.updateProjectionMatrix();
+        }
       }
       if (combatStep.events.playerDied && isActive) {
         const pPos = combat.getPlayerPosition(physics.position);
@@ -1717,6 +1899,7 @@ export function FlightViewport({
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       atmosphere.dispose();
       world.dispose();
+      cityTraffic.dispose();
       combat.dispose();
       crashFx.dispose();
       enemyCrashPool.dispose();

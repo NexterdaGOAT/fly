@@ -440,6 +440,15 @@ export interface CombatTelemetry {
   lootCrateBlips: Array<{ x: number; z: number; isJackpot: boolean }>;
   planeFuel: number;
   tankFuel: number;
+  wingmanOrder: 'follow' | 'attack' | 'defend';
+  flaresReady: boolean;
+  flareCooldownPct: number;
+  missileWarning: { active: boolean; count: number; bearingDeg: number; distM: number };
+  hitFromAngleDeg: number | null;
+  hitKillFlash: number;
+  activeBoss: { name: string; hpPct: number; distM: number } | null;
+  shotsFired: number;
+  shotsHit: number;
 }
 
 export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
@@ -515,4 +524,13 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   lootCrateBlips: [],
   planeFuel: 100,
   tankFuel: 100,
+  wingmanOrder: 'follow',
+  flaresReady: true,
+  flareCooldownPct: 0,
+  missileWarning: { active: false, count: 0, bearingDeg: 0, distM: 0 },
+  hitFromAngleDeg: null,
+  hitKillFlash: 0,
+  activeBoss: null,
+  shotsFired: 0,
+  shotsHit: 0,
 };

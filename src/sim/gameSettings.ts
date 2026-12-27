@@ -1,0 +1,157 @@
+import type { ContinentId } from './continents';
+
+export type GraphicsPreset = 'low' | 'balanced' | 'high' | 'ultra';
+export type ViewDistanceMode = 'short' | 'medium' | 'far';
+
+export interface GameSettings {
+  graphicsPreset: GraphicsPreset;
+  pixelRatioScale: number; // 0.75..1.5
+  shadowsEnabled: boolean;
+  trafficDensity: number; // 0 | 0.5 | 1
+  viewDistance: ViewDistanceMode;
+  fov: number; // 58..88
+  mouseSensitivity: number; // 0.4..2.0
+  controllerSensitivity: number; // 0.4..2.0
+  invertPitch: boolean;
+  screenShake: boolean;
+  rumbleEnabled: boolean;
+  showBriefings: boolean;
+  masterVolume: number; // 0..1
+  engineVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  musicVolume: number; // 0..1
+}
+
+export const GRAPHICS_PRESET_DEFAULTS: Record<
+  GraphicsPreset,
+  Pick<GameSettings, 'pixelRatioScale' | 'shadowsEnabled' | 'trafficDensity' | 'viewDistance'>
+> = {
+  low: { pixelRatioScale: 0.85, shadowsEnabled: false, trafficDensity: 0, viewDistance: 'short' },
+  balanced: { pixelRatioScale: 1.0, shadowsEnabled: true, trafficDensity: 0.5, viewDistance: 'medium' },
+  high: { pixelRatioScale: 1.25, shadowsEnabled: true, trafficDensity: 1, viewDistance: 'far' },
+  ultra: { pixelRatioScale: 1.5, shadowsEnabled: true, trafficDensity: 1, viewDistance: 'far' },
+};
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  graphicsPreset: 'balanced',
+  pixelRatioScale: 1.0,
+  shadowsEnabled: true,
+  trafficDensity: 0.5,
+  viewDistance: 'medium',
+  fov: 68,
+  mouseSensitivity: 1.0,
+  controllerSensitivity: 1.0,
+  invertPitch: false,
+  screenShake: true,
+  rumbleEnabled: true,
+  showBriefings: true,
+  masterVolume: 0.78,
+  engineVolume: 0.75,
+  sfxVolume: 0.9,
+  musicVolume: 0.55,
+};
+
+const SETTINGS_STORAGE_KEY = 'skyline_settings_v1';
+
+export function loadGameSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GAME_SETTINGS };
+    const p = JSON.parse(raw) as Partial<GameSettings> | null;
+    if (!p || typeof p !== 'object') return { ...DEFAULT_GAME_SETTINGS };
+    const preset: GraphicsPreset =
+      p.graphicsPreset === 'low' || p.graphicsPreset === 'balanced' || p.graphicsPreset === 'high' || p.graphicsPreset === 'ultra'
+        ? p.graphicsPreset
+        : DEFAULT_GAME_SETTINGS.graphicsPreset;
+    const viewDistance: ViewDistanceMode =
+      p.viewDistance === 'short' || p.viewDistance === 'medium' || p.viewDistance === 'far'
+        ? p.viewDistance
+        : DEFAULT_GAME_SETTINGS.viewDistance;
+    const clamp = (v: unknown, min: number, max: number, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+    return {
+      graphicsPreset: preset,
+      pixelRatioScale: clamp(p.pixelRatioScale, 0.75, 1.5, DEFAULT_GAME_SETTINGS.pixelRatioScale),
+      shadowsEnabled: typeof p.shadowsEnabled === 'boolean' ? p.shadowsEnabled : DEFAULT_GAME_SETTINGS.shadowsEnabled,
+      trafficDensity: clamp(p.trafficDensity, 0, 1, DEFAULT_GAME_SETTINGS.trafficDensity),
+      viewDistance,
+      fov: clamp(p.fov, 58, 88, DEFAULT_GAME_SETTINGS.fov),
+      mouseSensitivity: clamp(p.mouseSensitivity, 0.4, 2.0, DEFAULT_GAME_SETTINGS.mouseSensitivity),
+      controllerSensitivity: clamp(p.controllerSensitivity, 0.4, 2.0, DEFAULT_GAME_SETTINGS.controllerSensitivity),
+      invertPitch: typeof p.invertPitch === 'boolean' ? p.invertPitch : DEFAULT_GAME_SETTINGS.invertPitch,
+      screenShake: typeof p.screenShake === 'boolean' ? p.screenShake : DEFAULT_GAME_SETTINGS.screenShake,
+      rumbleEnabled: typeof p.rumbleEnabled === 'boolean' ? p.rumbleEnabled : DEFAULT_GAME_SETTINGS.rumbleEnabled,
+      showBriefings: typeof p.showBriefings === 'boolean' ? p.showBriefings : DEFAULT_GAME_SETTINGS.showBriefings,
+      masterVolume: clamp(p.masterVolume, 0, 1, DEFAULT_GAME_SETTINGS.masterVolume),
+      engineVolume: clamp(p.engineVolume, 0, 1, DEFAULT_GAME_SETTINGS.engineVolume),
+      sfxVolume: clamp(p.sfxVolume, 0, 1, DEFAULT_GAME_SETTINGS.sfxVolume),
+      musicVolume: clamp(p.musicVolume, 0, 1, DEFAULT_GAME_SETTINGS.musicVolume),
+    };
+  } catch {
+    return { ...DEFAULT_GAME_SETTINGS };
+  }
+}
+
+export function saveGameSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface BossAceProfile {
+  callsign: string;
+  title: string;
+  squad: string;
+  briefing: string;
+}
+
+export const CONTINENT_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
+  north_america: {
+    callsign: 'VIPER-1',
+    title: 'Iron Horizon Lead',
+    squad: 'Redwood Intercept Wing',
+    briefing: 'Break the coastal AA ring and secure downtown skies before Viper-1 scrambles over the ridge.',
+  },
+  south_america: {
+    callsign: 'CONDOR-09',
+    title: 'Andean Striker',
+    squad: 'Emerald Canopy Group',
+    briefing: 'High-altitude turbulence favors agile jets. Push through river valleys and neutralize Condor-09.',
+  },
+  europe: {
+    callsign: 'FALKE-7',
+    title: 'Alpine Duelist',
+    squad: 'White Peak Squadron',
+    briefing: 'Dense urban blocks and fortified mountain citadels demand tight armor-air coordination.',
+  },
+  africa: {
+    callsign: 'MIRAGE-X',
+    title: 'Dune Sovereign',
+    squad: 'Solar Lance Command',
+    briefing: 'Clear mainland strongholds first, then launch amphibious strikes across the offshore island chain.',
+  },
+  asia: {
+    callsign: 'KAZE-ZERO',
+    title: 'Typhoon Ace',
+    squad: 'Crimson Lotus Wing',
+    briefing: 'Expect layered island radar networks and fast interceptors. Use flares liberally on approach.',
+  },
+  oceania: {
+    callsign: 'RIFT-4',
+    title: 'Reef Phantom',
+    squad: 'Coral Bastion Patrol',
+    briefing: 'Long ocean crossings separate each fortified atoll. Refuel at captured strips before pushing deep.',
+  },
+  antarctica: {
+    callsign: 'FROST-OMEGA',
+    title: 'Polar Warden',
+    squad: 'Glacier Zero Directorate',
+    briefing: 'The final theater. Low visibility and relentless boss sorties guard the ice-shelf fortress.',
+  },
+};
+
+export function getBossAceProfile(continentId: string): BossAceProfile {
+  return CONTINENT_BOSS_ACES[continentId as ContinentId] || CONTINENT_BOSS_ACES.north_america;
+}

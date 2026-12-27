@@ -360,6 +360,11 @@ export function createAtmosphereSystem(scene: THREE.Scene, isSoftwareGl: boolean
     }
 
     horizonColor.copy(_tempHorizon);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.copy(_tempHorizon);
+    } else {
+      scene.background = _tempHorizon.clone();
+    }
 
     // Update Sky Dome uniforms & center on aircraft
     skyMesh.position.copy(aircraftPos);

@@ -7,7 +7,14 @@ import { MenuOverlay } from './components/MenuOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { ArmoryModal, type HQTab } from './components/ArmoryModal';
 import { AccountModal } from './components/AccountModal';
+import { PauseSettingsModal } from './components/PauseSettingsModal';
+import { SortieBriefingModal } from './components/SortieBriefingModal';
+import { DebriefModal } from './components/DebriefModal';
+import { AchievementsModal } from './components/AchievementsModal';
+import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
+import { getBossAceProfile, loadGameSettings, saveGameSettings, type GameSettings } from './sim/gameSettings';
+import { RadioCommsManager, type RadioMessage } from './sim/radioComms';
 import {
   createLocalAccount,
   getActiveLocalUser,
@@ -445,6 +452,56 @@ export default function App() {
   const bannerTimerRef = useRef<number | null>(null);
   const battleModesKilledRef = useRef<Set<PlayMode>>(new Set());
 
+  // Steam-readiness state: settings, radio comms, briefing, achievements, photo mode, gamepad
+  const [gameSettings, setGameSettings] = useState<GameSettings>(() => loadGameSettings());
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [photoMode, setPhotoMode] = useState(false);
+  const [photoFov, setPhotoFov] = useState(60);
+  const [gamepadConnected, setGamepadConnected] = useState(false);
+  const [gamepadLabel, setGamepadLabel] = useState('');
+  const radioManagerRef = useRef<RadioCommsManager>(new RadioCommsManager());
+  const [radioMessage, setRadioMessage] = useState<RadioMessage | null>(null);
+  const sortieStartRef = useRef<number>(Date.now());
+  const sortieStatsRef = useRef({
+    airKills: 0,
+    carKills: 0,
+    footKills: 0,
+    bestStreak: 0,
+    bossDowned: false,
+    xpStart: 0,
+    creditsStart: 0,
+    medalsStart: [] as string[],
+  });
+
+  useEffect(() => {
+    saveGameSettings(gameSettings);
+  }, [gameSettings]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = radioManagerRef.current.update(0.18);
+      setRadioMessage(next ? { ...next } : null);
+    }, 180);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const handleRadioEvent = useCallback(
+    (speaker: 'COMMAND' | 'WING 1' | 'AWACS' | 'RWR', text: string, priority: 'low' | 'medium' | 'high' | 'critical', key: string) => {
+      const pushed = radioManagerRef.current.push(speaker, text, priority, key, priority === 'critical' ? 6 : 9, 3.6);
+      if (pushed) {
+        const cur = radioManagerRef.current.update(0);
+        if (cur) setRadioMessage({ ...cur });
+      }
+    },
+    []
+  );
+
+  const handleGamepadStatus = useCallback((connected: boolean, label: string) => {
+    setGamepadConnected(connected);
+    setGamepadLabel(label);
+  }, []);
+
   const showCareerBanner = useCallback((msg: string) => {
     setCareerBanner(msg);
     if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
@@ -716,6 +773,11 @@ export default function App() {
       const rewardMult = CONTINENT_MAP[activeContinentRef.current]?.aiProfile.rewardMult ?? 1;
       for (const ke of events) {
         battleModesKilledRef.current.add(ke.mode);
+        if (ke.mode === 'air') sortieStatsRef.current.airKills++;
+        else if (ke.mode === 'car') sortieStatsRef.current.carKills++;
+        else sortieStatsRef.current.footKills++;
+        if (ke.streak > sortieStatsRef.current.bestStreak) sortieStatsRef.current.bestStreak = ke.streak;
+        if (ke.isBoss) sortieStatsRef.current.bossDowned = true;
       }
       setCampaign((prev) => ({ ...prev, totalKills: prev.totalKills + events.length }));
       applyCareerUpdate((prev) => {
@@ -1427,7 +1489,7 @@ export default function App() {
     [phase, exploreMode, combat.battleResult, combat.inSecuredBase, showCareerBanner]
   );
 
-  const handleStart = useCallback(() => {
+  const launchSortieNow = useCallback(() => {
     actionsRef.current?.unlockAudio();
     const savedCampaign = campaignRef.current;
     const def = CONTINENT_MAP[savedCampaign.activeContinent];
@@ -1446,6 +1508,19 @@ export default function App() {
     setCommercialPendingSwitch(null);
     setCommercialMode(false);
     setExploreMode(false);
+    setBriefingOpen(false);
+    setPhotoMode(false);
+    sortieStartRef.current = Date.now();
+    sortieStatsRef.current = {
+      airKills: 0,
+      carKills: 0,
+      footKills: 0,
+      bestStreak: 0,
+      bossDowned: false,
+      xpStart: careerRef.current.xp,
+      creditsStart: careerRef.current.credits,
+      medalsStart: [...careerRef.current.medals],
+    };
     setCampaign((prev) => ({
       ...prev,
       exploreMode: false,
@@ -1472,7 +1547,19 @@ export default function App() {
     setCrashReason(null);
     victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');
     setPhase('flying');
-  }, [simState.playMode]);
+    radioManagerRef.current.clear();
+    const ace = getBossAceProfile(def.id);
+    handleRadioEvent('COMMAND', `Cleared hot over ${def.name}. Priority ace: ${ace.callsign}.`, 'high', 'sortie_start');
+  }, [simState.playMode, handleRadioEvent]);
+
+  const handleStart = useCallback(() => {
+    actionsRef.current?.unlockAudio();
+    if (gameSettings.showBriefings) {
+      setBriefingOpen(true);
+      return;
+    }
+    launchSortieNow();
+  }, [gameSettings.showBriefings, launchSortieNow]);
 
   const handleStartCommercialOnContinent = useCallback(
     (targetContinentId: ContinentId) => {
@@ -1680,6 +1767,9 @@ export default function App() {
         simState={simState}
         phase={phase}
         initialSpawn={selectedSpawn}
+        settings={gameSettings}
+        photoMode={photoMode}
+        photoFov={photoFov}
         onTelemetry={handleTelemetry}
         onCombatTelemetry={handleCombatTelemetry}
         onAllyBaseCaptured={handleAllyBaseCaptured}
@@ -1694,6 +1784,8 @@ export default function App() {
         onToggleMute={handleToggleMute}
         onLandmarkDiscovered={handleLandmarkDiscovered}
         onCommercialArrival={handleCommercialArrival}
+        onGamepadStatus={handleGamepadStatus}
+        onRadioEvent={handleRadioEvent}
         onActionsReady={handleActionsReady}
       />
 
@@ -1712,6 +1804,7 @@ export default function App() {
           warTier={career.warTier}
           onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenArmory={(tab) => handleOpenArmoryTab(tab || 'planes')}
+          onOpenAchievements={() => setAchievementsOpen(true)}
           onSelectOwnedPlane={handleSelectOrBuyPlane}
           onSelectMode={(mode) => {
             setSimState((prev) => ({ ...prev, playMode: mode }));
@@ -1740,7 +1833,7 @@ export default function App() {
             telemetry={telemetry}
             combat={combat}
             aircraftId={simState.aircraft}
-            visible={simState.hudVisible}
+            visible={simState.hudVisible && !photoMode}
             mapVisible={simState.mapVisible}
             waypointsEnabled={simState.waypointsEnabled}
             careerBanner={careerBanner}
@@ -1750,6 +1843,9 @@ export default function App() {
             onToggleAutopilot={() => actionsRef.current?.toggleAutopilot()}
             onUseBandage={handleUseBandage}
             onLandOrTakeoff={() => actionsRef.current?.landOrTakeoff()}
+            radioMessage={radioMessage}
+            onDeployFlares={() => actionsRef.current?.deployFlares()}
+            onSetWingmanOrder={(ord) => actionsRef.current?.setWingmanOrder(ord)}
             commercial={
               commercialMode
                 ? {
@@ -1979,71 +2075,41 @@ export default function App() {
           )}
 
           {combat.battleResult && !worldMapOpen && !armoryOpen && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/58 p-4">
-              <div
-                className={`rounded-xl border px-8 py-6 text-center max-w-md shadow-2xl ${
-                  combat.battleResult === 'victory' ? 'border-sky-400/60' : 'border-red-400/60'
-                }`}
-                style={{ background: 'rgba(10, 18, 28, 0.96)' }}
-              >
-                <h2 className="font-display text-3xl font-bold text-white">
-                  {worldDominated && combat.battleResult === 'victory'
-                    ? 'World Dominated!'
-                    : combat.battleResult === 'victory'
-                      ? `${activeDef.name} Secured`
-                      : 'Theater Lost'}
-                </h2>
-                <p className="text-sm text-slate-300 mt-2">
-                  {worldDominated && combat.battleResult === 'victory'
-                    ? `All 7 continents secured on War Tier ${career.warTier}.`
-                    : `${campaign.conquered.length}/7 Continents · ${combat.kills} KO · ${rankLabel}`}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
-                  {worldDominated && combat.battleResult === 'victory' ? (
-                    <button
-                      type="button"
-                      onClick={handleStartNextWarTier}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm cursor-pointer"
-                    >
-                      <Award className="w-4 h-4" />
-                      Start War Tier {career.warTier + 1}
-                    </button>
-                  ) : combat.battleResult === 'victory' && nextUnconquered ? (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectContinent(nextUnconquered.id)}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                    >
-                      <Globe className="w-4 h-4" />
-                      Invade {nextUnconquered.name}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleResetBattle}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      Retry Battle
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setArmoryOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-amber-400/40 text-amber-200 hover:text-white text-sm cursor-pointer"
-                  >
-                    Command HQ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorldMapOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/20 text-slate-200 hover:text-white text-sm cursor-pointer"
-                  >
-                    World Map
-                  </button>
-                </div>
-              </div>
-            </div>
+            <DebriefModal
+              summary={{
+                result: combat.battleResult,
+                continentName: activeDef.name,
+                durationSec: (Date.now() - sortieStartRef.current) / 1000,
+                kills: combat.kills,
+                airKills: sortieStatsRef.current.airKills,
+                carKills: sortieStatsRef.current.carKills,
+                footKills: sortieStatsRef.current.footKills,
+                shotsFired: combat.shotsFired,
+                shotsHit: combat.shotsHit,
+                bestStreak: Math.max(sortieStatsRef.current.bestStreak, combat.streakCount),
+                basesHeld: combat.basesHeld,
+                totalBases: combat.totalBases,
+                creditsEarned: Math.max(0, career.credits - sortieStatsRef.current.creditsStart),
+                xpEarned: Math.max(0, career.xp - sortieStatsRef.current.xpStart),
+                newMedals: career.medals
+                  .filter((id) => !sortieStatsRef.current.medalsStart.includes(id))
+                  .map((id) => MEDAL_DEFS.find((m) => m.id === id)?.name || id),
+                bossAceDefeated: sortieStatsRef.current.bossDowned,
+                bossCallsign: getBossAceProfile(activeDef.id).callsign,
+                hasNextTheater: Boolean(nextUnconquered || worldDominated),
+              }}
+              rank={getRankInfo(career.xp)}
+              onNextTheater={() => {
+                if (worldDominated) handleStartNextWarTier();
+                else if (nextUnconquered) handleSelectContinent(nextUnconquered.id);
+              }}
+              onRetry={handleResetBattle}
+              onOpenHangar={() => setArmoryOpen(true)}
+              onMainMenu={() => {
+                setSimState((prev) => ({ ...prev, paused: false }));
+                setPhase('menu');
+              }}
+            />
           )}
 
           {commercialPendingSwitch && !worldMapOpen && !armoryOpen && (
@@ -2115,65 +2181,60 @@ export default function App() {
             </div>
           )}
 
-          {simState.paused && !commercialPendingSwitch && !combat.battleResult && !worldMapOpen && !armoryOpen && (
-            <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/45">
-              <div
-                className="rounded-xl border border-white/15 px-8 py-6 text-center shadow-2xl"
-                style={{ background: 'rgba(10, 18, 28, 0.94)' }}
-              >
-                <h2 className="font-display text-2xl font-bold text-white">Battle paused</h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  {activeDef.name} · War Tier {career.warTier} · {combat.kills} KO · {rankLabel}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
-                  <button
-                    type="button"
-                    onClick={() => updateState({ paused: false })}
-                    className="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm cursor-pointer"
-                  >
-                    Resume
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenArmoryTab('supplies')}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border text-sm cursor-pointer ${
-                      canOpenShop
-                        ? 'border-amber-400/40 text-amber-200 hover:text-white'
-                        : 'border-white/15 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {!canOpenShop && <Lock className="w-3.5 h-3.5" />}
-                    <span>{canOpenShop ? 'Shop & HQ' : 'Shop (Base Req.)'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorldMapOpen(true)}
-                    className="px-4 py-2 rounded-lg border border-sky-400/40 text-sky-200 hover:text-white text-sm cursor-pointer"
-                  >
-                    World Map
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSimState((prev) => ({ ...prev, paused: false }));
-                      setPhase('menu');
-                    }}
-                    className="px-4 py-2 rounded-lg border border-white/15 text-slate-200 hover:text-white text-sm cursor-pointer"
-                  >
-                    Main Menu
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetBattle}
-                    className="px-4 py-2 rounded-lg border border-white/15 text-slate-300 hover:text-white text-sm cursor-pointer"
-                  >
-                    Restart
-                  </button>
-                </div>
-              </div>
-            </div>
+          {simState.paused && !photoMode && !commercialPendingSwitch && !combat.battleResult && !worldMapOpen && !armoryOpen && (
+            <PauseSettingsModal
+              settings={gameSettings}
+              gamepadConnected={gamepadConnected}
+              gamepadLabel={gamepadLabel}
+              onChangeSettings={setGameSettings}
+              onResume={() => updateState({ paused: false })}
+              onEnterPhotoMode={() => {
+                setPhotoFov(gameSettings.fov);
+                setPhotoMode(true);
+              }}
+              onRestartSortie={handleResetBattle}
+              onQuitToMenu={() => {
+                setPhotoMode(false);
+                setSimState((prev) => ({ ...prev, paused: false }));
+                setPhase('menu');
+              }}
+            />
+          )}
+
+          {photoMode && (
+            <PhotoModeOverlay
+              fov={photoFov}
+              timeOfDay={simState.timeOfDay}
+              onChangeFov={setPhotoFov}
+              onChangeTime={(h) => setSimState((prev) => ({ ...prev, timeOfDay: h }))}
+              onCaptureScreenshot={() => actionsRef.current?.captureScreenshot()}
+              onExit={() => setPhotoMode(false)}
+            />
           )}
         </>
+      )}
+
+      {briefingOpen && (
+        <SortieBriefingModal
+          continentId={activeDef.id}
+          continentName={activeDef.name}
+          warTier={career.warTier}
+          enemyBasesRemaining={combat.enemyBasesRemaining}
+          skipFutureBriefings={!gameSettings.showBriefings}
+          onToggleSkipBriefings={(skip) =>
+            setGameSettings((prev) => ({ ...prev, showBriefings: !skip }))
+          }
+          onLaunch={launchSortieNow}
+          onCancel={() => setBriefingOpen(false)}
+        />
+      )}
+
+      {achievementsOpen && (
+        <AchievementsModal
+          career={career}
+          conqueredCount={campaign.conquered.length}
+          onClose={() => setAchievementsOpen(false)}
+        />
       )}
 
       {worldMapOpen && (

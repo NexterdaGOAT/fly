@@ -1,4 +1,4 @@
-import { Award, Car, Compass, Globe, Lock, Plane, Sun, User } from 'lucide-react';
+import { Award, Car, Compass, Globe, Lock, Plane, Sun, Trophy, User } from 'lucide-react';
 import {
   WEATHER_PRESETS,
   type SpawnId,
@@ -21,6 +21,7 @@ interface MenuOverlayProps {
   warTier: number;
   onOpenWorldMap: () => void;
   onOpenArmory: (tab?: 'planes' | 'vehicles' | 'weapons' | 'duties') => void;
+  onOpenAchievements?: () => void;
   onSelectOwnedPlane: (planeId: string) => void;
   onSelectMode: (mode: PlayMode) => void;
   onSelectSpawn: (id: SpawnId) => void;
@@ -57,6 +58,7 @@ export function MenuOverlay({
   warTier,
   onOpenWorldMap,
   onOpenArmory,
+  onOpenAchievements,
   onSelectOwnedPlane,
   onSelectMode,
   onSelectWeather,
@@ -129,6 +131,18 @@ export function MenuOverlay({
             <Award className="w-4 h-4 text-amber-300" />
             <span>Hangar · {credits} CR</span>
           </button>
+          {onOpenAchievements && (
+            <button
+              type="button"
+              onClick={onOpenAchievements}
+              className="flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border border-emerald-400/45 text-emerald-100 hover:bg-emerald-500/20 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+              style={{ background: 'rgba(10, 18, 28, 0.84)' }}
+            >
+              <Trophy className="w-4 h-4 text-emerald-300" />
+              <span className="hidden sm:inline">Achievements</span>
+              <span className="sm:hidden">Medals</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenWorldMap}

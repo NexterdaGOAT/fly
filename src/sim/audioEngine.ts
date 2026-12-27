@@ -10,6 +10,9 @@ import type { AircraftId } from './types';
 export class FlightAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private engineBusGain: GainNode | null = null;
+  private sfxBusGain: GainNode | null = null;
+  private musicBusGain: GainNode | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
@@ -25,6 +28,13 @@ export class FlightAudioEngine {
   private initialized = false;
   private muted = false;
   private stallCooldown = 0;
+  private rwrCooldown = 0;
+  private musicStepTimer = 0;
+  private musicStepIdx = 0;
+  private volMaster = 0.78;
+  private volEngines = 0.75;
+  private volSfx = 0.9;
+  private volMusic = 0.55;
 
   public unlock(): void {
     if (this.initialized) {
@@ -38,8 +48,20 @@ export class FlightAudioEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.28;
+      this.masterGain.gain.value = this.muted ? 0 : this.volMaster * 0.36;
       this.masterGain.connect(this.ctx.destination);
+
+      this.engineBusGain = this.ctx.createGain();
+      this.engineBusGain.gain.value = this.volEngines;
+      this.engineBusGain.connect(this.masterGain);
+
+      this.sfxBusGain = this.ctx.createGain();
+      this.sfxBusGain.gain.value = this.volSfx;
+      this.sfxBusGain.connect(this.masterGain);
+
+      this.musicBusGain = this.ctx.createGain();
+      this.musicBusGain.gain.value = this.volMusic;
+      this.musicBusGain.connect(this.masterGain);
 
       // Shared white noise buffer for jet exhaust + airflow wind + crash explosions
       const bufferSize = this.ctx.sampleRate * 2;
@@ -69,7 +91,7 @@ export class FlightAudioEngine {
       this.engineOsc.connect(engineFilter);
       this.engineOsc2.connect(engineFilter);
       engineFilter.connect(this.engineGain);
-      this.engineGain.connect(this.masterGain);
+      this.engineGain.connect(this.engineBusGain);
       this.engineOsc.start();
       this.engineOsc2.start();
 
@@ -85,7 +107,7 @@ export class FlightAudioEngine {
       this.jetNoiseGain.gain.value = 0.0;
       jetSrc.connect(this.jetNoiseFilter);
       this.jetNoiseFilter.connect(this.jetNoiseGain);
-      this.jetNoiseGain.connect(this.masterGain);
+      this.jetNoiseGain.connect(this.engineBusGain);
       jetSrc.start();
 
       // Rushing wind noise loop
@@ -99,7 +121,7 @@ export class FlightAudioEngine {
       this.windGain.gain.value = 0.0;
       windSrc.connect(this.windFilter);
       this.windFilter.connect(this.windGain);
-      this.windGain.connect(this.masterGain);
+      this.windGain.connect(this.engineBusGain);
       windSrc.start();
 
       this.initialized = true;
@@ -111,8 +133,23 @@ export class FlightAudioEngine {
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.28, this.ctx.currentTime, 0.06);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : this.volMaster * 0.36, this.ctx.currentTime, 0.06);
     }
+  }
+
+  public setVolumeMix(mix: { master: number; engines: number; sfx: number; music: number }): void {
+    this.volMaster = Math.max(0, Math.min(1, mix.master));
+    this.volEngines = Math.max(0, Math.min(1, mix.engines));
+    this.volSfx = Math.max(0, Math.min(1, mix.sfx));
+    this.volMusic = Math.max(0, Math.min(1, mix.music));
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volMaster * 0.36, now, 0.05);
+    }
+    if (this.engineBusGain) this.engineBusGain.gain.setTargetAtTime(this.volEngines, now, 0.05);
+    if (this.sfxBusGain) this.sfxBusGain.gain.setTargetAtTime(this.volSfx, now, 0.05);
+    if (this.musicBusGain) this.musicBusGain.gain.setTargetAtTime(this.volMusic, now, 0.05);
   }
 
   public update(
@@ -439,8 +476,113 @@ export class FlightAudioEngine {
     setTimeout(() => this.playBeep(1174, 0.28, 0.19, 'sine'), 100);
   }
 
+  public playRwrLockTick(dt: number, active: boolean, urgency = 0.5): void {
+    if (!active || !this.ctx || !this.sfxBusGain || this.muted) {
+      this.rwrCooldown = 0;
+      return;
+    }
+    this.rwrCooldown -= dt;
+    if (this.rwrCooldown <= 0) {
+      this.playBeep(urgency > 0.75 ? 1680 : 1240, 0.07, 0.14, 'square');
+      this.rwrCooldown = urgency > 0.75 ? 0.16 : 0.34;
+    }
+  }
+
+  public playFlareDeploy(): void {
+    if (!this.ctx || !this.sfxBusGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1900, now);
+    filter.frequency.exponentialRampToValueAtTime(620, now + 0.38);
+    filter.Q.value = 1.2;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBusGain);
+    src.start(now, Math.random() * 0.5, 0.45);
+    this.playBeep(480, 0.06, 0.12, 'triangle');
+  }
+
+  public playIncomingHit(): void {
+    if (!this.ctx || !this.sfxBusGain || this.muted) return;
+    this.playBeep(92, 0.09, 0.24, 'sawtooth');
+  }
+
+  public playRadioSquelch(highPriority = false): void {
+    if (!this.ctx || !this.sfxBusGain || this.muted) return;
+    this.playBeep(highPriority ? 980 : 740, 0.045, 0.08, 'sine');
+    setTimeout(() => this.playBeep(highPriority ? 1320 : 880, 0.055, 0.07, 'sine'), 50);
+  }
+
+  public playWingmanAck(): void {
+    if (!this.ctx || !this.sfxBusGain || this.muted) return;
+    this.playBeep(660, 0.06, 0.11, 'triangle');
+    setTimeout(() => this.playBeep(880, 0.08, 0.11, 'triangle'), 65);
+  }
+
+  public updateAdaptiveMusic(dt: number, active: boolean, intensity: number): void {
+    if (!active || !this.initialized || !this.ctx || !this.musicBusGain || this.muted || this.volMusic <= 0.01) {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, intensity));
+    const stepInterval = clamped > 0.72 ? 0.24 : clamped > 0.35 ? 0.34 : 0.68;
+    this.musicStepTimer -= dt;
+    if (this.musicStepTimer > 0) return;
+    this.musicStepTimer = stepInterval;
+
+    // D minor tactical aviation ostinato — calm fifths in explore, driving pulse in battle
+    const calmNotes = [146.83, 220.0, 174.61, 220.0];
+    const battleNotes = [73.42, 73.42, 87.31, 73.42, 98.0, 73.42, 110.0, 82.41];
+    const bossNotes = [73.42, 110.0, 73.42, 116.54, 73.42, 130.81, 87.31, 110.0];
+
+    const pattern = clamped > 0.72 ? bossNotes : clamped > 0.35 ? battleNotes : calmNotes;
+    const freq = pattern[this.musicStepIdx % pattern.length];
+    this.musicStepIdx++;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = clamped > 0.35 ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(clamped > 0.72 ? 520 : clamped > 0.35 ? 360 : 280, now);
+
+    const peakVol = clamped > 0.72 ? 0.14 : clamped > 0.35 ? 0.095 : 0.055;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peakVol, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + stepInterval * 0.92);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBusGain);
+    osc.start(now);
+    osc.stop(now + stepInterval);
+
+    // Subtle high shimmer every 4th beat on boss intensity
+    if (clamped > 0.72 && this.musicStepIdx % 4 === 0) {
+      const lead = this.ctx.createOscillator();
+      const lGain = this.ctx.createGain();
+      lead.type = 'sine';
+      lead.frequency.setValueAtTime(freq * 4, now);
+      lGain.gain.setValueAtTime(0.001, now);
+      lGain.gain.linearRampToValueAtTime(0.045, now + 0.03);
+      lGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      lead.connect(lGain);
+      lGain.connect(this.musicBusGain);
+      lead.start(now);
+      lead.stop(now + 0.34);
+    }
+  }
+
   private playBeep(freq: number, dur: number, vol: number, type: OscillatorType): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.sfxBusGain) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = type;
@@ -448,7 +590,7 @@ export class FlightAudioEngine {
     gain.gain.setValueAtTime(vol, this.ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxBusGain);
     osc.start();
     osc.stop(this.ctx.currentTime + dur);
   }
