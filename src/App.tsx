@@ -185,6 +185,7 @@ function loadCampaign(): CampaignState {
                 kills: typeof entry.kills === 'number' && Number.isFinite(entry.kills) ? entry.kills : 0,
                 battleResult:
                   entry.battleResult === 'victory' || entry.battleResult === 'defeat' ? entry.battleResult : null,
+                bossDefeated: Boolean(entry.bossDefeated || entry.battleResult === 'victory'),
               };
             }
           }
@@ -2173,7 +2174,7 @@ export default function App() {
                 newMedals: career.medals
                   .filter((id) => !sortieStatsRef.current.medalsStart.includes(id))
                   .map((id) => MEDAL_DEFS.find((m) => m.id === id)?.name || id),
-                bossAceDefeated: sortieStatsRef.current.bossDowned,
+                bossAceDefeated: combat.bossDefeated || sortieStatsRef.current.bossDowned,
                 bossCallsign: getBossAceProfile(activeDef.id).callsign,
                 hasNextTheater: Boolean(nextUnconquered || worldDominated),
                 bestTimeSec: bestTimesSec[activeDef.id] ?? null,

@@ -163,6 +163,8 @@ export class CombatEngine {
   public enemyMaxScore = ENEMY_BASE_COUNT;
   public enemyDamageMult = 1.0;
   public battleResult: 'victory' | 'defeat' | null = null;
+  public bossDefeated = false;
+  private allBasesAceWarned = false;
   public lastEvent: string | null = null;
   public lastEventTimer = 0;
   public hitMarkerTimer = 0;
@@ -1104,6 +1106,7 @@ export class CombatEngine {
       })),
       kills: this.kills,
       battleResult: this.battleResult,
+      bossDefeated: this.bossDefeated,
     };
   }
 
@@ -1147,8 +1150,9 @@ export class CombatEngine {
     this.allyScore = allyBases;
     this.enemyScore = Math.max(0, TOTAL_BASES - allyBases);
     this.kills = Math.max(0, Math.round(saved.kills || 0));
+    this.bossDefeated = Boolean(saved.bossDefeated || saved.battleResult === 'victory');
     this.battleResult =
-      this.enemyScore <= 0
+      this.enemyScore <= 0 && this.bossDefeated
         ? 'victory'
         : saved.battleResult === 'victory' || saved.battleResult === 'defeat'
           ? saved.battleResult
@@ -1231,6 +1235,8 @@ export class CombatEngine {
     this.comboLabel = null;
     this.comboLabelTimer = 0;
     this.battleResult = null;
+    this.bossDefeated = false;
+    this.allBasesAceWarned = false;
     this.missileCooldown = 0;
     this.reloading = false;
     this.killFeed = [];
@@ -1283,7 +1289,17 @@ export class CombatEngine {
     for (const p of this.projectiles) this.group.remove(p.mesh);
     this.projectiles.length = 0;
     this.rebuildEnemyUnitModels(continent);
-    for (const u of this.units) this.respawnUnit(u);
+    for (const u of this.units) {
+      if (u.isBoss && u.faction === 'enemy' && this.bossDefeated) {
+        u.alive = false;
+        u.hp = 0;
+        u.respawnTimer = 999999;
+        const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+        if (obj) obj.visible = false;
+      } else {
+        this.respawnUnit(u);
+      }
+    }
     this.resetParkedAndChuteState();
     this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
@@ -1297,6 +1313,8 @@ export class CombatEngine {
     this.comboLabel = null;
     this.comboLabelTimer = 0;
     this.battleResult = null;
+    this.bossDefeated = false;
+    this.allBasesAceWarned = false;
     this.playerHp = this.playerMaxHp;
     this.ammo = this.maxAmmo;
     this.planeFuel = 100;
@@ -1312,7 +1330,7 @@ export class CombatEngine {
     this.killFeed = [];
     this.hitCallout = null;
     this.hitCalloutTimer = 0;
-    this.lastEvent = 'Battle reset — Capture all 15 enemy bases!';
+    this.lastEvent = 'Battle reset — Capture all 15 bases & defeat the continent Ace!';
     this.lastEventTimer = 3.2;
 
     for (let i = 0; i < this.sectorMeshes.length; i++) {
@@ -2224,6 +2242,9 @@ export class CombatEngine {
     for (let i = 0; !this.exploreMode && i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive) {
+        if (u.isBoss && u.faction === 'enemy' && this.bossDefeated) {
+          continue;
+        }
         u.respawnTimer -= clampedDt;
         if (u.respawnTimer <= 0 && !this.battleResult) {
           this.respawnUnit(u);
@@ -2588,7 +2609,18 @@ export class CombatEngine {
             }
             if (u.hp <= 0) {
               u.alive = false;
-              u.respawnTimer = u.isBoss ? 28 : u.kind === 'soldier' ? 11.5 : 9.5;
+              if (u.isBoss && u.faction === 'enemy') {
+                this.bossDefeated = true;
+                u.respawnTimer = 999999;
+                const ace = getBossAceProfile(this.activeContinent.id);
+                this.lastEvent =
+                  this.enemyScore > 0
+                    ? `${ace.callsign} defeated! Secure the remaining ${this.enemyScore} base${this.enemyScore === 1 ? '' : 's'} to advance.`
+                    : `${ace.callsign} defeated! ${this.activeContinent.name} liberated!`;
+                this.lastEventTimer = 5.0;
+              } else {
+                u.respawnTimer = u.kind === 'soldier' ? 11.5 : 9.5;
+              }
               const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
               if (u.kind === 'soldier' && u.soldierRig) {
                 const gy = Math.max(WATER_LEVEL, getSolidSurfaceHeight(u.position.x, u.position.z, false));
@@ -2941,7 +2973,14 @@ export class CombatEngine {
     this.enemyScore = enemyBasesRemaining;
 
     if (active && !this.exploreMode && !this.battleResult && enemyBasesRemaining <= 0) {
-      this.battleResult = 'victory';
+      if (this.bossDefeated) {
+        this.battleResult = 'victory';
+      } else if (!this.allBasesAceWarned) {
+        this.allBasesAceWarned = true;
+        const ace = getBossAceProfile(this.activeContinent.id);
+        this.lastEvent = `All bases secured — defeat ${ace.callsign} to unlock the next continent!`;
+        this.lastEventTimer = 6.0;
+      }
     }
 
     // 6. Project In-View Enemy Target Brackets & Predictive Lead Reticle
@@ -3178,6 +3217,7 @@ export class CombatEngine {
         hitFromAngleDeg: this.hitFromAngleDeg,
         hitKillFlash: this.hitKillFlash,
         activeBoss,
+        bossDefeated: this.bossDefeated,
         shotsFired: this.shotsFired,
         shotsHit: this.shotsHit,
       },

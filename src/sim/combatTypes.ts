@@ -372,6 +372,7 @@ export interface SavedContinentProgress {
   sectors: SavedSectorState[];
   kills: number;
   battleResult: 'victory' | 'defeat' | null;
+  bossDefeated?: boolean;
 }
 
 export interface SavedPlayerSnapshot {
@@ -447,6 +448,7 @@ export interface CombatTelemetry {
   hitFromAngleDeg: number | null;
   hitKillFlash: number;
   activeBoss: { name: string; hpPct: number; distM: number } | null;
+  bossDefeated: boolean;
   shotsFired: number;
   shotsHit: number;
 }
@@ -531,6 +533,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   hitFromAngleDeg: null,
   hitKillFlash: 0,
   activeBoss: null,
+  bossDefeated: false,
   shotsFired: 0,
   shotsHit: 0,
 };

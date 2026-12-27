@@ -166,22 +166,6 @@ export function FlightHud({
         </div>
       )}
 
-      {/* Active Boss Ace Health Bar */}
-      {!c.exploreMode && !commercial && c.activeBoss && (
-        <div className="fixed left-1/2 -translate-x-1/2 top-[calc(max(10px,env(safe-area-inset-top))+78px)] max-sm:top-[calc(max(10px,env(safe-area-inset-top))+106px)] w-64 sm:w-80 pointer-events-none">
-          <div className="flex items-center justify-between text-[10px] font-mono-num text-amber-200 mb-0.5 px-1">
-            <span className="truncate font-semibold">{c.activeBoss.name}</span>
-            <span>{c.activeBoss.distM}m</span>
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-slate-950/75 border border-amber-400/40 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-red-500 to-amber-400 transition-all duration-150"
-              style={{ width: `${c.activeBoss.hpPct}%` }}
-            />
-          </div>
-        </div>
-      )}
-
       {/* RWR Incoming Missile Warning */}
       {!c.exploreMode && c.missileWarning.active && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-28 sm:bottom-32 pointer-events-none">
@@ -368,8 +352,10 @@ export function FlightHud({
                 <span className="text-slate-400">·</span>
                 <span>{c.nextTargetBase.distM}m</span>
               </div>
-            ) : (
+            ) : c.bossDefeated ? (
               <span className="font-mono-num text-[10px] text-emerald-300 font-semibold">ALL SECURED</span>
+            ) : (
+              <span className="font-mono-num text-[10px] text-amber-300 font-semibold">DEFEAT ACE</span>
             )}
           </div>
         )}
