@@ -184,10 +184,10 @@ export function WorldMapModal({
                   const isCurrent = c.id === activeContinent;
                   const battleUnlocked = isBattleUnlocked(c.id);
                   const lapDone = commercialCompletedContinents.includes(c.id);
-                  const fill = commercialMode && lapDone
-                    ? 'rgba(16, 185, 129, 0.34)'
-                    : !commercialMode && !battleUnlocked && !exploreMode
-                      ? 'rgba(30, 41, 59, 0.52)'
+                  const fill = !battleUnlocked
+                    ? 'rgba(30, 41, 59, 0.52)'
+                    : commercialMode && lapDone
+                      ? 'rgba(16, 185, 129, 0.34)'
                       : won
                         ? 'rgba(14, 165, 233, 0.36)'
                         : isActive || isCurrent
@@ -195,10 +195,10 @@ export function WorldMapModal({
                           : 'rgba(220, 38, 38, 0.24)';
                   const stroke = isActive
                     ? '#fde047'
-                    : commercialMode && lapDone
-                      ? '#34d399'
-                      : !commercialMode && !battleUnlocked && !exploreMode
-                        ? '#64748b'
+                    : !battleUnlocked
+                      ? '#64748b'
+                      : commercialMode && lapDone
+                        ? '#34d399'
                         : won
                           ? '#38bdf8'
                           : isCurrent
@@ -220,18 +220,18 @@ export function WorldMapModal({
                         x={c.mapCenter[0]}
                         y={c.mapCenter[1] + 20}
                         textAnchor="middle"
-                        fill={commercialMode && lapDone ? '#6ee7b7' : !commercialMode && !battleUnlocked && !exploreMode ? '#cbd5e1' : won ? '#7dd3fc' : isCurrent ? '#fde68a' : '#fca5a5'}
+                        fill={!battleUnlocked ? '#cbd5e1' : commercialMode && lapDone ? '#6ee7b7' : won ? '#7dd3fc' : isCurrent ? '#fde68a' : '#fca5a5'}
                         fontSize="10"
                         fontFamily="JetBrains Mono, monospace"
                       >
-                        {commercialMode
-                          ? lapDone
-                            ? 'LAP DONE'
-                            : isCurrent
-                              ? 'FLYING LAP'
-                              : 'READY'
-                          : !battleUnlocked && !exploreMode
-                            ? 'CONQUER PREV'
+                        {!battleUnlocked
+                          ? 'LOCKED'
+                          : commercialMode
+                            ? lapDone
+                              ? 'LAP DONE'
+                              : isCurrent
+                                ? 'FLYING LAP'
+                                : 'READY'
                             : (() => {
                                 const saved = continentProgress?.[c.id];
                                 const held = won
@@ -274,7 +274,7 @@ export function WorldMapModal({
                       key={c.id}
                       type="button"
                       onClick={() => setSelectedId(c.id)}
-                      title={!commercialMode && !battleUnlocked ? `Conquer ${prevName} to unlock Battle Mode here` : undefined}
+                      title={!battleUnlocked ? `Conquer ${prevName} to unlock ${c.name}` : undefined}
                       className={`flex items-center justify-between px-3 py-1.5 rounded-lg border text-left cursor-pointer ${
                         selected
                           ? 'border-sky-400 bg-sky-500/15 text-white'
@@ -282,10 +282,10 @@ export function WorldMapModal({
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        {commercialMode && lapDone ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        ) : !battleUnlocked && !commercialMode && !exploreMode ? (
+                        {!battleUnlocked ? (
                           <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        ) : commercialMode && lapDone ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         ) : won ? (
                           <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                         ) : selected ? (
@@ -295,22 +295,24 @@ export function WorldMapModal({
                         )}
                         <span className="text-xs font-semibold truncate">{c.name}</span>
                       </div>
-                      <span className={`font-mono-num text-[10px] ml-2 shrink-0 ${commercialMode && lapDone ? 'text-emerald-300' : !battleUnlocked && !commercialMode && !exploreMode ? 'text-slate-400' : 'text-amber-300/90'}`}>
-                        {commercialMode
-                          ? lapDone
-                            ? 'LAP DONE'
-                            : c.id === activeContinent
-                              ? 'ACTIVE'
-                              : 'OPEN'
-                          : (() => {
-                              const saved = continentProgress?.[c.id];
-                              const held = won
-                                ? TOTAL_BASES
-                                : saved
-                                  ? saved.sectors.filter((s) => s.owner === 'ally').length
-                                  : 1;
-                              return !battleUnlocked && !exploreMode ? 'LOCKED' : `T${c.aiProfile.tier} · ${held}/${TOTAL_BASES}`;
-                            })()}
+                      <span className={`font-mono-num text-[10px] ml-2 shrink-0 ${!battleUnlocked ? 'text-slate-400' : commercialMode && lapDone ? 'text-emerald-300' : 'text-amber-300/90'}`}>
+                        {!battleUnlocked
+                          ? 'LOCKED'
+                          : commercialMode
+                            ? lapDone
+                              ? 'LAP DONE'
+                              : c.id === activeContinent
+                                ? 'ACTIVE'
+                                : 'OPEN'
+                            : (() => {
+                                const saved = continentProgress?.[c.id];
+                                const held = won
+                                  ? TOTAL_BASES
+                                  : saved
+                                    ? saved.sectors.filter((s) => s.owner === 'ally').length
+                                    : 1;
+                                return `T${c.aiProfile.tier} · ${held}/${TOTAL_BASES}`;
+                              })()}
                       </span>
                     </button>
                   );
@@ -343,9 +345,19 @@ export function WorldMapModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setView('atlas')}
-                  className="w-full px-3 py-2 rounded-lg border border-white/20 bg-white/5 hover:bg-white/10 text-xs text-white font-medium cursor-pointer"
+                  disabled={!selectedBattleUnlocked}
+                  onClick={() => {
+                    if (!selectedBattleUnlocked) return;
+                    setView('atlas');
+                  }}
+                  title={!selectedBattleUnlocked ? `Conquer ${selectedPrevName} first` : undefined}
+                  className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium ${
+                    selectedBattleUnlocked
+                      ? 'border-white/20 bg-white/5 hover:bg-white/10 text-white cursor-pointer'
+                      : 'border-white/10 bg-white/5 text-slate-500 cursor-not-allowed'
+                  }`}
                 >
+                  {!selectedBattleUnlocked && <Lock className="w-3.5 h-3.5" />}
                   Browse {locations.length} Cities & Bases
                 </button>
                 <div className="grid grid-cols-2 gap-2">
@@ -369,36 +381,47 @@ export function WorldMapModal({
                   </button>
                   <button
                     type="button"
+                    disabled={!selectedBattleUnlocked}
                     onClick={() => {
+                      if (!selectedBattleUnlocked) return;
                       onSelectContinent(activeDef.id, true);
                       if (onClose) onClose();
                     }}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border font-display font-bold text-xs cursor-pointer ${
-                      exploreMode ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100' : 'border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/15'
+                    title={!selectedBattleUnlocked ? `Conquer ${selectedPrevName} first` : undefined}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border font-display font-bold text-xs ${
+                      !selectedBattleUnlocked
+                        ? 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
+                        : exploreMode
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 cursor-pointer'
+                          : 'border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/15 cursor-pointer'
                     }`}
                   >
-                    <Compass className="w-3.5 h-3.5" /> Explore
+                    {selectedBattleUnlocked ? <Compass className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    {selectedBattleUnlocked ? 'Explore' : 'Locked'}
                   </button>
                 </div>
                 {onStartCommercialOnContinent && (
                   <button
                     type="button"
-                    disabled={!commercialUnlocked}
+                    disabled={!commercialUnlocked || !selectedBattleUnlocked}
                     onClick={() => {
-                      if (!commercialUnlocked) return;
+                      if (!commercialUnlocked || !selectedBattleUnlocked) return;
                       onStartCommercialOnContinent(activeDef.id);
                       if (onClose) onClose();
                     }}
+                    title={!selectedBattleUnlocked ? `Conquer ${selectedPrevName} first` : undefined}
                     className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border font-display font-bold text-xs ${
-                      commercialUnlocked
+                      commercialUnlocked && selectedBattleUnlocked
                         ? 'border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 cursor-pointer'
                         : 'border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
                     }`}
                   >
-                    {commercialUnlocked ? <Plane className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                    {commercialUnlocked
-                      ? `Commercial Mode · ${activeDef.name}`
-                      : `Commercial (${commercialMissingLabel || 'Unlock 737 & A350'})`}
+                    {commercialUnlocked && selectedBattleUnlocked ? <Plane className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    {!selectedBattleUnlocked
+                      ? `Commercial (Beat ${selectedPrevName})`
+                      : commercialUnlocked
+                        ? `Commercial Mode · ${activeDef.name}`
+                        : `Commercial (${commercialMissingLabel || 'Unlock 737 & A350'})`}
                   </button>
                 )}
               </div>
@@ -438,11 +461,17 @@ export function WorldMapModal({
                 <button
                   key={loc.id}
                   type="button"
+                  disabled={!selectedBattleUnlocked}
                   onClick={() => {
+                    if (!selectedBattleUnlocked) return;
                     onDeployLocation(loc);
                     if (onClose) onClose();
                   }}
-                  className="rounded-lg border border-white/12 bg-white/5 hover:border-sky-400/60 hover:bg-sky-500/10 p-2.5 text-left flex items-center justify-between gap-2 cursor-pointer"
+                  className={`rounded-lg border p-2.5 text-left flex items-center justify-between gap-2 ${
+                    selectedBattleUnlocked
+                      ? 'border-white/12 bg-white/5 hover:border-sky-400/60 hover:bg-sky-500/10 cursor-pointer'
+                      : 'border-white/10 bg-white/5 opacity-50 cursor-not-allowed'
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white truncate">{loc.name}</div>

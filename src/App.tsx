@@ -143,10 +143,13 @@ function loadCampaign(): CampaignState {
         const conquered = Array.isArray(parsed.conquered)
           ? parsed.conquered.filter((id): id is ContinentId => validIds.has(id))
           : [];
-        const activeContinent =
+        const rawActive =
           parsed.activeContinent && validIds.has(parsed.activeContinent)
             ? parsed.activeContinent
             : 'north_america';
+        const activeContinent: ContinentId = isContinentUnlockedForBattle(rawActive, conquered)
+          ? rawActive
+          : 'north_america';
         const continentProgress: Partial<Record<ContinentId, SavedContinentProgress>> = {};
         if (parsed.continentProgress && typeof parsed.continentProgress === 'object') {
           for (const id of validIds) {
@@ -1096,11 +1099,17 @@ export default function App() {
         }));
         const curContIdx = CONTINENTS.findIndex((c) => c.id === finishedContId);
         const nextCont = CONTINENTS[(curContIdx + 1) % CONTINENTS.length];
-        advancesToContinentId = nextCont.id;
-        advancesToContinentName = nextCont.name;
-        const nextContAirports = CONTINENT_AIRPORTS[nextCont.id] || AIRPORTS;
-        nextRoute = getNextCommercialRoute(nextContAirports[0].id, [], nextContAirports);
-        nextDest = nextContAirports.find((a) => a.id === nextRoute.destId) || nextContAirports[1] || nextContAirports[0];
+        if (isContinentUnlockedForBattle(nextCont.id, campaignRef.current.conquered)) {
+          advancesToContinentId = nextCont.id;
+          advancesToContinentName = nextCont.name;
+          const nextContAirports = CONTINENT_AIRPORTS[nextCont.id] || AIRPORTS;
+          nextRoute = getNextCommercialRoute(nextContAirports[0].id, [], nextContAirports);
+          nextDest = nextContAirports.find((a) => a.id === nextRoute.destId) || nextContAirports[1] || nextContAirports[0];
+        } else {
+          const curContAirports = CONTINENT_AIRPORTS[finishedContId] || AIRPORTS;
+          nextRoute = getNextCommercialRoute(dest.id, [], curContAirports);
+          nextDest = curContAirports.find((a) => a.id === nextRoute.destId) || curContAirports[0];
+        }
       } else {
         nextRoute = getNextCommercialRoute(dest.id, nextVisited, AIRPORTS);
         nextDest = AIRPORTS.find((a) => a.id === nextRoute.destId) || AIRPORTS[0];
@@ -1241,11 +1250,10 @@ export default function App() {
   }, []);
 
   const handleSelectContinent = useCallback((id: ContinentId, explore?: boolean) => {
-    const wantsBattle = explore === false || (explore === undefined && !exploreMode && !commercialModeRef.current);
-    if (wantsBattle && !isContinentUnlockedForBattle(id, campaignRef.current.conquered)) {
+    if (!isContinentUnlockedForBattle(id, campaignRef.current.conquered)) {
       const targetIdx = CONTINENTS.findIndex((c) => c.id === id);
       const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous continent';
-      showCareerBanner(`Conquer ${prevName} in Battle Mode first!`);
+      showCareerBanner(`Conquer ${prevName} first to unlock ${CONTINENT_MAP[id].name}!`);
       return;
     }
     const actions = actionsRef.current;
@@ -1307,10 +1315,10 @@ export default function App() {
         showCareerBanner('Open World Map and pick a continent to start a new Commercial lap!');
         return;
       }
-      if (!exploreMode && !isContinentUnlockedForBattle(loc.continentId, campaignRef.current.conquered)) {
+      if (!isContinentUnlockedForBattle(loc.continentId, campaignRef.current.conquered)) {
         const targetIdx = CONTINENTS.findIndex((c) => c.id === loc.continentId);
         const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous continent';
-        showCareerBanner(`Conquer ${prevName} in Battle Mode first!`);
+        showCareerBanner(`Conquer ${prevName} first to unlock ${CONTINENT_MAP[loc.continentId].name}!`);
         return;
       }
       const actions = actionsRef.current;
@@ -1469,6 +1477,12 @@ export default function App() {
   const handleStartCommercialOnContinent = useCallback(
     (targetContinentId: ContinentId) => {
       actionsRef.current?.unlockAudio();
+      if (!isContinentUnlockedForBattle(targetContinentId, campaignRef.current.conquered)) {
+        const targetIdx = CONTINENTS.findIndex((c) => c.id === targetContinentId);
+        const prevName = targetIdx > 0 ? CONTINENTS[targetIdx - 1].name : 'previous continent';
+        showCareerBanner(`Conquer ${prevName} first to unlock ${CONTINENT_MAP[targetContinentId].name}!`);
+        return;
+      }
       const curCareer = careerRef.current;
       const ownsHorizon = curCareer.ownedPlanes.includes('p_horizon');
       const ownsVoyager = curCareer.ownedPlanes.includes('p_turkish_a350');
