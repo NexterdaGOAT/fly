@@ -56,6 +56,7 @@ interface OnlineBattleModalProps {
   onCoopRoomJoined: (room: CoopBattleRoom) => void;
   onCoopHostLaunch: () => void;
   onCoopLeaveRoom: () => void;
+  onCoopCloseRoom: () => void;
   onCoopResumeSolo: () => void;
   onClose: () => void;
 }
@@ -77,6 +78,7 @@ export function OnlineBattleModal({
   onCoopRoomJoined,
   onCoopHostLaunch,
   onCoopLeaveRoom,
+  onCoopCloseRoom,
   onCoopResumeSolo,
   onClose,
 }: OnlineBattleModalProps) {
@@ -313,9 +315,9 @@ export function OnlineBattleModal({
                 </div>
                 <div className="px-3 py-2 rounded-lg bg-slate-900/80 border border-sky-500/20">
                   <div className="font-bold text-sky-300 uppercase tracking-wide text-[10px]">
-                    Resume Solo Anytime
+                    Always-Online Resume
                   </div>
-                  <div className="text-slate-300 mt-0.5">Keep every team-captured base and continue solo.</div>
+                  <div className="text-slate-300 mt-0.5">Resuming stays online — past players can rejoin anytime.</div>
                 </div>
               </div>
 
@@ -325,8 +327,8 @@ export function OnlineBattleModal({
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
                         {activeCoopRoom.status === 'active'
-                          ? 'Team Battle Live'
-                          : 'Team Co-op Lobby Ready'}
+                          ? 'Team Server Live'
+                          : 'Team Co-op Server Ready'}
                       </div>
                       <div className="text-xl font-black font-mono tracking-widest text-white">
                         {activeCoopRoom.roomId}
@@ -334,23 +336,37 @@ export function OnlineBattleModal({
                       <div className="text-[11px] text-slate-300">
                         {CONTINENT_MAP[activeCoopRoom.continentId]?.name} ·{' '}
                         {Object.keys(activeCoopRoom.capturedBases).length}/15 bases secured
+                        {Object.keys(activeCoopRoom.members || {}).length > 0 &&
+                          ` · ${Object.keys(activeCoopRoom.members).length} played`}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={onCoopResumeSolo}
-                        className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold uppercase tracking-wider text-sky-100 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-[11px] font-bold uppercase tracking-wider text-sky-100 cursor-pointer"
+                        title="Keep playing solo while the server stays online for your team"
                       >
-                        Resume Solo
+                        Resume (Online)
                       </button>
                       <button
                         type="button"
                         onClick={onCoopLeaveRoom}
-                        className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[11px] font-bold uppercase tracking-wider text-rose-200 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-[11px] font-bold uppercase tracking-wider text-slate-100 cursor-pointer"
+                        title="Leave to menu while keeping the server open"
                       >
                         Leave
                       </button>
+                      {isCoopHost && (
+                        <button
+                          type="button"
+                          onClick={onCoopCloseRoom}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[11px] font-bold uppercase tracking-wider text-rose-200 cursor-pointer"
+                          title="Shut down this Co-op server permanently"
+                        >
+                          Close Server
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -517,7 +533,7 @@ export function OnlineBattleModal({
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Open Team Co-op Lobbies
+                              Online Co-op Servers (Resume / Join)
                             </span>
                             <button
                               type="button"
@@ -530,40 +546,83 @@ export function OnlineBattleModal({
                           </div>
                           {openCoopRooms.length === 0 ? (
                             <div className="text-[11px] text-slate-500 py-3 text-center border border-dashed border-white/10 rounded-lg">
-                              No open Team Co-op lobbies yet — host one and invite your squad!
+                              No open Team Co-op servers yet — host one and invite your squad!
                             </div>
                           ) : (
-                            <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                              {openCoopRooms.map((r) => {
-                                const secured = Object.keys(r.capturedBases).length;
-                                return (
-                                  <div
-                                    key={r.roomId}
-                                    className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-950/80 border border-white/10"
-                                  >
-                                    <div>
-                                      <span className="text-xs font-mono font-bold text-emerald-300 mr-2">
-                                        {r.roomId}
-                                      </span>
-                                      <span className="text-[11px] text-white font-semibold">
-                                        {r.hostName}
-                                      </span>
-                                      <span className="text-[10px] text-slate-400 ml-2">
-                                        {CONTINENT_MAP[r.continentId]?.name} · {secured}/15 bases
-                                        {r.status === 'active' ? ' · Live' : ' · Lobby'}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => void handleJoinCoopCode(r.roomId)}
-                                      className="px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-[10px] font-bold uppercase text-emerald-200 cursor-pointer"
+                            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                              {[...openCoopRooms]
+                                .sort((a, b) => {
+                                  const uid = firebaseUser?.uid || '';
+                                  const aMine =
+                                    a.hostUid === uid ||
+                                    Boolean(a.members?.[uid]) ||
+                                    Object.values(a.capturedBases).includes(uid);
+                                  const bMine =
+                                    b.hostUid === uid ||
+                                    Boolean(b.members?.[uid]) ||
+                                    Object.values(b.capturedBases).includes(uid);
+                                  if (aMine !== bMine) return aMine ? -1 : 1;
+                                  return (
+                                    Object.keys(b.capturedBases).length -
+                                    Object.keys(a.capturedBases).length
+                                  );
+                                })
+                                .map((r) => {
+                                  const uid = firebaseUser?.uid || '';
+                                  const isHost = r.hostUid === uid;
+                                  const playedBefore =
+                                    isHost ||
+                                    Boolean(r.members?.[uid]) ||
+                                    Object.values(r.capturedBases).includes(uid);
+                                  const secured = Object.keys(r.capturedBases).length;
+                                  const playedCount = Math.max(
+                                    Object.keys(r.members || {}).length,
+                                    1
+                                  );
+                                  return (
+                                    <div
+                                      key={r.roomId}
+                                      className={`flex items-center justify-between px-3 py-2 rounded-lg border ${
+                                        playedBefore
+                                          ? 'bg-emerald-950/35 border-emerald-400/35'
+                                          : 'bg-slate-950/80 border-white/10'
+                                      }`}
                                     >
-                                      Join
-                                    </button>
-                                  </div>
-                                );
-                              })}
+                                      <div className="min-w-0 pr-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="text-xs font-mono font-bold text-emerald-300">
+                                            {r.roomId}
+                                          </span>
+                                          <span className="text-[11px] text-white font-semibold truncate">
+                                            {r.hostName}
+                                          </span>
+                                          {playedBefore && (
+                                            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 text-emerald-200">
+                                              {isHost ? 'Your Server' : 'Played Before'}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[10px] text-slate-400 mt-0.5">
+                                          {CONTINENT_MAP[r.continentId]?.name} · {secured}/15 bases ·{' '}
+                                          {playedCount} played ·{' '}
+                                          {r.status === 'active' ? 'Live Online' : 'Lobby'}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void handleJoinCoopCode(r.roomId)}
+                                        className={`px-2.5 py-1 rounded-md border text-[10px] font-bold uppercase cursor-pointer shrink-0 ${
+                                          playedBefore
+                                            ? 'bg-emerald-500 hover:bg-emerald-400 border-emerald-300 text-slate-950'
+                                            : 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/40 text-emerald-200'
+                                        }`}
+                                      >
+                                        {playedBefore ? 'Resume' : 'Join'}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
                             </div>
                           )}
                         </div>

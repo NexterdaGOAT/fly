@@ -634,9 +634,10 @@ export function FlightHud({
               <button
                 type="button"
                 onClick={coopBattle.onResumeSolo}
+                title="Keep playing — server stays online so past players can rejoin anytime"
                 className="ml-1 px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-sky-100 text-[10px] font-bold uppercase cursor-pointer"
               >
-                Resume Solo
+                Resume Online
               </button>
             </div>
             {coopBattle.downedTeammates.map((dm) => (

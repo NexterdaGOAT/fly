@@ -29,6 +29,7 @@ export interface CoopBattleRoom {
   status: CoopRoomStatus;
   capturedBases: Record<string, string>; // B1..B15 -> capturer uid
   reviveMap: Record<string, number>; // targetUid -> monotonic revive counter
+  members: Record<string, string>; // memberUid -> displayName (persists for rejoin/resume)
   bossDefeated: boolean;
   isOpen: boolean;
 }
@@ -80,6 +81,18 @@ function sanitizeReviveMap(raw: unknown): Record<string, number> {
   return out;
 }
 
+function sanitizeMembers(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= 16) break;
+    if (/^[a-zA-Z0-9_-]{1,128}$/.test(k) && typeof v === 'string') {
+      out[k] = sanitizeDisplayName(v);
+    }
+  }
+  return out;
+}
+
 export async function createCoopBattleRoom(
   continentId: ContinentId,
   initialCapturedBaseCodes: string[] = [],
@@ -100,6 +113,8 @@ export async function createCoopBattleRoom(
     }
   }
 
+  const members: Record<string, string> = { [user.uid]: safeName };
+
   try {
     await setDoc(doc(db, 'coopRooms', roomId), {
       roomId,
@@ -109,6 +124,7 @@ export async function createCoopBattleRoom(
       status: 'waiting',
       capturedBases,
       reviveMap: {},
+      members,
       bossDefeated: Boolean(bossDefeated),
       isOpen: true,
       createdAt: serverTimestamp(),
@@ -137,6 +153,7 @@ export async function createCoopBattleRoom(
       status: 'waiting',
       capturedBases,
       reviveMap: {},
+      members,
       bossDefeated: Boolean(bossDefeated),
       isOpen: true,
     };
@@ -162,6 +179,31 @@ export async function joinCoopBattleRoom(
     if (d.status === 'ended') return null;
 
     const safeName = sanitizeDisplayName(displayName || user.displayName);
+    let members = sanitizeMembers(d.members);
+    if (
+      members[user.uid] !== safeName &&
+      (user.uid in members || Object.keys(members).length < 16)
+    ) {
+      try {
+        const roomRef = doc(db, 'coopRooms', roomId);
+        members = await runTransaction(db, async (tx) => {
+          const txSnap = await tx.get(roomRef);
+          if (!txSnap.exists()) return members;
+          const cur = sanitizeMembers((txSnap.data() as Partial<CoopBattleRoom>).members);
+          if (cur[user.uid] !== safeName && (user.uid in cur || Object.keys(cur).length < 16)) {
+            cur[user.uid] = safeName;
+            tx.update(roomRef, {
+              members: cur,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          return cur;
+        });
+      } catch (err) {
+        console.warn('Could not register member in co-op server:', err);
+      }
+    }
+
     await setDoc(doc(db, 'coopRooms', roomId, 'players', user.uid), {
       uid: user.uid,
       roomId,
@@ -186,6 +228,7 @@ export async function joinCoopBattleRoom(
       status: (d.status as CoopRoomStatus) || 'waiting',
       capturedBases: sanitizeCapturedBases(d.capturedBases),
       reviveMap: sanitizeReviveMap(d.reviveMap),
+      members,
       bossDefeated: Boolean(d.bossDefeated),
       isOpen: Boolean(d.isOpen),
     };
@@ -198,7 +241,7 @@ export async function listOpenCoopBattleRooms(): Promise<CoopBattleRoom[]> {
   if (!auth.currentUser) return [];
   const path = 'coopRooms';
   try {
-    const q = query(collection(db, path), where('isOpen', '==', true), limit(15));
+    const q = query(collection(db, path), where('isOpen', '==', true), limit(25));
     const snap = await getDocs(q);
     return snap.docs
       .map((docSnap) => {
@@ -211,6 +254,7 @@ export async function listOpenCoopBattleRooms(): Promise<CoopBattleRoom[]> {
           status: (d.status as CoopRoomStatus) || 'waiting',
           capturedBases: sanitizeCapturedBases(d.capturedBases),
           reviveMap: sanitizeReviveMap(d.reviveMap),
+          members: sanitizeMembers(d.members),
           bossDefeated: Boolean(d.bossDefeated),
           isOpen: Boolean(d.isOpen),
         };
@@ -342,13 +386,13 @@ export async function pushCoopPlayerState(
   }
 }
 
-export async function leaveCoopBattleRoom(roomId: string, isHost: boolean): Promise<void> {
+export async function leaveCoopBattleRoom(roomId: string, closeServer = false): Promise<void> {
   const user = auth.currentUser;
   if (!user) return;
   const safeId = sanitizeRoomCode(roomId);
   try {
     await deleteDoc(doc(db, 'coopRooms', safeId, 'players', user.uid));
-    if (isHost) {
+    if (closeServer) {
       await updateDoc(doc(db, 'coopRooms', safeId), {
         status: 'ended',
         isOpen: false,
@@ -385,6 +429,7 @@ export function subscribeToCoopBattleRoom(
         status: (d.status as CoopRoomStatus) || 'waiting',
         capturedBases: sanitizeCapturedBases(d.capturedBases),
         reviveMap: sanitizeReviveMap(d.reviveMap),
+        members: sanitizeMembers(d.members),
         bossDefeated: Boolean(d.bossDefeated),
         isOpen: Boolean(d.isOpen),
       });

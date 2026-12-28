@@ -173,7 +173,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'roomId', 'hostUid', 'hostName', 'continentId', 'status',
-        'capturedBases', 'reviveMap', 'bossDefeated', 'isOpen', 'createdAt', 'updatedAt'
+        'capturedBases', 'reviveMap', 'members', 'bossDefeated', 'isOpen', 'createdAt', 'updatedAt'
       ]) &&
       isValidRoomCode(data.roomId) &&
       isValidId(data.hostUid) &&
@@ -182,6 +182,7 @@ service cloud.firestore {
       data.status is string && data.status in ['waiting', 'active', 'ended'] &&
       data.capturedBases is map && data.capturedBases.keys().size() <= 16 &&
       data.reviveMap is map && data.reviveMap.keys().size() <= 16 &&
+      (!('members' in data) || (data.members is map && data.members.keys().size() <= 16)) &&
       data.bossDefeated is bool &&
       data.isOpen is bool &&
       data.createdAt is timestamp &&
@@ -427,6 +428,7 @@ service cloud.firestore {
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'waiting'
         && incoming().reviveMap.keys().size() == 0
+        && (!('members' in incoming()) || incoming().members.keys().hasOnly([request.auth.uid]))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -442,8 +444,9 @@ service cloud.firestore {
           (
             existing().hostUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'continentId', 'status', 'capturedBases', 'reviveMap', 'bossDefeated', 'isOpen', 'updatedAt'
-            ])
+              'continentId', 'status', 'capturedBases', 'reviveMap', 'members', 'bossDefeated', 'isOpen', 'updatedAt'
+            ]) &&
+            (!('members' in existing()) || incoming().members.diff(existing().members).removedKeys().size() == 0)
           ) ||
           (
             existing().status == 'active' &&
@@ -454,6 +457,20 @@ service cloud.firestore {
             incoming().capturedBases.diff(existing().capturedBases).removedKeys().size() == 0 &&
             incoming().reviveMap.diff(existing().reviveMap).removedKeys().size() == 0 &&
             exists(/databases/$(database)/documents/coopRooms/$(roomId)/players/$(request.auth.uid))
+          ) ||
+          (
+            existing().status != 'ended' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['members', 'updatedAt']) &&
+            'members' in incoming() &&
+            incoming().members.keys().size() <= 16 &&
+            (
+              (!('members' in existing()) && incoming().members.keys().hasOnly([request.auth.uid])) ||
+              (
+                ('members' in existing()) &&
+                incoming().members.diff(existing().members).removedKeys().size() == 0 &&
+                incoming().members.diff(existing().members).affectedKeys().hasOnly([request.auth.uid])
+              )
+            )
           )
         );
 

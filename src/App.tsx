@@ -1135,7 +1135,8 @@ export default function App() {
     const rm = coopRoomRef.current;
     const u = firebaseUserRef.current;
     if (rm && u) {
-      void leaveCoopBattleRoom(rm.roomId, rm.hostUid === u.uid);
+      // Keep the server open & online so past players can rejoin anytime
+      void leaveCoopBattleRoom(rm.roomId, false);
     }
     setCoopRoom(null);
     setCoopPlayers([]);
@@ -1145,6 +1146,29 @@ export default function App() {
       actionsRef.current?.stopCoopBattle();
       setPhase('menu');
     }
+    if (rm) {
+      setCareerBanner(`Left ${rm.roomId} — Server stays online so anyone who played can rejoin.`);
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 4200);
+    }
+  }, []);
+
+  const handleCoopCloseRoom = useCallback(() => {
+    const rm = coopRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (!rm || !u || rm.hostUid !== u.uid) return;
+    void leaveCoopBattleRoom(rm.roomId, true);
+    setCoopRoom(null);
+    setCoopPlayers([]);
+    if (coopBattleModeRef.current) {
+      coopBattleModeRef.current = false;
+      setCoopBattleMode(false);
+      actionsRef.current?.stopCoopBattle();
+      setPhase('menu');
+    }
+    setCareerBanner(`Closed Team Co-op server ${rm.roomId}.`);
+    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3500);
   }, []);
 
   const handleCoopResumeSolo = useCallback(() => {
@@ -1163,24 +1187,49 @@ export default function App() {
         },
       }));
     }
-    if (rm && u) {
-      void leaveCoopBattleRoom(rm.roomId, rm.hostUid === u.uid);
-    }
-    setCoopRoom(null);
-    setCoopPlayers([]);
-    coopBattleModeRef.current = false;
-    setCoopBattleMode(false);
     setOnlineBattleOpen(false);
-    actionsRef.current?.stopCoopBattle();
     setCrashReason(null);
-    if (phaseRef.current !== 'flying') {
-      actionsRef.current?.respawnPlayer(playModeRef.current);
-      setPhase('flying');
+    setSimState((prev) => ({ ...prev, paused: false }));
+
+    if (rm) {
+      // Keep the server online & stay connected so teammates who played can rejoin anytime
+      if (rm.status === 'waiting') {
+        void launchCoopBattleRoom(rm.roomId, rm.continentId).catch(() => {});
+        launchCoopBattleLocal({ ...rm, status: 'active', isOpen: true });
+      } else if (!coopBattleModeRef.current) {
+        launchCoopBattleLocal({ ...rm, status: 'active', isOpen: true });
+      } else if (phaseRef.current !== 'flying') {
+        actionsRef.current?.respawnPlayer(playModeRef.current);
+        setPhase('flying');
+      }
+      if (u) {
+        const c = combatRef.current;
+        void pushCoopPlayerState(rm.roomId, {
+          displayName: u.displayName || undefined,
+          mode: c.mode,
+          x: c.posX,
+          y: c.posY,
+          z: c.posZ,
+          yaw: (c.vehicleHeadingDeg * Math.PI) / 180,
+          hpPct: 100,
+          kills: c.kills,
+          reviveKits: coopReviveKitsRef.current,
+          alive: true,
+        }).catch(() => {});
+      }
+      setCareerBanner(
+        `Resumed ${rm.roomId} — Still online! Players who played can rejoin anytime.`
+      );
+    } else {
+      if (phaseRef.current !== 'flying') {
+        actionsRef.current?.respawnPlayer(playModeRef.current);
+        setPhase('flying');
+      }
+      setCareerBanner('Resumed with all captured bases kept.');
     }
-    setCareerBanner('Resumed Solo! All team-captured bases kept.');
     if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
-  }, []);
+    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 4200);
+  }, [launchCoopBattleLocal]);
 
   const handleCoopReviveTeammate = useCallback((targetUid: string) => {
     const rm = coopRoomRef.current;
@@ -3422,7 +3471,7 @@ export default function App() {
                       onClick={handleCoopResumeSolo}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
                     >
-                      Resume Solo
+                      Resume (Online)
                     </button>
                     <button
                       type="button"
@@ -3572,6 +3621,7 @@ export default function App() {
         onCoopRoomJoined={(rm) => setCoopRoom(rm)}
         onCoopHostLaunch={handleCoopHostLaunch}
         onCoopLeaveRoom={handleCoopLeaveRoom}
+        onCoopCloseRoom={handleCoopCloseRoom}
         onCoopResumeSolo={handleCoopResumeSolo}
       />
     </div>

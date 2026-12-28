@@ -422,6 +422,10 @@
           "type": "object",
           "description": "Map of downed player UID to monotonic revive counter incremented when a teammate uses a Gold Crate revive kit."
         },
+        "members": {
+          "type": "object",
+          "description": "Map of member UID to public callsign for players who joined this persistent co-op server so they can resume or rejoin anytime."
+        },
         "bossDefeated": {
           "type": "boolean",
           "description": "Whether the Continent Ace has been defeated."
