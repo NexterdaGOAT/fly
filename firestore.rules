@@ -1,0 +1,234 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidContinent(c) {
+      return c is string && c in [
+        'north_america',
+        'south_america',
+        'europe',
+        'africa',
+        'asia',
+        'oceania',
+        'antarctica'
+      ];
+    }
+
+    function isValidMode(m) {
+      return m is string && m in ['air', 'car', 'foot'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation blueprint: SurvivalRoom (no existing()/diff() allowed here)
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+        'roomId', 'hostUid', 'hostName', 'continentId', 'difficultyTier',
+        'wave', 'waveKills', 'status', 'isOpen', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'roomId', 'hostUid', 'hostName', 'continentId', 'difficultyTier',
+        'wave', 'waveKills', 'status', 'isOpen', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidRoomCode(data.roomId) &&
+      isValidId(data.hostUid) &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 32 &&
+      isValidContinent(data.continentId) &&
+      data.difficultyTier is number && data.difficultyTier >= 1 && data.difficultyTier <= 50 &&
+      data.wave is number && data.wave >= 1 && data.wave <= 10000 &&
+      data.waveKills is number && data.waveKills >= 0 && data.waveKills <= 100000 &&
+      data.status is string && data.status in ['waiting', 'active', 'wave30', 'ended'] &&
+      data.isOpen is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: SurvivalPlayer (no PII)
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'uid', 'roomId', 'displayName', 'mode', 'x', 'y', 'z', 'yaw',
+        'hpPct', 'kills', 'alive', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'roomId', 'displayName', 'mode', 'x', 'y', 'z', 'yaw',
+        'hpPct', 'kills', 'alive', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      isValidRoomCode(data.roomId) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+      isValidMode(data.mode) &&
+      data.x is number && data.x >= -15000 && data.x <= 15000 &&
+      data.y is number && data.y >= -500 && data.y <= 15000 &&
+      data.z is number && data.z >= -15000 && data.z <= 15000 &&
+      data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+      data.hpPct is number && data.hpPct >= 0 && data.hpPct <= 100 &&
+      data.kills is number && data.kills >= 0 && data.kills <= 100000 &&
+      data.alive is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: SurvivalScore (public leaderboard, no PII)
+    function isValidScore(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'continentId', 'highestWave', 'kills',
+        'difficultyTier', 'isCoop', 'isPublic', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'continentId', 'highestWave', 'kills',
+        'difficultyTier', 'isCoop', 'isPublic', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+      isValidContinent(data.continentId) &&
+      data.highestWave is number && data.highestWave >= 1 && data.highestWave <= 10000 &&
+      data.kills is number && data.kills >= 0 && data.kills <= 1000000 &&
+      data.difficultyTier is number && data.difficultyTier >= 1 && data.difficultyTier <= 50 &&
+      data.isCoop is bool &&
+      data.isPublic is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    match /survivalRooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomCode(roomId);
+      allow list: if isSignedIn() && existing().isOpen == true;
+
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().wave == 1
+        && incoming().waveKills == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && isValidRoom(incoming())
+        && existing().status != 'ended'
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Host manages room progression, wave, continent & lifecycle
+          (
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'wave', 'waveKills', 'continentId', 'difficultyTier', 'status', 'isOpen', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Squadmate contributes wave kill progress during active play
+          (
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['waveKills', 'updatedAt']) &&
+            incoming().waveKills >= existing().waveKills &&
+            exists(/databases/$(database)/documents/survivalRooms/$(roomId)/players/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomId)
+        && existing().hostUid == request.auth.uid;
+
+      match /players/{playerId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/survivalRooms/$(roomId));
+
+        allow list: if isSignedIn()
+          && existing().roomId == roomId
+          && exists(/databases/$(database)/documents/survivalRooms/$(roomId));
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidPlayer(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().roomId == roomId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/survivalRooms/$(roomId));
+
+        allow update: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidPlayer(incoming())
+          && incoming().uid == existing().uid
+          && incoming().roomId == existing().roomId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'mode', 'x', 'y', 'z', 'yaw', 'hpPct', 'kills', 'alive', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/survivalRooms/$(roomId));
+
+        allow delete: if isVerifiedUser()
+          && isValidRoomCode(roomId)
+          && isValidId(playerId)
+          && (
+            playerId == request.auth.uid ||
+            get(/databases/$(database)/documents/survivalRooms/$(roomId)).data.hostUid == request.auth.uid
+          );
+      }
+    }
+
+    match /survivalScores/{scoreId} {
+      allow get: if isSignedIn() && isValidId(scoreId);
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(scoreId)
+        && isValidScore(incoming())
+        && incoming().uid == request.auth.uid
+        && scoreId == request.auth.uid + '_' + incoming().continentId
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(scoreId)
+        && isValidScore(incoming())
+        && incoming().uid == existing().uid
+        && incoming().continentId == existing().continentId
+        && incoming().uid == request.auth.uid
+        && incoming().highestWave >= existing().highestWave
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'highestWave', 'kills', 'difficultyTier', 'isCoop', 'isPublic', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(scoreId)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}

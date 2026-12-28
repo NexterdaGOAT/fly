@@ -452,6 +452,14 @@ export interface CombatTelemetry {
   bossDefeated: boolean;
   shotsFired: number;
   shotsHit: number;
+  endlessMode: boolean;
+  endlessWave: number;
+  endlessWaveKills: number;
+  endlessWaveTotal: number;
+  endlessDifficultyTier: number;
+  endlessBetweenWaveTimer: number;
+  endlessWave30Ready: boolean;
+  endlessTotalKills: number;
 }
 
 export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
@@ -538,4 +546,12 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   bossDefeated: false,
   shotsFired: 0,
   shotsHit: 0,
+  endlessMode: false,
+  endlessWave: 1,
+  endlessWaveKills: 0,
+  endlessWaveTotal: 11,
+  endlessDifficultyTier: 1,
+  endlessBetweenWaveTimer: 0,
+  endlessWave30Ready: false,
+  endlessTotalKills: 0,
 };

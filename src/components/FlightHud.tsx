@@ -33,6 +33,8 @@ interface FlightHudProps {
   radioMessage?: RadioMessage | null;
   onDeployFlares?: () => void;
   onSetWingmanOrder?: (order: WingmanOrder) => void;
+  endlessRoomCode?: string | null;
+  endlessSquadCount?: number;
 }
 
 const COMPASS_LABELS: Record<number, string> = {
@@ -65,6 +67,8 @@ export function FlightHud({
   radioMessage,
   onDeployFlares,
   onSetWingmanOrder,
+  endlessRoomCode = null,
+  endlessSquadCount = 0,
 }: FlightHudProps) {
   const spec = AIRCRAFT_SPECS[aircraftId];
   const isAir = c.mode === 'air';
@@ -328,6 +332,36 @@ export function FlightHud({
                   {c.nearestLandmark}
                 </span>
               </>
+            )}
+          </div>
+        ) : c.endlessMode ? (
+          <div
+            className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-amber-400/40"
+            style={{ background: 'rgba(18, 12, 10, 0.86)' }}
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wide">Wave</span>
+              <span className="font-mono-num text-xs sm:text-sm font-black text-white">
+                {c.endlessWave}
+              </span>
+            </div>
+            <div className="w-20 sm:w-32 h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-400 to-red-500 transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, (c.endlessWaveKills / Math.max(1, c.endlessWaveTotal)) * 100)}%`,
+                }}
+              />
+            </div>
+            <span className="font-mono-num text-[10px] text-amber-200 whitespace-nowrap">
+              {c.endlessBetweenWaveTimer > 0
+                ? `Next in ${c.endlessBetweenWaveTimer.toFixed(1)}s`
+                : `${Math.max(0, c.endlessWaveTotal - c.endlessWaveKills)} left · T${c.endlessDifficultyTier}`}
+            </span>
+            {endlessRoomCode && (
+              <span className="hidden sm:inline font-mono-num text-[10px] text-emerald-300 font-bold whitespace-nowrap border-l border-white/15 pl-2">
+                {endlessRoomCode} · {Math.max(1, endlessSquadCount)}p
+              </span>
             )}
           </div>
         ) : (

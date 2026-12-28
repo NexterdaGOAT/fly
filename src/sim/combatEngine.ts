@@ -24,7 +24,7 @@ import {
   type CombatJetRig,
   type SoldierRig,
 } from './combatModels';
-import { AIRPORTS, WATER_LEVEL, getBuildingCrateSpots, isNearAnyAirport } from './worldData';
+import { AIRPORTS, CONTINENT_AIRPORTS, WATER_LEVEL, getBuildingCrateSpots, isNearAnyAirport } from './worldData';
 import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './continents';
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
@@ -71,6 +71,7 @@ interface AIUnit {
   soldierRig?: SoldierRig;
   firingFlashTimer: number;
   isBoss?: boolean;
+  isEndlessWaveUnit?: boolean;
 }
 
 interface Projectile {
@@ -126,6 +127,8 @@ export interface CombatEvents {
   shakeImpulse: number;
   fpsRecoilImpulse: number;
   raidStageCompleted: string | null;
+  endlessWaveCleared: number | null;
+  endlessWave30Reached: boolean;
 }
 
 export interface PlayerGroundInput {
@@ -164,6 +167,27 @@ export class CombatEngine {
   public enemyDamageMult = 1.0;
   public battleResult: 'victory' | 'defeat' | null = null;
   public bossDefeated = false;
+  public endlessMode = false;
+  public endlessWave = 1;
+  public endlessWaveKills = 0;
+  public endlessWaveTotal = 11;
+  public endlessDifficultyTier = 1;
+  public endlessBetweenWaveTimer = 0;
+  public endlessWave30Ready = false;
+  public endlessWave30OfferedForContinent = false;
+  public endlessTotalKills = 0;
+  private endlessPendingSpawns: Array<{ kind: UnitKind; isBoss: boolean }> = [];
+  private endlessSpawnTimer = 0;
+  private endlessWave30EventQueued = false;
+  private endlessClearedEventWave: number | null = null;
+  private endlessAirportBases: Array<{
+    pillar: THREE.Mesh;
+    ring: THREE.Mesh;
+    baseRig: MilitaryBaseRig;
+    state: SectorState;
+    radius: number;
+    turretCooldown: number;
+  }> = [];
   private allBasesAceWarned = false;
   private pendingBlastKills: KillEvent[] = [];
   private pendingBlastDestroyed: DestroyedUnitEvent[] = [];
@@ -650,6 +674,7 @@ export class CombatEngine {
     const leavingExplore = this.exploreMode && !enabled;
     this.exploreMode = enabled;
     if (!enabled) this.commercialMode = false;
+    if (enabled && this.endlessMode) this.setEndlessMode(false);
     for (const u of this.units) {
       const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
       if (obj) obj.visible = !enabled && u.alive;
@@ -658,9 +683,9 @@ export class CombatEngine {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
       const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
-      sm.pillar.visible = !enabled;
-      sm.ring.visible = !enabled;
-      sm.baseRig.group.visible = !enabled;
+      sm.pillar.visible = !enabled && (!this.endlessMode || i === 0);
+      sm.ring.visible = !enabled && (!this.endlessMode || i === 0);
+      sm.baseRig.group.visible = !enabled && (!this.endlessMode || i === 0);
       sm.baseRig.runwayGroup.visible = !enabled || isOuterRunway;
       if (sm.fuelGroup) {
         sm.fuelGroup.visible = this.commercialMode && isOuterRunway;
@@ -684,6 +709,386 @@ export class CombatEngine {
       }
       this.lastEvent = 'Combat Mode — Capture all 15 enemy bases!';
       this.lastEventTimer = 3.2;
+    }
+  }
+
+  private clearEndlessUnits(): void {
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      if (!u.isEndlessWaveUnit) continue;
+      const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+      if (obj) {
+        this.group.remove(obj);
+        this.disposeRigObject(obj);
+      }
+      this.units.splice(i, 1);
+    }
+    this.endlessPendingSpawns.length = 0;
+  }
+
+  private clearEndlessAirportBases(): void {
+    for (const eb of this.endlessAirportBases) {
+      this.group.remove(eb.pillar);
+      eb.pillar.geometry.dispose();
+      (eb.pillar.material as THREE.Material).dispose();
+      this.group.remove(eb.ring);
+      eb.ring.geometry.dispose();
+      (eb.ring.material as THREE.Material).dispose();
+      this.group.remove(eb.baseRig.group);
+      eb.baseRig.dispose();
+    }
+    this.endlessAirportBases.length = 0;
+  }
+
+  private buildEndlessAirportBases(): void {
+    this.clearEndlessAirportBases();
+    const aps = (CONTINENT_AIRPORTS[this.activeContinent.id] || AIRPORTS).slice(0, 5);
+    for (let i = 0; i < aps.length; i++) {
+      const ap = aps[i];
+      const apRotY = (-ap.headingDeg * Math.PI) / 180;
+      const offsetDist = ap.runwayWidth * 0.5 + 118;
+      // Offset base compound right beside the airport runway so tarmac stays clear for landings/takeoffs
+      const bx = ap.x + Math.cos(apRotY) * offsetDist;
+      const bz = ap.z - Math.sin(apRotY) * offsetDist;
+      const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(ap.x, ap.z));
+      const radius = Math.max(360, Math.round(ap.runwayLength * 0.42));
+
+      const pillarHeight = 235;
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(6.5, 6.5, pillarHeight, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      pillar.position.set(bx, groundY + pillarHeight * 0.5, bz);
+      this.group.add(pillar);
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(radius - 9, radius, 40).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.34,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.position.set(ap.x, groundY + 2.6, ap.z);
+      this.group.add(ring);
+
+      const baseRig = buildMilitaryBase(bx, bz, 'ally', 0, 100 + i, {
+        headingDeg: ap.headingDeg,
+        length: 0,
+        width: 0,
+        offsetX: 0,
+        isIsland: false,
+      });
+      this.group.add(baseRig.group);
+
+      this.endlessAirportBases.push({
+        pillar,
+        ring,
+        baseRig,
+        radius,
+        turretCooldown: 0.8 + i * 0.15,
+        state: {
+          id: `endless_ap_${ap.id}`,
+          code: ap.icao,
+          name: `${ap.name} Base`,
+          reward: 'Allied Airport Base · Air / Tank / Foot',
+          x: ap.x,
+          z: ap.z,
+          owner: 'ally',
+          progress: 1,
+          tier: 0,
+          tierLabel: 'Allied Airport Base',
+          garrisonAlive: 0,
+          garrisonMax: 0,
+          distanceM: 0,
+          isIsland: false,
+          runwayHeadingDeg: ap.headingDeg,
+          runwayLength: ap.runwayLength,
+          runwayWidth: ap.runwayWidth,
+          runwayOffsetX: 0,
+        },
+      });
+    }
+  }
+
+  private buildEndlessWaveQueue(wave: number, tier: number): Array<{ kind: UnitKind; isBoss: boolean }> {
+    const total = Math.min(120, 8 + wave * 3 + (tier - 1) * 4);
+    const queue: Array<{ kind: UnitKind; isBoss: boolean }> = [];
+    const hasBoss = wave % 5 === 0;
+    const regularCount = hasBoss ? total - 1 : total;
+
+    for (let i = 0; i < regularCount; i++) {
+      const r = Math.random();
+      if (wave <= 4) {
+        queue.push({ kind: r < 0.72 ? 'soldier' : 'car', isBoss: false });
+      } else if (wave <= 9) {
+        queue.push({ kind: r < 0.48 ? 'soldier' : r < 0.84 ? 'car' : 'jet', isBoss: false });
+      } else {
+        queue.push({ kind: r < 0.38 ? 'soldier' : r < 0.72 ? 'car' : 'jet', isBoss: false });
+      }
+    }
+    if (hasBoss) {
+      queue.push({ kind: 'jet', isBoss: true });
+    }
+    return queue;
+  }
+
+  private spawnEndlessUnit(kind: UnitKind, isBoss: boolean): void {
+    const id = this.nextId++;
+    const hq = this.endlessAirportBases[0]?.state || BATTLE_SECTORS[0];
+    const px = this.mode === 'air' ? hq.x : this.mode === 'car' ? this.carPos.x : this.footPos.x;
+    const pz = this.mode === 'air' ? hq.z : this.mode === 'car' ? this.carPos.z : this.footPos.z;
+    let anchorX = hq.x;
+    let anchorZ = hq.z;
+    if (this.endlessAirportBases.length > 0) {
+      let bestD = Infinity;
+      for (const eb of this.endlessAirportBases) {
+        const d = Math.hypot(px - eb.state.x, pz - eb.state.z);
+        if (d < bestD) {
+          bestD = d;
+          anchorX = eb.state.x;
+          anchorZ = eb.state.z;
+        }
+      }
+      if (bestD > 1600) {
+        anchorX = px;
+        anchorZ = pz;
+      }
+    }
+    const angle = Math.random() * Math.PI * 2;
+    const rad = kind === 'jet' ? 560 + Math.random() * 280 : 280 + Math.random() * 190;
+    let x = anchorX + Math.cos(angle) * rad;
+    let z = anchorZ + Math.sin(angle) * rad;
+    let groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+
+    if (kind !== 'jet') {
+      const col = resolveGroundCollision(x, groundY, z, 3.0, 3.0, false);
+      x = col.x;
+      z = col.z;
+      groundY = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+    }
+
+    const waveHpMult =
+      (1 + (this.endlessDifficultyTier - 1) * 0.22 + (this.endlessWave - 1) * 0.045) *
+      this.activeAIProfile.hpMult;
+    const baseHp = kind === 'jet' ? (isBoss ? 290 : 88) : kind === 'car' ? 112 : 44;
+    const maxHp = Math.round(baseHp * waveHpMult);
+
+    const el = this.activeContinent.enemyLoadout;
+    const ai = this.activeAIProfile;
+    const enemyPlane = PLANE_CATALOG.find((p) => p.id === el.planeId) || PLANE_CATALOG[0];
+    const enemyVehicle = VEHICLE_CATALOG.find((v) => v.id === el.vehicleId) || VEHICLE_CATALOG[0];
+    const enemyWeapon = WEAPON_CATALOG.find((w) => w.id === el.weaponId) || WEAPON_CATALOG[0];
+
+    const unit: AIUnit = {
+      id,
+      faction: 'enemy',
+      kind,
+      isBoss,
+      isEndlessWaveUnit: true,
+      position: new THREE.Vector3(
+        x,
+        kind === 'jet' ? groundY + (isBoss ? 320 : 220 + Math.random() * 150) : groundY,
+        z
+      ),
+      velocity: new THREE.Vector3(),
+      yaw: Math.atan2(-(anchorX - x), -(anchorZ - z)),
+      pitch: 0,
+      roll: 0,
+      hp: maxHp,
+      maxHp,
+      alive: true,
+      respawnTimer: 999999,
+      fireCooldown: 0.7 + Math.random() * 1.2,
+      targetSectorIdx: 0,
+      orbitPhase: Math.random() * Math.PI * 2,
+      firingFlashTimer: 0,
+    };
+
+    if (kind === 'jet') {
+      unit.jetRig = buildCombatJetModel('enemy', {
+        hullHex: enemyPlane.hullHex,
+        secondaryHex: enemyPlane.secondaryHex,
+        glowHex: isBoss ? 0xfbbf24 : enemyPlane.liveryHex,
+        wingSpan: 5.0 + ai.tier * 0.25,
+        twinTail: ai.tier >= 2,
+        stealthChine: ai.tier >= 6,
+      });
+      if (isBoss) {
+        unit.jetRig.root.scale.setScalar(1.52);
+        const crown = new THREE.Mesh(
+          new THREE.OctahedronGeometry(2.1, 0),
+          new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+        );
+        crown.position.set(0, 4.2, 0);
+        unit.jetRig.root.add(crown);
+      }
+      unit.jetRig.root.position.copy(unit.position);
+      this.group.add(unit.jetRig.root);
+    } else if (kind === 'car') {
+      unit.carRig = buildArmoredCarModel('enemy', false, {
+        chassisStyle: enemyVehicle.chassisStyle,
+        paintHex: enemyVehicle.paintHex,
+        secondaryHex: enemyVehicle.secondaryHex,
+        accentHex: enemyVehicle.accentHex,
+      });
+      unit.carRig.root.position.copy(unit.position);
+      this.group.add(unit.carRig.root);
+    } else {
+      const suitHex = ai.tier >= 6 ? 0x1e2430 : ai.tier >= 4 ? 0x4b3b34 : 0x5c2e2e;
+      unit.soldierRig = buildSoldierModel('enemy', false, {
+        suitHex,
+        gearHex: enemyVehicle.secondaryHex,
+        accentHex: enemyWeapon.accentHex,
+        glowHex: ai.tier >= 6 ? 0xfbbf24 : 0xef4444,
+        gunHex: enemyWeapon.bodyHex,
+      });
+      unit.soldierRig.root.position.copy(unit.position);
+      this.group.add(unit.soldierRig.root);
+    }
+
+    this.units.push(unit);
+  }
+
+  private startEndlessWave(wave: number): void {
+    this.endlessWave = Math.max(1, Math.round(wave));
+    this.endlessWaveKills = 0;
+    this.endlessPendingSpawns = this.buildEndlessWaveQueue(this.endlessWave, this.endlessDifficultyTier);
+    this.endlessWaveTotal = this.endlessPendingSpawns.length;
+    this.endlessBetweenWaveTimer = 0;
+    this.endlessSpawnTimer = 0.2;
+    this.enemyDamageMult =
+      this.activeAIProfile.damageMult *
+      (1 + (this.endlessDifficultyTier - 1) * 0.16 + Math.min(1.8, (this.endlessWave - 1) * 0.025));
+
+    const bossTag = this.endlessWave % 5 === 0 ? ` · ${getBossAceProfile(this.activeContinent.id).callsign} inbound!` : '';
+    this.lastEvent = `WAVE ${this.endlessWave} (Tier ${this.endlessDifficultyTier}) · ${this.endlessWaveTotal} hostiles${bossTag}`;
+    this.lastEventTimer = 4.2;
+  }
+
+  public setEndlessMode(enabled: boolean, continent?: ContinentDef, difficultyTier = 1, startWave = 1): void {
+    this.clearEndlessUnits();
+    this.clearEndlessAirportBases();
+    this.endlessMode = enabled;
+    this.endlessWave30Ready = false;
+    this.endlessWave30OfferedForContinent = false;
+    this.endlessWave30EventQueued = false;
+    this.endlessClearedEventWave = null;
+    this.endlessBetweenWaveTimer = 0;
+    this.endlessTotalKills = 0;
+
+    if (!enabled) {
+      for (const u of this.units) {
+        if (u.faction === 'enemy') {
+          u.alive = true;
+          u.respawnTimer = 0;
+          const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+          if (obj) obj.visible = !this.exploreMode;
+        }
+      }
+      for (const sm of this.sectorMeshes) {
+        sm.pillar.visible = !this.exploreMode;
+        sm.ring.visible = !this.exploreMode;
+        sm.baseRig.group.visible = !this.exploreMode;
+        sm.baseRig.runwayGroup.visible = !this.exploreMode;
+      }
+      return;
+    }
+
+    if (continent) {
+      this.activeContinent = continent;
+      this.activeAIProfile = continent.aiProfile;
+    }
+    this.exploreMode = false;
+    this.commercialMode = false;
+    this.battleResult = null;
+    this.bossDefeated = false;
+    this.endlessDifficultyTier = Math.max(1, Math.round(difficultyTier));
+    this.kills = 0;
+    this.streakCount = 0;
+    this.killFeed = [];
+    this.hitCallout = null;
+    this.missileCooldown = 0;
+    this.reloading = false;
+    this.refreshGearStats(false);
+    this.playerHp = this.playerMaxHp;
+    this.ammo = this.maxAmmo;
+    this.planeFuel = 100;
+    this.tankFuel = 100;
+
+    for (const p of this.projectiles) this.group.remove(p.mesh);
+    this.projectiles.length = 0;
+
+    // Hide standard campaign bases during Endless — replaced by 5 allied airport bases
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      sm.state.owner = i === 0 ? 'ally' : 'enemy';
+      sm.state.progress = i === 0 ? 1 : -1;
+      sm.state.garrisonAlive = 0;
+      sm.state.garrisonMax = 0;
+      sm.pillar.visible = false;
+      sm.ring.visible = false;
+      sm.baseRig.group.visible = false;
+      sm.baseRig.runwayGroup.visible = false;
+      if (sm.fuelGroup) sm.fuelGroup.visible = false;
+    }
+
+    // Hide standard campaign enemy units so only Endless wave units attack
+    for (const u of this.units) {
+      if (u.faction === 'enemy') {
+        u.alive = false;
+        u.hp = 0;
+        u.respawnTimer = 999999;
+        const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+        if (obj) obj.visible = false;
+      } else {
+        this.respawnUnit(u);
+      }
+    }
+
+    this.regroundBasesToTerrain();
+    // Re-hide campaign bases after regroundBasesToTerrain(), then place the 5 allied airport bases
+    for (const sm of this.sectorMeshes) {
+      sm.pillar.visible = false;
+      sm.ring.visible = false;
+      sm.baseRig.group.visible = false;
+      sm.baseRig.runwayGroup.visible = false;
+      if (sm.fuelGroup) sm.fuelGroup.visible = false;
+    }
+    this.buildEndlessAirportBases();
+    this.resetLootCrates();
+    this.resetParkedAndChuteState();
+    const spawnAp = this.endlessAirportBases[0]?.state || BATTLE_SECTORS[0];
+    this.resetGroundPositionsNear(spawnAp.x + 56, spawnAp.z + 40, 0);
+    this.startEndlessWave(startWave);
+  }
+
+  public continuePastWave30(): void {
+    if (!this.endlessMode) return;
+    this.endlessWave30Ready = false;
+    this.endlessWave30EventQueued = false;
+    this.clearEndlessUnits();
+    this.startEndlessWave(31);
+  }
+
+  public syncEndlessFromHost(wave: number, difficultyTier: number): void {
+    if (!this.endlessMode) return;
+    const safeTier = Math.max(1, Math.round(difficultyTier));
+    if (safeTier !== this.endlessDifficultyTier) {
+      this.endlessDifficultyTier = safeTier;
+    }
+    if (wave > this.endlessWave && !this.endlessWave30Ready) {
+      this.clearEndlessUnits();
+      this.startEndlessWave(wave);
     }
   }
 
@@ -1222,6 +1627,16 @@ export class CombatEngine {
   }
 
   public startContinentBattle(continent: ContinentDef, saved?: SavedContinentProgress | null): void {
+    if (this.endlessMode) {
+      this.endlessMode = false;
+      this.clearEndlessUnits();
+      this.clearEndlessAirportBases();
+      this.endlessWave30Ready = false;
+      this.endlessWave30OfferedForContinent = false;
+      this.endlessWave30EventQueued = false;
+      this.endlessClearedEventWave = null;
+      this.endlessBetweenWaveTimer = 0;
+    }
     const tierDmgScale = 1 + (this.warTier - 1) * 0.14;
     const ai = continent.aiProfile;
     const el = continent.enemyLoadout;
@@ -1488,6 +1903,19 @@ export class CombatEngine {
     this.syncParkedColliders();
   }
 
+  public parkPlaneAt(pos: THREE.Vector3, yaw: number): void {
+    this.hasParkedPlane = true;
+    this.parkedPlanePos.copy(pos);
+    this.parkedPlaneYaw = yaw;
+    this.syncParkedColliders();
+  }
+
+  public clearParkedPlane(): void {
+    if (!this.hasParkedPlane) return;
+    this.hasParkedPlane = false;
+    this.syncParkedColliders();
+  }
+
   public isOnCommercialFuelStation(x: number, z: number): string | null {
     for (let i = 0; i < BATTLE_SECTORS.length; i++) {
       const def = BATTLE_SECTORS[i];
@@ -1510,6 +1938,14 @@ export class CombatEngine {
   }
 
   public isInAlliedBaseOrAirport(x: number, z: number): boolean {
+    if (this.endlessMode && this.endlessAirportBases.length > 0) {
+      for (const eb of this.endlessAirportBases) {
+        if (Math.hypot(x - eb.state.x, z - eb.state.z) <= eb.radius + 45) {
+          return true;
+        }
+      }
+      return isNearAnyAirport(x, z, 340);
+    }
     if (isNearAnyAirport(x, z, 280)) return true;
     for (let i = 0; i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
@@ -1893,7 +2329,29 @@ export class CombatEngine {
     isBlastKill = false
   ): void {
     u.alive = false;
-    if (u.isBoss && u.faction === 'enemy') {
+    if (this.endlessMode && u.faction === 'enemy') {
+      u.respawnTimer = 999999;
+      this.endlessWaveKills = Math.min(this.endlessWaveTotal, this.endlessWaveKills + 1);
+      this.endlessTotalKills++;
+      if (this.endlessWaveKills >= this.endlessWaveTotal && this.endlessPendingSpawns.length === 0) {
+        const cleared = this.endlessWave;
+        this.endlessClearedEventWave = cleared;
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.round(this.playerMaxHp * 0.2));
+        this.refillAmmoPercent(0.6);
+        this.refillFuelPercent(0.35);
+        if (cleared === 30 && !this.endlessWave30OfferedForContinent) {
+          this.endlessWave30OfferedForContinent = true;
+          this.endlessWave30Ready = true;
+          this.endlessWave30EventQueued = true;
+          this.lastEvent = 'WAVE 30 CLEARED! Choose: Keep Going (31+) or Next Continent (Harder)!';
+          this.lastEventTimer = 8.0;
+        } else {
+          this.endlessBetweenWaveTimer = 3.0;
+          this.lastEvent = `WAVE ${cleared} CLEARED! +20% HP · Next wave incoming…`;
+          this.lastEventTimer = 3.0;
+        }
+      }
+    } else if (u.isBoss && u.faction === 'enemy') {
       this.bossDefeated = true;
       u.respawnTimer = 999999;
       const ace = getBossAceProfile(this.activeContinent.id);
@@ -2071,6 +2529,8 @@ export class CombatEngine {
       shakeImpulse: 0,
       fpsRecoilImpulse: 0,
       raidStageCompleted: null,
+      endlessWaveCleared: null,
+      endlessWave30Reached: false,
     };
 
     const distToPlayer = center.distanceTo(playerPos);
@@ -2206,7 +2666,11 @@ export class CombatEngine {
       shakeImpulse: 0,
       fpsRecoilImpulse: 0,
       raidStageCompleted: null,
+      endlessWaveCleared: this.endlessClearedEventWave,
+      endlessWave30Reached: this.endlessWave30EventQueued,
     };
+    this.endlessClearedEventWave = null;
+    this.endlessWave30EventQueued = false;
 
     if (this.pendingBlastKills.length > 0) {
       events.killEvents.push(...this.pendingBlastKills);
@@ -2555,6 +3019,32 @@ export class CombatEngine {
       }
     }
 
+    // 1b. Endless Wave Survival Spawner & Wave Progression
+    if (this.endlessMode && active && !this.exploreMode && !this.battleResult && !this.endlessWave30Ready) {
+      if (this.endlessBetweenWaveTimer > 0) {
+        this.endlessBetweenWaveTimer -= clampedDt;
+        if (this.endlessBetweenWaveTimer <= 0) {
+          this.clearEndlessUnits();
+          this.startEndlessWave(this.endlessWave + 1);
+        }
+      } else if (this.endlessPendingSpawns.length > 0) {
+        this.endlessSpawnTimer -= clampedDt;
+        if (this.endlessSpawnTimer <= 0) {
+          let activeEndless = 0;
+          for (let ei = 0; ei < this.units.length; ei++) {
+            if (this.units[ei].isEndlessWaveUnit && this.units[ei].alive) activeEndless++;
+          }
+          if (activeEndless < 16) {
+            const next = this.endlessPendingSpawns.shift()!;
+            this.spawnEndlessUnit(next.kind, next.isBoss);
+            this.endlessSpawnTimer = 0.55;
+          } else {
+            this.endlessSpawnTimer = 0.4;
+          }
+        }
+      }
+    }
+
     // 2. Step AI Units (Streamed defenders around active frontier bases)
     let allyCount = 1;
     let enemyCount = 0;
@@ -2562,6 +3052,9 @@ export class CombatEngine {
     for (let i = 0; !this.exploreMode && i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive) {
+        if (this.endlessMode && u.faction === 'enemy') {
+          continue;
+        }
         if (u.isBoss && u.faction === 'enemy' && this.bossDefeated) {
           continue;
         }
@@ -2576,7 +3069,7 @@ export class CombatEngine {
       else enemyCount++;
 
       // Pull distant enemy units toward the nearest uncaptured base to the player so every base feels defended
-      if (u.faction === 'enemy' && !u.isBoss) {
+      if (u.faction === 'enemy' && !u.isBoss && !this.endlessMode) {
         const curSec = this.sectorMeshes[u.targetSectorIdx];
         if (!curSec || curSec.state.owner === 'ally' || u.position.distanceTo(playerPos) > 1900) {
           const nearIdx = this.getNearestEnemyBaseIdx(playerPos.x, playerPos.z);
@@ -2610,7 +3103,9 @@ export class CombatEngine {
 
       if (isEnemy && active) {
         const dp = u.position.distanceTo(playerPos);
-        const detectRange = (u.kind === 'jet' ? 1400 : u.kind === 'car' ? 540 : 420) * ai.detectionMult;
+        const detectRange = this.endlessMode
+          ? 6000
+          : (u.kind === 'jet' ? 1400 : u.kind === 'car' ? 540 : 420) * ai.detectionMult;
         if (dp < detectRange) {
           targetPos = playerPos;
           targetVel = this.playerVel;
@@ -3056,7 +3551,71 @@ export class CombatEngine {
     let securedBaseName: string | null = null;
     let bestSecuredDist = Infinity;
 
-    for (let i = 0; i < this.sectorMeshes.length; i++) {
+    if (this.endlessMode && this.endlessAirportBases.length > 0) {
+      for (let i = 0; i < this.endlessAirportBases.length; i++) {
+        const eb = this.endlessAirportBases[i];
+        const dp = Math.hypot(playerPos.x - eb.state.x, playerPos.z - eb.state.z);
+        eb.state.distanceM = Math.round(dp);
+        eb.baseRig.radarDish.rotation.y = elapsed * 0.9 + i;
+        eb.baseRig.flagMesh.rotation.y = Math.sin(elapsed * 3.1 + i) * 0.16;
+
+        if (dp <= eb.radius && dp < bestSecuredDist) {
+          bestSecuredDist = dp;
+          inSecuredBase = true;
+          securedBaseName = eb.state.code;
+          activeBase = {
+            code: eb.state.code,
+            name: eb.state.name,
+            reward: 'Allied Base · Air / Tank / Foot',
+            owner: 'ally',
+            progress: 1,
+            tier: 0,
+            tierLabel: 'Allied Airport Base',
+            garrisonAlive: 0,
+            garrisonMax: 0,
+            inRepairZone: true,
+            raidAirDone: false,
+            raidCarDone: false,
+            raidFootDone: false,
+          };
+          if (active) {
+            this.playerHp = Math.min(
+              this.playerMaxHp,
+              this.playerHp + 12 * (this.armory.repairMult + this.eqDuty.repairBonus) * clampedDt
+            );
+          }
+        }
+
+        // Automated allied defense turret at each airport base
+        if (active) {
+          eb.turretCooldown -= clampedDt;
+          let tTarget: THREE.Vector3 | null = null;
+          let tDist = 620;
+          for (const u of this.units) {
+            if (!u.alive || u.faction !== 'enemy') continue;
+            const d = u.position.distanceTo(eb.baseRig.turretWorldPos);
+            if (d < tDist) {
+              tDist = d;
+              tTarget = u.position;
+            }
+          }
+          if (tTarget) {
+            eb.baseRig.turretPivot.rotation.y = Math.atan2(
+              -(tTarget.x - eb.baseRig.turretWorldPos.x),
+              -(tTarget.z - eb.baseRig.turretWorldPos.z)
+            );
+            if (eb.turretCooldown <= 0) {
+              eb.turretCooldown = 1.05;
+              this._tmpDir.copy(tTarget).sub(eb.baseRig.turretWorldPos).normalize();
+              this._tmpVec.copy(eb.baseRig.turretWorldPos).addScaledVector(this._tmpDir, 4.5);
+              this.fireProjectile(this._tmpVec, this._tmpDir, 195, 'ally', false, false, 20);
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = 0; !this.endlessMode && i < this.sectorMeshes.length; i++) {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
       const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
@@ -3214,7 +3773,7 @@ export class CombatEngine {
     this.allyScore = allyBases;
     this.enemyScore = enemyBasesRemaining;
 
-    if (active && !this.exploreMode && !this.battleResult && enemyBasesRemaining <= 0) {
+    if (active && !this.exploreMode && !this.endlessMode && !this.battleResult && enemyBasesRemaining <= 0) {
       if (this.bossDefeated) {
         this.battleResult = 'victory';
       } else if (!this.allBasesAceWarned) {
@@ -3408,7 +3967,9 @@ export class CombatEngine {
         enemyMaxScore: ENEMY_BASE_COUNT,
         allyCount,
         enemyCount,
-        sectors: this.sectorMeshes.map((sm) => ({ ...sm.state })),
+        sectors: this.endlessMode
+          ? this.endlessAirportBases.map((eb) => ({ ...eb.state }))
+          : this.sectorMeshes.map((sm) => ({ ...sm.state })),
         targets: targets.slice(0, 10),
         blips,
         hitMarkerTimer: this.hitMarkerTimer,
@@ -3463,12 +4024,21 @@ export class CombatEngine {
         bossDefeated: this.bossDefeated,
         shotsFired: this.shotsFired,
         shotsHit: this.shotsHit,
+        endlessMode: this.endlessMode,
+        endlessWave: this.endlessWave,
+        endlessWaveKills: this.endlessWaveKills,
+        endlessWaveTotal: this.endlessWaveTotal,
+        endlessDifficultyTier: this.endlessDifficultyTier,
+        endlessBetweenWaveTimer: Math.max(0, Math.round(this.endlessBetweenWaveTimer * 10) / 10),
+        endlessWave30Ready: this.endlessWave30Ready,
+        endlessTotalKills: this.endlessTotalKills,
       },
     };
   }
 
   public dispose(): void {
     clearColliderGroup('parked');
+    this.clearEndlessAirportBases();
     this.carRig.dispose();
     this.footRig.dispose();
     for (const sm of this.sectorMeshes) {

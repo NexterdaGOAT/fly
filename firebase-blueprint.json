@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "SurvivalRoom": {
+      "title": "SurvivalRoom",
+      "description": "Online co-op room for Endless Wave Survival mode.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short join code for the room."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public callsign of the room host."
+        },
+        "continentId": {
+          "type": "string",
+          "enum": [
+            "north_america",
+            "south_america",
+            "europe",
+            "africa",
+            "asia",
+            "oceania",
+            "antarctica"
+          ],
+          "description": "Active Endless Survival continent theater."
+        },
+        "difficultyTier": {
+          "type": "number",
+          "description": "Escalating Endless difficulty tier (1+)."
+        },
+        "wave": {
+          "type": "number",
+          "description": "Current wave number (1+)."
+        },
+        "waveKills": {
+          "type": "number",
+          "description": "Enemies defeated in the current wave."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "wave30", "ended"],
+          "description": "Current lifecycle status of the room."
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "Whether the room appears in the public lobby list."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room update."
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "hostName",
+        "continentId",
+        "difficultyTier",
+        "wave",
+        "waveKills",
+        "status",
+        "isOpen",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurvivalPlayer": {
+      "title": "SurvivalPlayer",
+      "description": "Live squadmate state inside an Endless Survival room (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the squadmate."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Parent survival room ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public pilot callsign."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["air", "car", "foot"],
+          "description": "Current vehicle mode of the player."
+        },
+        "x": { "type": "number", "description": "World X coordinate." },
+        "y": { "type": "number", "description": "World Y coordinate." },
+        "z": { "type": "number", "description": "World Z coordinate." },
+        "yaw": { "type": "number", "description": "Heading yaw in radians." },
+        "hpPct": { "type": "number", "description": "Current health percentage (0-100)." },
+        "kills": { "type": "number", "description": "Total kills in this room." },
+        "alive": { "type": "boolean", "description": "Whether the player is currently alive." },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last position/status sync."
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "displayName",
+        "mode",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "hpPct",
+        "kills",
+        "alive",
+        "updatedAt"
+      ]
+    },
+    "SurvivalScore": {
+      "title": "SurvivalScore",
+      "description": "Public personal-best Endless Wave Survival leaderboard record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public pilot callsign."
+        },
+        "continentId": {
+          "type": "string",
+          "enum": [
+            "north_america",
+            "south_america",
+            "europe",
+            "africa",
+            "asia",
+            "oceania",
+            "antarctica"
+          ],
+          "description": "Continent where the record was set."
+        },
+        "highestWave": {
+          "type": "number",
+          "description": "Highest wave reached."
+        },
+        "kills": {
+          "type": "number",
+          "description": "Total enemies eliminated during the run."
+        },
+        "difficultyTier": {
+          "type": "number",
+          "description": "Endless tier when the score was recorded."
+        },
+        "isCoop": {
+          "type": "boolean",
+          "description": "Whether the run was in an online co-op room."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the score is listed on the public leaderboard."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "continentId",
+        "highestWave",
+        "kills",
+        "difficultyTier",
+        "isCoop",
+        "isPublic",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/survivalRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/SurvivalRoom" },
+      "description": "Active and waiting online co-op Endless Survival rooms."
+    },
+    "/survivalRooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/SurvivalPlayer" },
+      "description": "Live squadmate telemetry subcollection inside a survival room."
+    },
+    "/survivalScores/{scoreId}": {
+      "schema": { "$ref": "#/entities/SurvivalScore" },
+      "description": "Global leaderboard personal-best records keyed by {uid}_{continentId}."
+    }
+  }
+}

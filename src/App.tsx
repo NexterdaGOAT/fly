@@ -12,10 +12,23 @@ import { SortieBriefingModal } from './components/SortieBriefingModal';
 import { DebriefModal } from './components/DebriefModal';
 import { AchievementsModal } from './components/AchievementsModal';
 import { AchievementToast, type AchievementToastItem } from './components/AchievementToast';
+import { EndlessLobbyModal } from './components/EndlessLobbyModal';
+import { Wave30Modal } from './components/Wave30Modal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
 import { getBossAceProfile, loadGameSettings, saveGameSettings, type GameSettings } from './sim/gameSettings';
 import { RadioCommsManager, type RadioMessage } from './sim/radioComms';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { auth } from './sim/firebase';
+import {
+  leaveSurvivalRoom,
+  pushSquadmateState,
+  submitSurvivalScore,
+  subscribeToSurvivalRoom,
+  updateRoomHostState,
+  type OnlineSquadmate,
+  type OnlineSurvivalRoom,
+} from './sim/endlessOnline';
 import {
   createLocalAccount,
   getActiveLocalUser,
@@ -492,6 +505,249 @@ export default function App() {
     creditsStart: 0,
     medalsStart: [] as string[],
   });
+
+  // Endless Wave Survival + Firebase Online Co-op state
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [endlessLobbyOpen, setEndlessLobbyOpen] = useState(false);
+  const [endlessMode, setEndlessMode] = useState(false);
+  const [endlessContinentId, setEndlessContinentId] = useState<ContinentId>('north_america');
+  const [endlessTier, setEndlessTier] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('skyline_endless_v1');
+      if (raw) return Math.max(1, Number(JSON.parse(raw).difficultyTier) || 1);
+    } catch {
+      // ignore
+    }
+    return 1;
+  });
+  const [endlessUnlockedIdx, setEndlessUnlockedIdx] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('skyline_endless_v1');
+      if (raw) return Math.max(0, Math.min(CONTINENTS.length - 1, Number(JSON.parse(raw).unlockedIdx) || 0));
+    } catch {
+      // ignore
+    }
+    return 0;
+  });
+  const [endlessBestWave, setEndlessBestWave] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('skyline_endless_v1');
+      if (raw) return Math.max(0, Number(JSON.parse(raw).bestWave) || 0);
+    } catch {
+      // ignore
+    }
+    return 0;
+  });
+  const [wave30Open, setWave30Open] = useState(false);
+  const [onlineRoom, setOnlineRoom] = useState<OnlineSurvivalRoom | null>(null);
+  const [squadmates, setSquadmates] = useState<OnlineSquadmate[]>([]);
+  const endlessModeRef = useRef(false);
+  const onlineRoomRef = useRef<OnlineSurvivalRoom | null>(null);
+  const combatRef = useRef<CombatTelemetry>(DEFAULT_COMBAT_TELEMETRY);
+  const endlessContinentRef = useRef<ContinentId>('north_america');
+  const endlessTierRef = useRef(endlessTier);
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  endlessModeRef.current = endlessMode;
+  onlineRoomRef.current = onlineRoom;
+  combatRef.current = combat;
+  endlessContinentRef.current = endlessContinentId;
+  endlessTierRef.current = endlessTier;
+  firebaseUserRef.current = firebaseUser;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'skyline_endless_v1',
+        JSON.stringify({
+          difficultyTier: endlessTier,
+          unlockedIdx: endlessUnlockedIdx,
+          bestWave: endlessBestWave,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [endlessTier, endlessUnlockedIdx, endlessBestWave]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setFirebaseUser(u);
+    });
+    return () => unsub();
+  }, []);
+
+  const launchEndlessLocal = useCallback(
+    (continentId: ContinentId, tier: number, startWave = 1) => {
+      const def = CONTINENT_MAP[continentId];
+      setEndlessMode(true);
+      setEndlessContinentId(continentId);
+      setEndlessTier(tier);
+      setEndlessLobbyOpen(false);
+      setWave30Open(false);
+      setCommercialMode(false);
+      setExploreMode(false);
+      setCrashReason(null);
+      setSimState((prev) => ({
+        ...prev,
+        weather: def.weather,
+        timeOfDay: def.timeOfDay,
+        paused: false,
+      }));
+      actionsRef.current?.startEndless(continentId, tier, startWave);
+      setPhase('flying');
+      radioManagerRef.current.clear();
+      if (radioManagerRef.current.push('COMMAND', `Endless Waves live over ${def.name} (Tier ${tier}). Defend HQ!`, 'high', 'endless_start', 6, 4.0)) {
+        const cur = radioManagerRef.current.update(0);
+        if (cur) setRadioMessage({ ...cur });
+      }
+    },
+    []
+  );
+
+  // Real-time Firestore room & squadmate subscription
+  useEffect(() => {
+    const roomId = onlineRoom?.roomId;
+    if (!roomId || !firebaseUser) return;
+    const unsub = subscribeToSurvivalRoom(
+      roomId,
+      (nextRoom) => {
+        if (!nextRoom || nextRoom.status === 'ended') {
+          setOnlineRoom(null);
+          setSquadmates([]);
+          return;
+        }
+        setOnlineRoom(nextRoom);
+        const amHost = nextRoom.hostUid === firebaseUser.uid;
+        if (!amHost) {
+          if (nextRoom.status === 'active') {
+            if (!endlessModeRef.current || nextRoom.continentId !== endlessContinentRef.current) {
+              launchEndlessLocal(nextRoom.continentId, nextRoom.difficultyTier, nextRoom.wave);
+            } else {
+              actionsRef.current?.syncEndlessHostWave(nextRoom.wave, nextRoom.difficultyTier);
+            }
+            setWave30Open(false);
+          } else if (nextRoom.status === 'wave30') {
+            setWave30Open(true);
+          }
+        }
+      },
+      (players) => {
+        setSquadmates(players);
+      }
+    );
+    return () => unsub();
+  }, [onlineRoom?.roomId, firebaseUser, launchEndlessLocal]);
+
+  // Throttled live position push (1.3s interval, never inside rAF/onSnapshot)
+  useEffect(() => {
+    if (!endlessMode || phase !== 'flying' || !onlineRoom?.roomId || !firebaseUser) return;
+    const id = window.setInterval(() => {
+      const c = combatRef.current;
+      const rm = onlineRoomRef.current;
+      if (!rm) return;
+      void pushSquadmateState(rm.roomId, {
+        displayName: firebaseUser.displayName || undefined,
+        mode: c.mode,
+        x: c.posX,
+        y: c.posY,
+        z: c.posZ,
+        yaw: (c.vehicleHeadingDeg * Math.PI) / 180,
+        hpPct: c.playerMaxHp > 0 ? Math.round((c.playerHp / c.playerMaxHp) * 100) : 100,
+        kills: c.endlessTotalKills,
+        alive: c.playerHp > 0,
+      }).catch(() => {
+        // non-fatal transient network hiccup
+      });
+    }, 1300);
+    return () => window.clearInterval(id);
+  }, [endlessMode, phase, onlineRoom?.roomId, firebaseUser]);
+
+  const handleEndlessWaveClear = useCallback((wave: number) => {
+    setEndlessBestWave((prev) => Math.max(prev, wave));
+    const rm = onlineRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u && rm.hostUid === u.uid && wave !== 30) {
+      void updateRoomHostState(rm.roomId, { wave: wave + 1, waveKills: 0 }).catch(() => {});
+    }
+    if (u && (wave % 5 === 0 || wave >= 30)) {
+      void submitSurvivalScore(
+        endlessContinentRef.current,
+        wave,
+        combatRef.current.endlessTotalKills,
+        endlessTierRef.current,
+        Boolean(rm),
+        u.displayName || undefined
+      ).catch(() => {});
+    }
+  }, []);
+
+  const handleEndlessWave30 = useCallback(() => {
+    setEndlessBestWave((prev) => Math.max(prev, 30));
+    setWave30Open(true);
+    const rm = onlineRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u && rm.hostUid === u.uid) {
+      void updateRoomHostState(rm.roomId, { wave: 30, status: 'wave30' }).catch(() => {});
+    }
+    if (u) {
+      void submitSurvivalScore(
+        endlessContinentRef.current,
+        30,
+        combatRef.current.endlessTotalKills,
+        endlessTierRef.current,
+        Boolean(rm),
+        u.displayName || undefined
+      ).catch(() => {});
+    }
+  }, []);
+
+  const handleWave30KeepGoing = useCallback(() => {
+    setWave30Open(false);
+    actionsRef.current?.continueEndlessWave30();
+    const rm = onlineRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u && rm.hostUid === u.uid) {
+      void updateRoomHostState(rm.roomId, { wave: 31, waveKills: 0, status: 'active' }).catch(() => {});
+    }
+  }, []);
+
+  const handleWave30NextContinent = useCallback(() => {
+    const curIdx = CONTINENTS.findIndex((c) => c.id === endlessContinentRef.current);
+    const nextIdx = (curIdx + 1) % CONTINENTS.length;
+    const nextCont = CONTINENTS[nextIdx].id;
+    const nextTier = endlessTierRef.current + 1;
+    setEndlessUnlockedIdx((prev) => Math.max(prev, nextIdx));
+    setWave30Open(false);
+    const rm = onlineRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u && rm.hostUid === u.uid) {
+      void updateRoomHostState(rm.roomId, {
+        continentId: nextCont,
+        difficultyTier: nextTier,
+        wave: 1,
+        waveKills: 0,
+        status: 'active',
+      }).catch(() => {});
+    }
+    launchEndlessLocal(nextCont, nextTier, 1);
+  }, [launchEndlessLocal]);
+
+  const handleLeaveOnlineRoom = useCallback(() => {
+    const rm = onlineRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u) {
+      void leaveSurvivalRoom(rm.roomId, rm.hostUid === u.uid);
+    }
+    setOnlineRoom(null);
+    setSquadmates([]);
+  }, []);
+
+  const handleHostLaunchEndless = useCallback(() => {
+    const rm = onlineRoomRef.current;
+    if (!rm) return;
+    void updateRoomHostState(rm.roomId, { status: 'active', wave: 1, waveKills: 0, isOpen: true }).catch(() => {});
+    launchEndlessLocal(rm.continentId, rm.difficultyTier, 1);
+  }, [launchEndlessLocal]);
 
   useEffect(() => {
     saveGameSettings(gameSettings);
@@ -1176,6 +1432,25 @@ export default function App() {
   const handleCombatTelemetry = useCallback((ct: CombatTelemetry) => setCombat(ct), []);
 
   const handleCrash = useCallback((reason: string) => {
+    if (endlessModeRef.current) {
+      const c = combatRef.current;
+      const reachedWave = Math.max(1, c.endlessWave);
+      setEndlessBestWave((prev) => Math.max(prev, reachedWave));
+      const u = firebaseUserRef.current;
+      if (u) {
+        void submitSurvivalScore(
+          endlessContinentRef.current,
+          reachedWave,
+          c.endlessTotalKills,
+          endlessTierRef.current,
+          Boolean(onlineRoomRef.current),
+          u.displayName || undefined
+        ).catch(() => {});
+      }
+      setCrashReason(`${reason} · Reached Wave ${reachedWave} (${c.endlessTotalKills} kills)`);
+      setPhase('crashed');
+      return;
+    }
     if (commercialModeRef.current) {
       const fine = Math.min(careerRef.current.credits, COMMERCIAL_CRASH_FINE);
       const remaining = Math.max(0, careerRef.current.credits - fine);
@@ -1614,6 +1889,8 @@ export default function App() {
     const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    setEndlessMode(false);
+    setWave30Open(false);
     actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(false);
     actionsRef.current?.loadContinent(def.id, savedCont);
@@ -1682,6 +1959,8 @@ export default function App() {
       setCommercialRoute(nextRoute);
       setCommercialMode(true);
       setExploreMode(false);
+      setEndlessMode(false);
+      setWave30Open(false);
       setCampaign((prev) => ({ ...prev, activeContinent: targetContinentId, exploreMode: false }));
       setSimState((prev) => ({
         ...prev,
@@ -1727,6 +2006,8 @@ export default function App() {
     const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    setEndlessMode(false);
+    setWave30Open(false);
     actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(true);
     actionsRef.current?.loadContinent(def.id, savedCont);
@@ -1864,6 +2145,11 @@ export default function App() {
         onCommercialArrival={handleCommercialArrival}
         onGamepadStatus={handleGamepadStatus}
         onRadioEvent={handleRadioEvent}
+        remoteSquadmates={
+          firebaseUser ? squadmates.filter((sq) => sq.uid !== firebaseUser.uid) : []
+        }
+        onEndlessWaveClear={handleEndlessWaveClear}
+        onEndlessWave30={handleEndlessWave30}
         onActionsReady={handleActionsReady}
       />
 
@@ -1900,6 +2186,7 @@ export default function App() {
           commercialMissingLabel={commercialMissingLabel}
           commercialLockBadge={commercialLockBadge}
           onStartCommercial={handleStartCommercial}
+          onOpenEndless={() => setEndlessLobbyOpen(true)}
           activeUsername={activeUsername}
           onOpenAccount={() => setAccountModalOpen(true)}
           gamepadConnected={gamepadConnected}
@@ -1941,6 +2228,8 @@ export default function App() {
                 : null
             }
             onNextLandmark={() => actionsRef.current?.flyToNextLandmark()}
+            endlessRoomCode={endlessMode ? onlineRoom?.roomId || null : null}
+            endlessSquadCount={squadmates.length}
           />
 
           {!isTouchDevice && (
@@ -2578,6 +2867,37 @@ export default function App() {
       )}
 
       <AchievementToast item={activeToast} />
+
+      <EndlessLobbyModal
+        open={endlessLobbyOpen}
+        conqueredCount={campaign.conquered.length}
+        unlockedContinentIdx={endlessUnlockedIdx}
+        difficultyTier={endlessTier}
+        bestWave={endlessBestWave}
+        firebaseUser={firebaseUser}
+        activeRoom={onlineRoom}
+        squadmates={squadmates}
+        onClose={() => setEndlessLobbyOpen(false)}
+        onStartSolo={(contId, tier) => launchEndlessLocal(contId, tier, 1)}
+        onRoomJoined={(rm) => setOnlineRoom(rm)}
+        onHostLaunch={handleHostLaunchEndless}
+        onLeaveRoom={handleLeaveOnlineRoom}
+      />
+
+      <Wave30Modal
+        open={wave30Open && endlessMode}
+        continentName={CONTINENT_MAP[endlessContinentId]?.name || 'Theater'}
+        nextContinentName={
+          CONTINENTS[(CONTINENTS.findIndex((c) => c.id === endlessContinentId) + 1) % CONTINENTS.length]
+            ?.name || 'Next Theater'
+        }
+        currentTier={endlessTier}
+        nextTier={endlessTier + 1}
+        isCoopHost={Boolean(onlineRoom && firebaseUser && onlineRoom.hostUid === firebaseUser.uid)}
+        isCoopGuest={Boolean(onlineRoom && firebaseUser && onlineRoom.hostUid !== firebaseUser.uid)}
+        onKeepGoing={handleWave30KeepGoing}
+        onNextContinent={handleWave30NextContinent}
+      />
     </div>
   );
 }

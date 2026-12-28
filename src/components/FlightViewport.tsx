@@ -37,6 +37,7 @@ import { getSolidSurfaceHeight, getSurfaceHeight, sweepSphereVsWorld } from '../
 import { buildCityTraffic } from '../sim/cityTraffic';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../sim/gameSettings';
 import { pollGamepad, triggerGamepadRumble, type WingmanOrder } from '../sim/gamepadInput';
+import type { OnlineSquadmate } from '../sim/endlessOnline';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -76,6 +77,9 @@ export interface FlightViewportActions {
   deployFlares: () => void;
   setWingmanOrder: (order: WingmanOrder) => void;
   captureScreenshot: () => void;
+  startEndless: (continentId: ContinentId, difficultyTier: number, startWave?: number) => void;
+  continueEndlessWave30: () => void;
+  syncEndlessHostWave: (wave: number, difficultyTier: number) => void;
 }
 
 interface FlightViewportProps {
@@ -101,6 +105,9 @@ interface FlightViewportProps {
   onToggleMute: () => void;
   onGamepadStatus?: (connected: boolean, label: string) => void;
   onRadioEvent?: (speaker: 'COMMAND' | 'WING 1' | 'AWACS' | 'RWR', text: string, priority: 'low' | 'medium' | 'high' | 'critical', key: string) => void;
+  remoteSquadmates?: OnlineSquadmate[];
+  onEndlessWaveClear?: (wave: number) => void;
+  onEndlessWave30?: () => void;
   onActionsReady: (actions: FlightViewportActions) => void;
 }
 
@@ -142,6 +149,9 @@ export function FlightViewport({
   onToggleMute,
   onGamepadStatus,
   onRadioEvent,
+  remoteSquadmates = [],
+  onEndlessWaveClear,
+  onEndlessWave30,
   onActionsReady,
 }: FlightViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -169,6 +179,9 @@ export function FlightViewport({
   const muteRef = useRef(onToggleMute);
   const gamepadCbRef = useRef(onGamepadStatus);
   const radioCbRef = useRef(onRadioEvent);
+  const remoteSquadmatesRef = useRef<OnlineSquadmate[]>(remoteSquadmates);
+  const endlessWaveClearRef = useRef(onEndlessWaveClear);
+  const endlessWave30Ref = useRef(onEndlessWave30);
   const initialSpawnRef = useRef(initialSpawn);
   const touchRef = useRef<TouchInputState>({ ...EMPTY_TOUCH_INPUT });
 
@@ -193,6 +206,9 @@ export function FlightViewport({
   muteRef.current = onToggleMute;
   gamepadCbRef.current = onGamepadStatus;
   radioCbRef.current = onRadioEvent;
+  remoteSquadmatesRef.current = remoteSquadmates;
+  endlessWaveClearRef.current = onEndlessWaveClear;
+  endlessWave30Ref.current = onEndlessWave30;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -266,6 +282,23 @@ export function FlightViewport({
     const atmosphere = createAtmosphereSystem(scene, isSoftwareGl);
     const world = buildWorld(maxAniso, isSoftwareGl);
     scene.add(world.group);
+
+    // Lightweight live co-op squadmate 3D rigs (emerald/cyan beacons)
+    const squadGroup = new THREE.Group();
+    scene.add(squadGroup);
+    const squadBodyMat = new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x065f46, emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.55 });
+    const squadTrimMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    const squadJetBodyGeo = new THREE.ConeGeometry(1.5, 9.5, 6);
+    squadJetBodyGeo.rotateX(-Math.PI / 2);
+    const squadJetWingGeo = new THREE.BoxGeometry(10.5, 0.3, 3.2);
+    const squadCarGeo = new THREE.BoxGeometry(3.6, 2.0, 6.2);
+    const squadFootGeo = new THREE.CapsuleGeometry(0.65, 1.3, 4, 6);
+    const squadBeaconGeo = new THREE.CylinderGeometry(0.55, 0.55, 42, 6, 1, true);
+    const squadBeaconMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    const squadMeshes = new Map<
+      string,
+      { root: THREE.Group; jet: THREE.Group; car: THREE.Mesh; foot: THREE.Mesh; pos: THREE.Vector3; yaw: number }
+    >();
 
     // Living City Traffic Pool (batched InstancedMesh on 15x15 city road grid)
     const cityTraffic = buildCityTraffic();
@@ -403,12 +436,16 @@ export function FlightViewport({
     let wreckOrbitDist = 34;
     let wreckZoomScale = 1.0;
 
-    // Pilotless runaway aircraft after mid-air bailout — flies on, banks & dives into terrain/buildings/water
+    // Pilotless runaway aircraft after exiting air mode — keeps flying or rolling (even inside bases) until crash or stop
     const ghostPlane = {
       active: false,
+      airborne: true,
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       quat: new THREE.Quaternion(),
+      throttle: 0,
+      yaw: 0,
+      heightOffset: 2.0,
       rollRate: 0.35,
       age: 0,
       lastTrail: 0,
@@ -554,18 +591,26 @@ export function FlightViewport({
           return { allowed: true };
         }
         const prevMode = combat.mode;
+        const leaveSpeed = physics.airspeedMps;
+        const leaveThrottle = physics.throttle;
+        const leavePos = physics.position.clone();
+        const leaveQuat = physics.quaternion.clone();
+        const leaveVel = physics.velocity.clone();
         const res = combat.tryRequestModeSwitch(mode, physics.position, physics.quaternion, physics.onGround);
         if (!res.allowed) return res;
 
         if (res.parachuted) {
           // Launch abandoned aircraft forward on its exact velocity vector so you watch it crash!
           ghostPlane.active = true;
-          ghostPlane.pos.copy(physics.position);
-          ghostPlane.quat.copy(physics.quaternion);
-          _ghostFwd.set(0, 0, -1).applyQuaternion(physics.quaternion);
-          const launchSpd = Math.max(58, physics.airspeedMps);
-          if (physics.velocity.lengthSq() > 400) {
-            ghostPlane.vel.copy(physics.velocity);
+          ghostPlane.airborne = true;
+          ghostPlane.pos.copy(leavePos);
+          ghostPlane.quat.copy(leaveQuat);
+          ghostPlane.throttle = leaveThrottle;
+          _ghostFwd.set(0, 0, -1).applyQuaternion(leaveQuat);
+          ghostPlane.yaw = Math.atan2(-_ghostFwd.x, -_ghostFwd.z);
+          const launchSpd = Math.max(58, leaveSpeed);
+          if (leaveVel.lengthSq() > 400) {
+            ghostPlane.vel.copy(leaveVel);
             if (ghostPlane.vel.length() < launchSpd) ghostPlane.vel.setLength(launchSpd);
           } else {
             ghostPlane.vel.copy(_ghostFwd).multiplyScalar(launchSpd);
@@ -575,7 +620,38 @@ export function FlightViewport({
           ghostPlane.lastTrail = 0;
           _ghostBankAngle.v = 0;
           crashHidAircraft = false;
+          combat.clearParkedPlane();
           radioCbRef.current?.('COMMAND', 'Chute away! Empty airframe still airborne — brace for impact.', 'medium', 'bailout');
+        } else if (prevMode === 'air' && mode !== 'air' && (leaveSpeed > 1.8 || leaveThrottle > 0.12)) {
+          // Exiting a moving or throttled-up plane on the ground (even inside a base!): keep it rolling with its momentum & throttle!
+          ghostPlane.active = true;
+          ghostPlane.airborne = false;
+          ghostPlane.pos.copy(leavePos);
+          ghostPlane.quat.copy(leaveQuat);
+          ghostPlane.throttle = leaveThrottle;
+          _ghostFwd.set(0, 0, -1).applyQuaternion(leaveQuat);
+          const hLen = Math.hypot(_ghostFwd.x, _ghostFwd.z) || 1;
+          const fx = _ghostFwd.x / hLen;
+          const fz = _ghostFwd.z / hLen;
+          ghostPlane.yaw = Math.atan2(-fx, -fz);
+          const groundHere = Math.max(WATER_LEVEL, getSurfaceHeight(leavePos.x, leavePos.z));
+          ghostPlane.heightOffset = Math.max(1.2, leavePos.y - groundHere);
+          const rollSpd = Math.max(0, leaveSpeed);
+          ghostPlane.vel.set(fx * rollSpd, 0, fz * rollSpd);
+          ghostPlane.rollRate = (Math.random() < 0.5 ? 1 : -1) * (0.22 + Math.random() * 0.22);
+          ghostPlane.age = 0;
+          ghostPlane.lastTrail = 0;
+          _ghostBankAngle.v = 0;
+          crashHidAircraft = false;
+          combat.clearParkedPlane();
+          radioCbRef.current?.(
+            'COMMAND',
+            leaveThrottle > 0.25
+              ? 'Watch out — unmanned aircraft still under thrust!'
+              : 'Unmanned aircraft still rolling.',
+            'medium',
+            'runaway_roll'
+          );
         }
 
         if (mode === 'air') {
@@ -641,6 +717,27 @@ export function FlightViewport({
         combat.startContinentBattle(c, saved);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      startEndless: (continentId: ContinentId, difficultyTier: number, startWave = 1) => {
+        audio.unlock();
+        clearCrashState(true);
+        exploreModeActive = false;
+        commercialModeActive = false;
+        exploreBeaconGroup.visible = false;
+        commBeaconGroup.visible = false;
+        const c = CONTINENT_MAP[continentId];
+        world.applyContinentTheme(c);
+        rebuildExploreBeacons();
+        atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
+        combat.setEndlessMode(true, c, difficultyTier, startWave);
+        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      continueEndlessWave30: () => {
+        combat.continuePastWave30();
+      },
+      syncEndlessHostWave: (wave: number, difficultyTier: number) => {
+        combat.syncEndlessFromHost(wave, difficultyTier);
       },
       getContinentSaveState: () => combat.exportState(),
       getPlayerSaveSnapshot: (continentId: ContinentId) => {
@@ -1386,97 +1483,178 @@ export function FlightViewport({
       } else if (ghostPlane.active) {
         if (!sim.paused) {
           ghostPlane.age += dt;
-          // Uncontrolled gradual nose-over dive + slight bank spiral
-          ghostPlane.vel.y -= (8.8 + Math.min(8, ghostPlane.age * 1.4)) * dt;
           const prevX = ghostPlane.pos.x;
           const prevY = ghostPlane.pos.y;
           const prevZ = ghostPlane.pos.z;
-          // Slight lateral drift as the empty wings roll
-          _ghostBankAngle.v += ghostPlane.rollRate * dt;
-          const horizSpd = Math.hypot(ghostPlane.vel.x, ghostPlane.vel.z);
-          if (horizSpd > 8) {
-            const turnYaw = Math.sin(_ghostBankAngle.v) * 0.18 * dt;
-            const c = Math.cos(turnYaw);
-            const s = Math.sin(turnYaw);
-            const nvx = ghostPlane.vel.x * c - ghostPlane.vel.z * s;
-            const nvz = ghostPlane.vel.x * s + ghostPlane.vel.z * c;
-            ghostPlane.vel.x = nvx;
-            ghostPlane.vel.z = nvz;
-          }
-          ghostPlane.pos.addScaledVector(ghostPlane.vel, dt);
 
-          // Align nose along live velocity vector with spiral roll
-          _ghostTarget.copy(ghostPlane.pos).sub(ghostPlane.vel);
-          _ghostMat.lookAt(ghostPlane.pos, _ghostTarget, _ghostUp);
-          ghostPlane.quat.setFromRotationMatrix(_ghostMat);
-          _ghostRollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), _ghostBankAngle.v);
-          ghostPlane.quat.multiply(_ghostRollQuat);
+          if (!ghostPlane.airborne) {
+            // Ground-rolling unmanned plane keeps going with leftover momentum & engine thrust (even inside a base)
+            const fx = -Math.sin(ghostPlane.yaw);
+            const fz = -Math.cos(ghostPlane.yaw);
+            const curSpd = Math.hypot(ghostPlane.vel.x, ghostPlane.vel.z);
+            const maxSpdMps = spec.maxKts * 0.5144;
+            const thrustAccel = ghostPlane.throttle > 0.05 ? ghostPlane.throttle * 18.5 : 0;
+            const dragDecel = 1.65 + curSpd * 0.045;
+            const nextSpd = THREE.MathUtils.clamp(curSpd + (thrustAccel - dragDecel) * dt, 0, maxSpdMps);
+            ghostPlane.vel.set(fx * nextSpd, 0, fz * nextSpd);
+            ghostPlane.pos.x += ghostPlane.vel.x * dt;
+            ghostPlane.pos.z += ghostPlane.vel.z * dt;
 
-          // Trail white/smoke contrail behind runaway airframe
-          if (elapsed - ghostPlane.lastTrail > 0.04) {
-            ghostPlane.lastTrail = elapsed;
-            const idx3 = trailIdx * 3;
-            trailPositions[idx3] = ghostPlane.pos.x;
-            trailPositions[idx3 + 1] = ghostPlane.pos.y;
-            trailPositions[idx3 + 2] = ghostPlane.pos.z;
-            trailGeo.attributes.position.needsUpdate = true;
-            trailIdx = (trailIdx + 1) % trailCount;
-          }
+            const rawGround = getSurfaceHeight(ghostPlane.pos.x, ghostPlane.pos.z);
+            const waterOrGround = Math.max(WATER_LEVEL, rawGround);
+            ghostPlane.pos.y = waterOrGround + ghostPlane.heightOffset;
+            ghostPlane.quat.setFromEuler(new THREE.Euler(0, ghostPlane.yaw, 0, 'YXZ'));
 
-          // Check solid building/mountain/ground/water impact
-          const rawGround = getSurfaceHeight(ghostPlane.pos.x, ghostPlane.pos.z);
-          const waterOrGround = Math.max(WATER_LEVEL, rawGround);
-          const worldHit = sweepSphereVsWorld(
-            prevX, prevY, prevZ,
-            ghostPlane.pos.x, ghostPlane.pos.y, ghostPlane.pos.z,
-            4.5,
-            exploreModeActive
-          );
-          const hitSurface = worldHit.hit || ghostPlane.pos.y <= waterOrGround + 1.8 || ghostPlane.age > 32;
-          if (hitSurface) {
-            const impPos = worldHit.hit
-              ? new THREE.Vector3(worldHit.hx, worldHit.hy, worldHit.hz)
-              : new THREE.Vector3(ghostPlane.pos.x, waterOrGround + 0.5, ghostPlane.pos.z);
-            const surf: CrashSurface = worldHit.hit
-              ? 'building'
-              : rawGround < WATER_LEVEL
-                ? 'water'
-                : 'ground';
-            ghostPlane.active = false;
-            aircraftRig.root.visible = false;
-            const pPosNow = combat.getPlayerPosition(physics.position);
-            const distToPlayer = impPos.distanceTo(pPosNow);
-            enemyCrashPool.trigger({
-              surface: surf,
-              kind: 'aircraft',
-              position: impPos,
-              velocity: ghostPlane.vel.clone(),
-              quaternion: ghostPlane.quat.clone(),
-              impactSpeedMps: Math.max(55, ghostPlane.vel.length()),
-              scale: 1.35,
-              hullHex: 0xcbd5e1,
-              secondaryHex: 0x334155,
-              liveryHex: activeLiveryHex,
-            });
-            combat.applyBlastDamage(
-              impPos,
-              78,
-              120,
-              'environment',
-              true,
-              pPosNow,
-              physics.quaternion,
-              undefined,
-              undefined,
-              isActive
-            );
-            if (distToPlayer < 2200) {
-              const distScale = THREE.MathUtils.clamp(1 - distToPlayer / 2200, 0.25, 1.0);
-              audio.playCrashImpact(surf, distScale * 1.2, 'aircraft', { withFireAmbience: false });
-              crashShakePending = Math.max(crashShakePending, distScale * 0.95);
-              triggerGamepadRumble(curSettings.rumbleEnabled, distScale * 0.7, distScale * 0.5, 240);
+            // If leftover throttle accelerates it past rotation speed, lift off pilotless!
+            const rotateSpdMps = Math.max(38, spec.stallKts * 1.15) * 0.5144;
+            if (ghostPlane.throttle > 0.25 && nextSpd >= rotateSpdMps) {
+              ghostPlane.airborne = true;
+              ghostPlane.vel.y = Math.max(9.5, nextSpd * 0.22);
+              ghostPlane.age = 0;
+              _ghostBankAngle.v = 0;
+            } else {
+              const worldHit = sweepSphereVsWorld(
+                prevX, prevY, prevZ,
+                ghostPlane.pos.x, ghostPlane.pos.y, ghostPlane.pos.z,
+                4.2,
+                exploreModeActive
+              );
+              const hitWater = rawGround < WATER_LEVEL - 0.5;
+              if ((worldHit.hit && nextSpd > 8) || (hitWater && nextSpd > 6)) {
+                const impPos = worldHit.hit
+                  ? new THREE.Vector3(worldHit.hx, worldHit.hy, worldHit.hz)
+                  : new THREE.Vector3(ghostPlane.pos.x, WATER_LEVEL + 0.5, ghostPlane.pos.z);
+                const surf: CrashSurface = worldHit.hit ? 'building' : 'water';
+                ghostPlane.active = false;
+                aircraftRig.root.visible = false;
+                const pPosNow = combat.getPlayerPosition(physics.position);
+                const distToPlayer = impPos.distanceTo(pPosNow);
+                enemyCrashPool.trigger({
+                  surface: surf,
+                  kind: 'aircraft',
+                  position: impPos,
+                  velocity: ghostPlane.vel.clone(),
+                  quaternion: ghostPlane.quat.clone(),
+                  impactSpeedMps: Math.max(28, nextSpd),
+                  scale: 1.3,
+                  hullHex: 0xcbd5e1,
+                  secondaryHex: 0x334155,
+                  liveryHex: activeLiveryHex,
+                });
+                combat.applyBlastDamage(
+                  impPos,
+                  68,
+                  Math.min(120, 45 + nextSpd * 1.2),
+                  'environment',
+                  true,
+                  pPosNow,
+                  physics.quaternion,
+                  undefined,
+                  undefined,
+                  isActive
+                );
+                if (distToPlayer < 2200) {
+                  const distScale = THREE.MathUtils.clamp(1 - distToPlayer / 2200, 0.25, 1.0);
+                  audio.playCrashImpact(surf, distScale * 1.15, 'aircraft', { withFireAmbience: false });
+                  crashShakePending = Math.max(crashShakePending, distScale * 0.9);
+                  triggerGamepadRumble(curSettings.rumbleEnabled, distScale * 0.65, distScale * 0.45, 220);
+                }
+                radioCbRef.current?.('COMMAND', 'Runaway aircraft impacted — fireball confirmed.', 'high', 'ghost_crash');
+              } else if (nextSpd <= 0.35 && ghostPlane.throttle <= 0.05) {
+                // Coasted safely to a stop — park it at its new spot so you can still board it!
+                ghostPlane.active = false;
+                combat.parkPlaneAt(ghostPlane.pos, ghostPlane.yaw);
+              }
             }
-            radioCbRef.current?.('COMMAND', 'Empty aircraft impacted — fireball confirmed.', 'high', 'ghost_crash');
+          } else {
+            // Airborne uncontrolled gradual nose-over dive + slight bank spiral
+            ghostPlane.vel.y -= (8.8 + Math.min(8, ghostPlane.age * 1.4)) * dt;
+            _ghostBankAngle.v += ghostPlane.rollRate * dt;
+            const horizSpd = Math.hypot(ghostPlane.vel.x, ghostPlane.vel.z);
+            if (horizSpd > 8) {
+              const turnYaw = Math.sin(_ghostBankAngle.v) * 0.18 * dt;
+              const c = Math.cos(turnYaw);
+              const s = Math.sin(turnYaw);
+              const nvx = ghostPlane.vel.x * c - ghostPlane.vel.z * s;
+              const nvz = ghostPlane.vel.x * s + ghostPlane.vel.z * c;
+              ghostPlane.vel.x = nvx;
+              ghostPlane.vel.z = nvz;
+            }
+            ghostPlane.pos.addScaledVector(ghostPlane.vel, dt);
+
+            // Align nose along live velocity vector with spiral roll
+            _ghostTarget.copy(ghostPlane.pos).sub(ghostPlane.vel);
+            _ghostMat.lookAt(ghostPlane.pos, _ghostTarget, _ghostUp);
+            ghostPlane.quat.setFromRotationMatrix(_ghostMat);
+            _ghostRollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), _ghostBankAngle.v);
+            ghostPlane.quat.multiply(_ghostRollQuat);
+
+            // Trail white/smoke contrail behind runaway airframe
+            if (elapsed - ghostPlane.lastTrail > 0.04) {
+              ghostPlane.lastTrail = elapsed;
+              const idx3 = trailIdx * 3;
+              trailPositions[idx3] = ghostPlane.pos.x;
+              trailPositions[idx3 + 1] = ghostPlane.pos.y;
+              trailPositions[idx3 + 2] = ghostPlane.pos.z;
+              trailGeo.attributes.position.needsUpdate = true;
+              trailIdx = (trailIdx + 1) % trailCount;
+            }
+
+            // Check solid building/mountain/ground/water impact
+            const rawGround = getSurfaceHeight(ghostPlane.pos.x, ghostPlane.pos.z);
+            const waterOrGround = Math.max(WATER_LEVEL, rawGround);
+            const worldHit = sweepSphereVsWorld(
+              prevX, prevY, prevZ,
+              ghostPlane.pos.x, ghostPlane.pos.y, ghostPlane.pos.z,
+              4.5,
+              exploreModeActive
+            );
+            const hitSurface = worldHit.hit || ghostPlane.pos.y <= waterOrGround + 1.8 || ghostPlane.age > 32;
+            if (hitSurface) {
+              const impPos = worldHit.hit
+                ? new THREE.Vector3(worldHit.hx, worldHit.hy, worldHit.hz)
+                : new THREE.Vector3(ghostPlane.pos.x, waterOrGround + 0.5, ghostPlane.pos.z);
+              const surf: CrashSurface = worldHit.hit
+                ? 'building'
+                : rawGround < WATER_LEVEL
+                  ? 'water'
+                  : 'ground';
+              ghostPlane.active = false;
+              aircraftRig.root.visible = false;
+              const pPosNow = combat.getPlayerPosition(physics.position);
+              const distToPlayer = impPos.distanceTo(pPosNow);
+              enemyCrashPool.trigger({
+                surface: surf,
+                kind: 'aircraft',
+                position: impPos,
+                velocity: ghostPlane.vel.clone(),
+                quaternion: ghostPlane.quat.clone(),
+                impactSpeedMps: Math.max(55, ghostPlane.vel.length()),
+                scale: 1.35,
+                hullHex: 0xcbd5e1,
+                secondaryHex: 0x334155,
+                liveryHex: activeLiveryHex,
+              });
+              combat.applyBlastDamage(
+                impPos,
+                78,
+                120,
+                'environment',
+                true,
+                pPosNow,
+                physics.quaternion,
+                undefined,
+                undefined,
+                isActive
+              );
+              if (distToPlayer < 2200) {
+                const distScale = THREE.MathUtils.clamp(1 - distToPlayer / 2200, 0.25, 1.0);
+                audio.playCrashImpact(surf, distScale * 1.2, 'aircraft', { withFireAmbience: false });
+                crashShakePending = Math.max(crashShakePending, distScale * 0.95);
+                triggerGamepadRumble(curSettings.rumbleEnabled, distScale * 0.7, distScale * 0.5, 240);
+              }
+              radioCbRef.current?.('COMMAND', 'Empty aircraft impacted — fireball confirmed.', 'high', 'ghost_crash');
+            }
           }
         }
         aircraftRig.root.position.copy(ghostPlane.pos);
@@ -1505,13 +1683,13 @@ export function FlightViewport({
       aircraftRig.updateVisuals({
         dt,
         elapsed,
-        throttle: physics.actualThrust,
-        pitchInput: physics.pitchInputSmooth,
-        rollInput: physics.rollInputSmooth,
-        yawInput: physics.yawInputSmooth,
+        throttle: ghostPlane.active ? ghostPlane.throttle : physics.actualThrust,
+        pitchInput: ghostPlane.active ? 0 : physics.pitchInputSmooth,
+        rollInput: ghostPlane.active ? 0 : physics.rollInputSmooth,
+        yawInput: ghostPlane.active ? 0 : physics.yawInputSmooth,
         flaps: physics.flaps,
-        gearDown: physics.gearDown,
-        airspeedKts: physics.airspeedMps * 1.94384,
+        gearDown: ghostPlane.active ? !ghostPlane.airborne || physics.gearDown : physics.gearDown,
+        airspeedKts: (ghostPlane.active ? ghostPlane.vel.length() : physics.airspeedMps) * 1.94384,
         isNight: atmosphere.isNight,
         isCockpitCam: curPhase === 'flying' && sim.camera === 'cockpit' && sim.playMode === 'air',
       });
@@ -1850,6 +2028,61 @@ export function FlightViewport({
         audio.playMedalChime();
         lootCbRef.current?.(combatStep.events.lootPickups);
       }
+      if (combatStep.events.endlessWaveCleared !== null) {
+        audio.playSectorCapture();
+        radioCbRef.current?.('COMMAND', `Wave ${combatStep.events.endlessWaveCleared} cleared! Resupplying +20% hull.`, 'high', `wave_clr_${combatStep.events.endlessWaveCleared}`);
+        endlessWaveClearRef.current?.(combatStep.events.endlessWaveCleared);
+      }
+      if (combatStep.events.endlessWave30Reached) {
+        audio.playBossKill();
+        radioCbRef.current?.('COMMAND', 'Wave 30 beaten! Choose to push higher or deploy to the next continent.', 'high', 'wave_30');
+        endlessWave30Ref.current?.();
+      }
+
+      // Sync remote online squadmates smoothly in 3D space
+      const remotes = remoteSquadmatesRef.current;
+      const seenUids = new Set<string>();
+      for (let ri = 0; ri < remotes.length; ri++) {
+        const rm = remotes[ri];
+        seenUids.add(rm.uid);
+        let entry = squadMeshes.get(rm.uid);
+        if (!entry) {
+          const root = new THREE.Group();
+          const jet = new THREE.Group();
+          jet.add(new THREE.Mesh(squadJetBodyGeo, squadBodyMat));
+          const wing = new THREE.Mesh(squadJetWingGeo, squadTrimMat);
+          wing.position.set(0, 0, 1.0);
+          jet.add(wing);
+          const car = new THREE.Mesh(squadCarGeo, squadBodyMat);
+          car.position.y = 1.1;
+          const foot = new THREE.Mesh(squadFootGeo, squadBodyMat);
+          foot.position.y = 1.3;
+          const beacon = new THREE.Mesh(squadBeaconGeo, squadBeaconMat);
+          beacon.position.y = 21;
+          root.add(jet, car, foot, beacon);
+          root.position.set(rm.x, rm.y, rm.z);
+          squadGroup.add(root);
+          entry = { root, jet, car, foot, pos: new THREE.Vector3(rm.x, rm.y, rm.z), yaw: rm.yaw };
+          squadMeshes.set(rm.uid, entry);
+        }
+        entry.root.visible = rm.alive;
+        entry.jet.visible = rm.mode === 'air';
+        entry.car.visible = rm.mode === 'car';
+        entry.foot.visible = rm.mode === 'foot';
+        entry.pos.set(rm.x, rm.y, rm.z);
+        entry.yaw = rm.yaw;
+        const lerpAlpha = Math.min(1, dt * 6.5);
+        entry.root.position.lerp(entry.pos, lerpAlpha);
+        entry.root.rotation.y += Math.atan2(Math.sin(entry.yaw - entry.root.rotation.y), Math.cos(entry.yaw - entry.root.rotation.y)) * lerpAlpha;
+      }
+      if (squadMeshes.size > seenUids.size) {
+        for (const [uid, entry] of squadMeshes.entries()) {
+          if (!seenUids.has(uid)) {
+            squadGroup.remove(entry.root);
+            squadMeshes.delete(uid);
+          }
+        }
+      }
       // RWR missile lock audio & radio warning
       const missileWarn = combatStep.telemetry.missileWarning;
       audio.playRwrLockTick(dt, isActive && missileWarn.active && !exploreModeActive, missileWarn.distM < 320 ? 0.9 : 0.45);
@@ -2058,6 +2291,14 @@ export function FlightViewport({
       beaconRingMat.dispose();
       commBeaconMat.dispose();
       commRingMat.dispose();
+      squadBodyMat.dispose();
+      squadTrimMat.dispose();
+      squadJetBodyGeo.dispose();
+      squadJetWingGeo.dispose();
+      squadCarGeo.dispose();
+      squadFootGeo.dispose();
+      squadBeaconGeo.dispose();
+      squadBeaconMat.dispose();
       envTex?.dispose();
       audio.dispose();
       renderer.dispose();

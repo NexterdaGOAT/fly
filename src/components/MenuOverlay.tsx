@@ -1,4 +1,4 @@
-import { Award, Car, Compass, Globe, Lock, Plane, Sun, Trophy, User } from 'lucide-react';
+import { Award, Car, Compass, Flame, Globe, Lock, Plane, Sun, Trophy, User } from 'lucide-react';
 import {
   WEATHER_PRESETS,
   type SpawnId,
@@ -33,6 +33,7 @@ interface MenuOverlayProps {
   commercialMissingLabel?: string | null;
   commercialLockBadge?: string | null;
   onStartCommercial: () => void;
+  onOpenEndless: () => void;
   activeUsername: string | null;
   onOpenAccount: () => void;
   gamepadConnected?: boolean;
@@ -71,6 +72,7 @@ export function MenuOverlay({
   commercialMissingLabel,
   commercialLockBadge,
   onStartCommercial,
+  onOpenEndless,
   activeUsername,
   onOpenAccount,
   gamepadConnected = false,
@@ -305,6 +307,28 @@ export function MenuOverlay({
           >
             <Compass className="w-4 h-4 sm:w-5 sm:h-5" />
             Explore
+          </button>
+          <button
+            type="button"
+            onClick={onOpenEndless}
+            title={conqueredCount >= 7 ? 'Endless Wave Survival & Online Co-op' : `Beat all 7 continents in Battle Mode to unlock (${conqueredCount}/7)`}
+            className={`flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors ${
+              conqueredCount >= 7
+                ? 'border-amber-400/75 bg-gradient-to-b from-red-900/80 to-amber-950/85 hover:from-red-800/85 hover:to-amber-900/90 text-amber-200'
+                : 'border-white/20 bg-slate-900/80 hover:bg-slate-800/85 text-slate-300'
+            }`}
+          >
+            {conqueredCount >= 7 ? (
+              <Flame className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300" />
+            ) : (
+              <Lock className="w-4 h-4 text-slate-400" />
+            )}
+            <span>Endless</span>
+            {conqueredCount < 7 && (
+              <span className="text-[10px] font-mono-num text-amber-300/90">
+                {conqueredCount}/7
+              </span>
+            )}
           </button>
           <button
             type="button"
