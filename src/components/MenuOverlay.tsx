@@ -1,4 +1,4 @@
-import { Award, Car, Compass, Flame, Globe, Lock, Plane, Sun, Trophy, User } from 'lucide-react';
+import { Award, Car, Compass, Flame, Globe, Lock, Plane, Sun, Swords, Trophy, User } from 'lucide-react';
 import {
   WEATHER_PRESETS,
   type SpawnId,
@@ -34,6 +34,7 @@ interface MenuOverlayProps {
   commercialLockBadge?: string | null;
   onStartCommercial: () => void;
   onOpenEndless: () => void;
+  onOpenOnlineBattle: () => void;
   activeUsername: string | null;
   onOpenAccount: () => void;
   gamepadConnected?: boolean;
@@ -73,6 +74,7 @@ export function MenuOverlay({
   commercialLockBadge,
   onStartCommercial,
   onOpenEndless,
+  onOpenOnlineBattle,
   activeUsername,
   onOpenAccount,
   gamepadConnected = false,
@@ -329,6 +331,15 @@ export function MenuOverlay({
                 {conqueredCount}/7
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenOnlineBattle}
+            title="Online Lobbies — Team Co-op (keep your gear, Gold Crate revives, resume solo) or Base Race (PvP)"
+            className="flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border border-sky-400/75 bg-gradient-to-b from-sky-900/75 to-indigo-950/85 hover:from-sky-800/80 hover:to-indigo-900/90 text-sky-100 font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors"
+          >
+            <Swords className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" />
+            <span>Online</span>
           </button>
           <button
             type="button"

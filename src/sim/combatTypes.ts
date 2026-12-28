@@ -351,6 +351,7 @@ export interface LootPickupEvent {
   credits: number;
   xp: number;
   bandages: number;
+  reviveKits?: number;
   ammoRefilled: number;
   fuelAdded: number;
   isJackpot: boolean;
@@ -461,6 +462,8 @@ export interface CombatTelemetry {
   endlessBetweenWaveTimer: number;
   endlessWave30Ready: boolean;
   endlessTotalKills: number;
+  onlineBattleMode: boolean;
+  onlineBonusTroops: number;
 }
 
 export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
@@ -556,4 +559,6 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   endlessBetweenWaveTimer: 0,
   endlessWave30Ready: false,
   endlessTotalKills: 0,
+  onlineBattleMode: false,
+  onlineBonusTroops: 0,
 };

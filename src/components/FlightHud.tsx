@@ -35,6 +35,22 @@ interface FlightHudProps {
   onSetWingmanOrder?: (order: WingmanOrder) => void;
   endlessRoomCode?: string | null;
   endlessSquadCount?: number;
+  onlineBattle?: {
+    roomCode: string;
+    myBases: number;
+    topRivalBases: number;
+    topRivalName: string;
+    claimedTotal: number;
+    playerCount: number;
+  } | null;
+  coopBattle?: {
+    roomCode: string;
+    reviveKits: number;
+    teamCount: number;
+    downedTeammates: Array<{ uid: string; name: string }>;
+    onReviveTeammate: (uid: string) => void;
+    onResumeSolo: () => void;
+  } | null;
 }
 
 const COMPASS_LABELS: Record<number, string> = {
@@ -69,6 +85,8 @@ export function FlightHud({
   onSetWingmanOrder,
   endlessRoomCode = null,
   endlessSquadCount = 0,
+  onlineBattle = null,
+  coopBattle = null,
 }: FlightHudProps) {
   const spec = AIRCRAFT_SPECS[aircraftId];
   const isAir = c.mode === 'air';
@@ -364,6 +382,33 @@ export function FlightHud({
               </span>
             )}
           </div>
+        ) : c.onlineBattleMode && onlineBattle ? (
+          <div
+            className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-sky-400/50"
+            style={{ background: 'rgba(10, 18, 34, 0.88)' }}
+          >
+            <div className="flex items-center gap-1.5 font-mono-num text-xs sm:text-sm">
+              <span className="text-[10px] text-sky-300 font-bold uppercase tracking-wide">You</span>
+              <span className="font-black text-white">{onlineBattle.myBases}</span>
+              <span className="text-white/25">vs</span>
+              <span className="text-[10px] text-purple-300 font-bold truncate max-w-[72px]">
+                {onlineBattle.topRivalName || 'Rival'}
+              </span>
+              <span className="font-black text-purple-200">{onlineBattle.topRivalBases}</span>
+            </div>
+            <div className="w-16 sm:w-24 h-2 rounded-full bg-slate-800 border border-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                style={{ width: `${Math.min(100, (onlineBattle.claimedTotal / 15) * 100)}%` }}
+              />
+            </div>
+            <span className="font-mono-num text-[10px] text-emerald-300 font-bold whitespace-nowrap">
+              +{c.onlineBonusTroops} Troops
+            </span>
+            <span className="hidden sm:inline font-mono-num text-[10px] text-amber-300 font-semibold whitespace-nowrap border-l border-white/15 pl-2">
+              {onlineBattle.claimedTotal}/15 · STARTER
+            </span>
+          </div>
         ) : (
           <div
             className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-white/15"
@@ -571,6 +616,51 @@ export function FlightHud({
                 </div>
               </div>
             )}
+          </div>
+        )}
+        {coopBattle && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
+            <div
+              className="flex items-center gap-2 px-3 py-1 rounded-lg border border-emerald-400/45 text-[11px] font-mono-num"
+              style={{ background: 'rgba(6, 40, 32, 0.88)' }}
+            >
+              <span className="text-emerald-300 font-bold uppercase">Co-op {coopBattle.roomCode}</span>
+              <span className="text-white/25">·</span>
+              <span className="text-slate-200">{coopBattle.teamCount}p</span>
+              <span className="text-white/25">·</span>
+              <span className={coopBattle.reviveKits > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}>
+                {coopBattle.reviveKits} Revive {coopBattle.reviveKits === 1 ? 'Kit' : 'Kits'}
+              </span>
+              <button
+                type="button"
+                onClick={coopBattle.onResumeSolo}
+                className="ml-1 px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-sky-100 text-[10px] font-bold uppercase cursor-pointer"
+              >
+                Resume Solo
+              </button>
+            </div>
+            {coopBattle.downedTeammates.map((dm) => (
+              <div
+                key={dm.uid}
+                className="flex items-center gap-2 px-3 py-1 rounded-lg border border-rose-400/60 text-xs font-semibold text-rose-100 shadow-lg"
+                style={{ background: 'rgba(80, 12, 24, 0.9)' }}
+              >
+                <span>{dm.name} is down!</span>
+                {coopBattle.reviveKits > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => coopBattle.onReviveTeammate(dm.uid)}
+                    className="px-2.5 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black uppercase cursor-pointer"
+                  >
+                    Revive (1 Kit)
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-bold text-amber-300">
+                    Find Gold Crate!
+                  </span>
+                )}
+              </div>
+            ))}
           </div>
         )}
         {!c.exploreMode && c.comboLabel && (
@@ -873,13 +963,24 @@ export function FlightHud({
               <>
                 {c.sectors.map((s) => {
                   const isAlly = s.owner === 'ally';
-                  const isCleared = !isAlly && s.garrisonAlive <= 0;
+                  const isRival = c.onlineBattleMode && s.owner === 'neutral';
+                  const isCleared = !isAlly && !isRival && s.garrisonAlive <= 0;
                   const fillCol = isAlly
                     ? 'rgba(56,189,248,0.28)'
-                    : isCleared
-                      ? 'rgba(251,191,36,0.3)'
-                      : 'rgba(239,68,68,0.26)';
-                  const strokeCol = isAlly ? '#38bdf8' : isCleared ? '#fbbf24' : s.tier >= 4 ? '#fca5a5' : '#ef4444';
+                    : isRival
+                      ? 'rgba(168,85,247,0.34)'
+                      : isCleared
+                        ? 'rgba(251,191,36,0.3)'
+                        : 'rgba(239,68,68,0.26)';
+                  const strokeCol = isAlly
+                    ? '#38bdf8'
+                    : isRival
+                      ? '#a855f7'
+                      : isCleared
+                        ? '#fbbf24'
+                        : s.tier >= 4
+                          ? '#fca5a5'
+                          : '#ef4444';
                   const rad = s.code === 'HQ' ? 340 : 240 + s.tier * 28;
                   const rwHdg = s.runwayHeadingDeg ?? 0;
                   const rwLen = Math.max(540, (s.runwayLength ?? 420) * 1.28);

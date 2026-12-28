@@ -210,6 +210,310 @@
         "isPublic",
         "updatedAt"
       ]
+    },
+    "BattleRoom": {
+      "title": "BattleRoom",
+      "description": "Online Battle multiplayer room with continent voting and base-race ownership.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short join code for the battle room."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public callsign of the host."
+        },
+        "continentId": {
+          "type": "string",
+          "enum": [
+            "north_america",
+            "south_america",
+            "europe",
+            "africa",
+            "asia",
+            "oceania",
+            "antarctica"
+          ],
+          "description": "Winning voted continent theater."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["voting", "active", "ended"],
+          "description": "Lifecycle state of the Online Battle match."
+        },
+        "baseOwners": {
+          "type": "object",
+          "description": "Map of base code (B1..B15) to owning player UID."
+        },
+        "winnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of match winner when ended."
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Callsign of match winner when ended."
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "Whether the room is listed publicly."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last room update."
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "hostName",
+        "continentId",
+        "status",
+        "baseOwners",
+        "winnerUid",
+        "winnerName",
+        "isOpen",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BattlePlayer": {
+      "title": "BattlePlayer",
+      "description": "Live player state, continent vote, and captured base score inside an Online Battle room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player Firebase Auth UID."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Parent battle room ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public pilot callsign."
+        },
+        "voteContinent": {
+          "type": "string",
+          "enum": [
+            "north_america",
+            "south_america",
+            "europe",
+            "africa",
+            "asia",
+            "oceania",
+            "antarctica"
+          ],
+          "description": "Player's voted continent during lobby phase."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["air", "car", "foot"],
+          "description": "Current vehicle mode."
+        },
+        "x": { "type": "number", "description": "World X coordinate." },
+        "y": { "type": "number", "description": "World Y coordinate." },
+        "z": { "type": "number", "description": "World Z coordinate." },
+        "yaw": { "type": "number", "description": "Heading yaw in radians." },
+        "hpPct": { "type": "number", "description": "Health percentage (0-100)." },
+        "kills": { "type": "number", "description": "Total kills in match." },
+        "basesCaptured": { "type": "number", "description": "Bases captured by this player." },
+        "alive": { "type": "boolean", "description": "Whether player is alive." },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "displayName",
+        "voteContinent",
+        "mode",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "hpPct",
+        "kills",
+        "basesCaptured",
+        "alive",
+        "updatedAt"
+      ]
+    },
+    "CoopBattleRoom": {
+      "title": "CoopBattleRoom",
+      "description": "Team Co-op Battle room where players keep their own gear, share captured bases, revive teammates with Gold Crate revive kits, and can resume solo anytime.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short join code for the co-op battle room."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public callsign of the host."
+        },
+        "continentId": {
+          "type": "string",
+          "enum": [
+            "north_america",
+            "south_america",
+            "europe",
+            "africa",
+            "asia",
+            "oceania",
+            "antarctica"
+          ],
+          "description": "Continent theater for the team campaign."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "ended"],
+          "description": "Lifecycle status of the Team Co-op room."
+        },
+        "capturedBases": {
+          "type": "object",
+          "description": "Map of base code (B1..B15) to UID of the teammate who secured it."
+        },
+        "reviveMap": {
+          "type": "object",
+          "description": "Map of downed player UID to monotonic revive counter incremented when a teammate uses a Gold Crate revive kit."
+        },
+        "bossDefeated": {
+          "type": "boolean",
+          "description": "Whether the Continent Ace has been defeated."
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "Whether the room is publicly visible in the lobby browser."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "roomId",
+        "hostUid",
+        "hostName",
+        "continentId",
+        "status",
+        "capturedBases",
+        "reviveMap",
+        "bossDefeated",
+        "isOpen",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoopBattlePlayer": {
+      "title": "CoopBattlePlayer",
+      "description": "Live teammate telemetry and Gold Crate revive kit count in a Team Co-op Battle room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player Firebase Auth UID."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Parent co-op battle room ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public pilot callsign."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["air", "car", "foot"],
+          "description": "Current vehicle mode."
+        },
+        "x": { "type": "number", "description": "World X coordinate." },
+        "y": { "type": "number", "description": "World Y coordinate." },
+        "z": { "type": "number", "description": "World Z coordinate." },
+        "yaw": { "type": "number", "description": "Heading yaw in radians." },
+        "hpPct": { "type": "number", "description": "Health percentage (0-100)." },
+        "kills": { "type": "number", "description": "Total kills in this co-op battle." },
+        "reviveKits": { "type": "number", "description": "Gold Crate revive kits currently held (0-10)." },
+        "alive": { "type": "boolean", "description": "Whether the player is alive or waiting for a revive." },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last sync."
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "displayName",
+        "mode",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "hpPct",
+        "kills",
+        "reviveKits",
+        "alive",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -224,6 +528,22 @@
     "/survivalScores/{scoreId}": {
       "schema": { "$ref": "#/entities/SurvivalScore" },
       "description": "Global leaderboard personal-best records keyed by {uid}_{continentId}."
+    },
+    "/battleRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/BattleRoom" },
+      "description": "Online Battle multiplayer rooms with continent voting and base-race ownership."
+    },
+    "/battleRooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/BattlePlayer" },
+      "description": "Live Online Battle player telemetry, vote, and base score subcollection."
+    },
+    "/coopRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CoopBattleRoom" },
+      "description": "Team Co-op Battle rooms supporting custom gear, shared bases, Gold Crate revive kits, and solo resume."
+    },
+    "/coopRooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/CoopBattlePlayer" },
+      "description": "Live Team Co-op Battle player state and revive kit count."
     }
   }
 }

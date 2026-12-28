@@ -72,6 +72,7 @@ interface AIUnit {
   firingFlashTimer: number;
   isBoss?: boolean;
   isEndlessWaveUnit?: boolean;
+  isOnlineBonusAlly?: boolean;
 }
 
 interface Projectile {
@@ -189,6 +190,11 @@ export class CombatEngine {
     radius: number;
     turretCooldown: number;
   }> = [];
+  public onlineBattleMode = false;
+  public onlineBasesOwnedBySelf = 0;
+  public onlineBonusTroops = 0;
+  public coopBattleMode = false;
+  private onlineBattleRivalBases = new Set<string>();
   private allBasesAceWarned = false;
   private pendingBlastKills: KillEvent[] = [];
   private pendingBlastDestroyed: DestroyedUnitEvent[] = [];
@@ -676,6 +682,8 @@ export class CombatEngine {
     this.exploreMode = enabled;
     if (!enabled) this.commercialMode = false;
     if (enabled && this.endlessMode) this.setEndlessMode(false);
+    if (enabled && this.onlineBattleMode) this.stopOnlineBattle();
+    if (enabled && this.coopBattleMode) this.stopCoopBattle();
     for (const u of this.units) {
       const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
       if (obj) obj.visible = !enabled && u.alive;
@@ -684,12 +692,13 @@ export class CombatEngine {
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
       const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
-      sm.pillar.visible = !enabled && (!this.endlessMode || i === 0);
-      sm.ring.visible = !enabled && (!this.endlessMode || i === 0);
-      sm.baseRig.group.visible = !enabled && (!this.endlessMode || i === 0);
-      sm.baseRig.runwayGroup.visible = !enabled || isOuterRunway;
+      const hideForBaseRace = this.onlineBattleMode && i === 0;
+      sm.pillar.visible = !enabled && (!this.endlessMode || i === 0) && !hideForBaseRace;
+      sm.ring.visible = !enabled && (!this.endlessMode || i === 0) && !hideForBaseRace;
+      sm.baseRig.group.visible = !enabled && (!this.endlessMode || i === 0) && !hideForBaseRace;
+      sm.baseRig.runwayGroup.visible = (!enabled || isOuterRunway) && !hideForBaseRace;
       if (sm.fuelGroup) {
-        sm.fuelGroup.visible = this.commercialMode && isOuterRunway;
+        sm.fuelGroup.visible = this.commercialMode && isOuterRunway && !hideForBaseRace;
       }
     }
     for (const lc of this.lootCrates) {
@@ -1015,6 +1024,8 @@ export class CombatEngine {
       this.activeContinent = continent;
       this.activeAIProfile = continent.aiProfile;
     }
+    if (this.onlineBattleMode) this.stopOnlineBattle();
+    if (this.coopBattleMode) this.stopCoopBattle();
     this.exploreMode = false;
     this.commercialMode = false;
     this.battleResult = null;
@@ -1097,6 +1108,202 @@ export class CombatEngine {
     if (wave > this.endlessWave && !this.endlessWave30Ready) {
       this.clearEndlessUnits();
       this.startEndlessWave(wave);
+    }
+  }
+
+  private clearOnlineExtraAllies(): void {
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      if (!u.isOnlineBonusAlly) continue;
+      const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+      if (obj) {
+        this.group.remove(obj);
+        this.disposeRigObject(obj);
+      }
+      this.units.splice(i, 1);
+    }
+    this.onlineBonusTroops = 0;
+  }
+
+  private syncOnlineBattleAllies(): void {
+    if (!this.onlineBattleMode) return;
+    const desired = Math.min(24, this.onlineBasesOwnedBySelf * 2);
+    let current = 0;
+    for (const u of this.units) {
+      if (u.isOnlineBonusAlly) current++;
+    }
+    while (current < desired) {
+      const kind: UnitKind = current % 3 === 0 ? 'soldier' : current % 3 === 1 ? 'car' : 'jet';
+      const allyBases = this.sectorMeshes.filter((sm) => sm.state.owner === 'ally');
+      const spawnBase = allyBases[current % Math.max(1, allyBases.length)]?.state || BATTLE_SECTORS[0];
+      const id = this.nextId++;
+      const angle = (id * 2.399) % (Math.PI * 2);
+      const rad = kind === 'jet' ? 240 : 48 + ((id * 23) % 70);
+      const x = spawnBase.x + Math.cos(angle) * rad;
+      const z = spawnBase.z + Math.sin(angle) * rad;
+      const gy = Math.max(WATER_LEVEL, getSurfaceHeight(x, z));
+      const baseHp = kind === 'jet' ? 90 : kind === 'car' ? 115 : 46;
+      const unit: AIUnit = {
+        id,
+        faction: 'ally',
+        kind,
+        isOnlineBonusAlly: true,
+        position: new THREE.Vector3(x, kind === 'jet' ? gy + 240 : gy, z),
+        velocity: new THREE.Vector3(),
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        hp: baseHp,
+        maxHp: baseHp,
+        alive: true,
+        respawnTimer: 0,
+        fireCooldown: 0.5 + Math.random() * 1.1,
+        targetSectorIdx: 0,
+        orbitPhase: Math.random() * Math.PI * 2,
+        firingFlashTimer: 0,
+      };
+      if (kind === 'jet') {
+        unit.jetRig = buildCombatJetModel('ally');
+        unit.jetRig.root.position.copy(unit.position);
+        this.group.add(unit.jetRig.root);
+      } else if (kind === 'car') {
+        unit.carRig = buildArmoredCarModel('ally', false);
+        unit.carRig.root.position.copy(unit.position);
+        this.group.add(unit.carRig.root);
+      } else {
+        unit.soldierRig = buildSoldierModel('ally', false);
+        unit.soldierRig.root.position.copy(unit.position);
+        this.group.add(unit.soldierRig.root);
+      }
+      this.units.push(unit);
+      current++;
+    }
+    this.onlineBonusTroops = current;
+  }
+
+  public startOnlineBattle(continent: ContinentDef): void {
+    this.clearEndlessUnits();
+    this.clearEndlessAirportBases();
+    this.clearOnlineExtraAllies();
+    this.endlessMode = false;
+    this.coopBattleMode = false;
+    this.onlineBattleMode = true;
+    this.onlineBasesOwnedBySelf = 0;
+    this.onlineBattleRivalBases.clear();
+
+    // Enforce strict Starter Gear lock for fair Online Battle
+    this.setArmoryMultipliers(getArmoryMultipliers({ weapons: 0, armor: 0, engines: 0, radar: 0, logistics: 0 }));
+    this.setLoadout(WEAPON_CATALOG[0], VEHICLE_CATALOG[0], PLANE_CATALOG[0], DUTY_CATALOG[0]);
+    this.setWarTier(1);
+    this.setExploreMode(false);
+    this.startContinentBattle(continent, null);
+    this.lastEvent = `BASE RACE · ${continent.name} · 0 starting bases · Starter Gear Locked · +2 troops per base!`;
+    this.lastEventTimer = 5.5;
+  }
+
+  public stopOnlineBattle(): void {
+    if (!this.onlineBattleMode) return;
+    this.onlineBattleMode = false;
+    this.onlineBasesOwnedBySelf = 0;
+    this.onlineBattleRivalBases.clear();
+    this.clearOnlineExtraAllies();
+    const hq = this.sectorMeshes[0];
+    if (hq) {
+      hq.state.owner = 'ally';
+      hq.state.progress = 1;
+      hq.state.garrisonAlive = 0;
+      hq.state.garrisonMax = 0;
+      hq.baseRig.setOwnerVisual('ally');
+      const showHq = !this.exploreMode && !this.endlessMode;
+      hq.pillar.visible = showHq;
+      hq.ring.visible = showHq;
+      hq.baseRig.group.visible = showHq;
+      hq.baseRig.runwayGroup.visible = showHq;
+    }
+  }
+
+  public applyRemoteBattleBaseOwners(baseOwners: Record<string, string>, localUid: string): void {
+    if (!this.onlineBattleMode) return;
+    let selfCount = 0;
+    const rivalCodes = new Set<string>();
+    for (let i = 1; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      const ownerUid = baseOwners[sm.state.code];
+      if (!ownerUid) continue;
+      if (ownerUid === localUid) {
+        selfCount++;
+        if (sm.state.owner !== 'ally') {
+          sm.state.owner = 'ally';
+          sm.state.progress = 1;
+          sm.state.garrisonAlive = 0;
+          sm.baseRig.setOwnerVisual('ally');
+        }
+      } else {
+        rivalCodes.add(sm.state.code);
+        sm.state.owner = 'neutral';
+        sm.state.progress = 0;
+        sm.state.garrisonAlive = 0;
+      }
+    }
+    this.onlineBattleRivalBases = rivalCodes;
+    this.onlineBasesOwnedBySelf = selfCount;
+    this.syncOnlineBattleAllies();
+  }
+
+  public startCoopBattle(
+    continent: ContinentDef,
+    initialCapturedCodes: string[] = [],
+    bossDefeated = false
+  ): void {
+    this.clearEndlessUnits();
+    this.clearEndlessAirportBases();
+    this.clearOnlineExtraAllies();
+    this.endlessMode = false;
+    this.onlineBattleMode = false;
+    this.coopBattleMode = true;
+    this.setExploreMode(false);
+    this.startContinentBattle(continent, null);
+    const map: Record<string, string> = {};
+    for (const code of initialCapturedCodes) map[code] = 'team';
+    this.applyRemoteCoopCapturedBases(map, bossDefeated);
+    this.lastEvent = `TEAM CO-OP · ${continent.name} · Keep your gear · Gold Crates drop Revive Kits!`;
+    this.lastEventTimer = 5.5;
+  }
+
+  public stopCoopBattle(): void {
+    if (!this.coopBattleMode) return;
+    this.coopBattleMode = false;
+  }
+
+  public applyRemoteCoopCapturedBases(
+    capturedBases: Record<string, string>,
+    bossDefeated?: boolean
+  ): void {
+    if (!this.coopBattleMode) return;
+    let changed = false;
+    for (let i = 1; i < this.sectorMeshes.length; i++) {
+      const sm = this.sectorMeshes[i];
+      if (capturedBases[sm.state.code] && sm.state.owner !== 'ally') {
+        sm.state.owner = 'ally';
+        sm.state.progress = 1;
+        sm.state.garrisonAlive = 0;
+        sm.baseRig.setOwnerVisual('ally');
+        changed = true;
+      }
+    }
+    if (bossDefeated && !this.bossDefeated) {
+      this.bossDefeated = true;
+      for (const u of this.units) {
+        if (u.isBoss && u.alive) {
+          u.alive = false;
+          u.hp = 0;
+          const obj = u.jetRig?.root || u.carRig?.root || u.soldierRig?.root;
+          if (obj) obj.visible = false;
+        }
+      }
+    }
+    if (changed) {
+      this.refreshGearStats(true);
     }
   }
 
@@ -1415,6 +1622,13 @@ export class CombatEngine {
         : this.mode === 'air'
           ? 80
           : this.eqWeapon.magSize;
+    if (this.onlineBattleMode) {
+      this.playerMaxHp = Math.max(60, modeHp + this.eqDuty.hpBonus);
+      this.maxAmmo = modeAmmo;
+      if (this.playerHp > this.playerMaxHp) this.playerHp = this.playerMaxHp;
+      if (this.ammo > this.maxAmmo) this.ammo = this.maxAmmo;
+      return;
+    }
     this.playerMaxHp = Math.max(60, modeHp + this.currentGear.maxHpBonus + this.armory.maxHpBonus + this.eqDuty.hpBonus);
     this.maxAmmo = modeAmmo + this.currentGear.ammoBonus;
     if (this.currentGear.tier > prevTier) {
@@ -1615,8 +1829,11 @@ export class CombatEngine {
         isIsland: def.isIsland,
       });
       const isOuterRunway = Boolean(def.isIsland || def.tier >= 4);
-      newRig.group.visible = !this.exploreMode;
-      newRig.runwayGroup.visible = !this.exploreMode || isOuterRunway;
+      const hideForBaseRace = this.onlineBattleMode && i === 0;
+      sm.pillar.visible = !this.exploreMode && !hideForBaseRace;
+      sm.ring.visible = !this.exploreMode && !hideForBaseRace;
+      newRig.group.visible = !this.exploreMode && !hideForBaseRace;
+      newRig.runwayGroup.visible = (!this.exploreMode || isOuterRunway) && !hideForBaseRace;
       if (sm.fuelGroup) {
         if (isOuterRunway) {
           const apRotY = (-def.runwayHeadingDeg * Math.PI) / 180;
@@ -1626,7 +1843,7 @@ export class CombatEngine {
           sm.fuelGroup.position.set(rwx, rwy, rwz);
           sm.fuelGroup.rotation.y = apRotY;
         }
-        sm.fuelGroup.visible = this.commercialMode && isOuterRunway;
+        sm.fuelGroup.visible = this.commercialMode && isOuterRunway && !hideForBaseRace;
       }
       sm.baseRig = newRig;
       this.group.add(newRig.group);
@@ -1650,9 +1867,9 @@ export class CombatEngine {
     const el = continent.enemyLoadout;
     this.activeContinent = continent;
     this.activeAIProfile = ai;
-    this.allyMaxScore = TOTAL_BASES;
+    this.allyMaxScore = this.onlineBattleMode ? ENEMY_BASE_COUNT : TOTAL_BASES;
     this.enemyMaxScore = ENEMY_BASE_COUNT;
-    this.allyScore = 1;
+    this.allyScore = this.onlineBattleMode ? 0 : 1;
     this.enemyScore = ENEMY_BASE_COUNT;
     this.enemyDamageMult = ai.damageMult * tierDmgScale;
     this.hasPrevPlayerPos = false;
@@ -1684,15 +1901,16 @@ export class CombatEngine {
       sm.state.runwayLength = def.runwayLength;
       sm.state.runwayWidth = def.runwayWidth;
       sm.state.runwayOffsetX = def.runwayOffsetX;
-      sm.state.owner = i === 0 ? 'ally' : 'enemy';
-      sm.state.progress = i === 0 ? 1 : -1;
+      const hideForBaseRace = this.onlineBattleMode && i === 0;
+      sm.state.owner = i === 0 ? (this.onlineBattleMode ? 'neutral' : 'ally') : 'enemy';
+      sm.state.progress = i === 0 ? (this.onlineBattleMode ? 0 : 1) : -1;
       sm.state.garrisonAlive = i === 0 ? 0 : Math.min(def.garrisonMax + Math.floor((this.warTier - 1) * 1.5), 14);
       sm.state.garrisonMax = sm.state.garrisonAlive;
       sm.raidAirDone = false;
       sm.raidCarDone = false;
       sm.raidFootDone = false;
-      sm.pillar.visible = !this.exploreMode;
-      sm.ring.visible = !this.exploreMode;
+      sm.pillar.visible = !this.exploreMode && !hideForBaseRace;
+      sm.ring.visible = !this.exploreMode && !hideForBaseRace;
     }
 
     if (saved && Array.isArray(saved.sectors) && saved.sectors.length > 0) {
@@ -3624,6 +3842,7 @@ export class CombatEngine {
     }
 
     for (let i = 0; !this.endlessMode && i < this.sectorMeshes.length; i++) {
+      if (this.onlineBattleMode && i === 0) continue;
       const sm = this.sectorMeshes[i];
       const def = BATTLE_SECTORS[i];
       const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
@@ -3656,6 +3875,9 @@ export class CombatEngine {
       if (active && !this.exploreMode && dp < def.radius) {
         playerInside = true;
         if (sm.state.owner !== 'ally') {
+          if (this.onlineBattleMode && this.onlineBattleRivalBases.has(sm.state.code)) {
+            continue;
+          }
           if (this.mode === 'air' && !sm.raidAirDone) {
             sm.raidAirDone = true;
             events.raidStageCompleted = 'Air Strike';
@@ -3699,11 +3921,18 @@ export class CombatEngine {
             this.playerHp = this.playerMaxHp;
             this.ammo = this.maxAmmo;
             this.refreshGearStats(true);
-            this.dropCrateAt(def.x + 36, def.z + 36, Math.random() < this.goldCrateChance);
-            this.lastEvent = allThree
-              ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR · Crate Dropped!`
-              : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · Supply Crate Dropped!`;
-            this.lastEventTimer = 4.6;
+            if (this.onlineBattleMode) {
+              this.onlineBasesOwnedBySelf++;
+              this.syncOnlineBattleAllies();
+              this.lastEvent = `${sm.state.code} CLAIMED! You now have +${this.onlineBonusTroops} allied troops!`;
+              this.lastEventTimer = 4.5;
+            } else {
+              this.dropCrateAt(def.x + 36, def.z + 36, Math.random() < this.goldCrateChance);
+              this.lastEvent = allThree
+                ? `3-STAGE RAID! ${sm.state.code} (${def.tierLabel}) Secured · +${def.rewardCredits + 50} CR · Crate Dropped!`
+                : `${sm.state.code} (${def.tierLabel}) Secured! +${def.rewardCredits} CR · Supply Crate Dropped!`;
+              this.lastEventTimer = 4.6;
+            }
           }
         } else {
           // Friendly base repair & resupply
@@ -3770,18 +3999,29 @@ export class CombatEngine {
         };
       }
 
-      const col = sm.state.owner === 'ally' ? 0x38bdf8 : sm.state.garrisonAlive <= 0 ? 0xfbbf24 : def.tier >= 4 ? 0xdc2626 : 0xef4444;
+      const col =
+        this.onlineBattleMode && this.onlineBattleRivalBases.has(sm.state.code)
+          ? 0xa855f7
+          : sm.state.owner === 'ally'
+            ? 0x38bdf8
+            : sm.state.garrisonAlive <= 0
+              ? 0xfbbf24
+              : def.tier >= 4
+                ? 0xdc2626
+                : 0xef4444;
       (sm.pillar.material as THREE.MeshBasicMaterial).color.setHex(col);
       (sm.ring.material as THREE.MeshBasicMaterial).color.setHex(col);
 
       if (sm.state.owner === 'ally') allyBases++;
     }
 
-    const enemyBasesRemaining = TOTAL_BASES - allyBases;
+    const enemyBasesRemaining = this.onlineBattleMode
+      ? Math.max(0, ENEMY_BASE_COUNT - allyBases - this.onlineBattleRivalBases.size)
+      : TOTAL_BASES - allyBases;
     this.allyScore = allyBases;
     this.enemyScore = enemyBasesRemaining;
 
-    if (active && !this.exploreMode && !this.endlessMode && !this.battleResult && enemyBasesRemaining <= 0) {
+    if (active && !this.exploreMode && !this.endlessMode && !this.onlineBattleMode && !this.battleResult && enemyBasesRemaining <= 0) {
       if (this.bossDefeated) {
         this.battleResult = 'victory';
       } else if (!this.allBasesAceWarned) {
@@ -3904,14 +4144,17 @@ export class CombatEngine {
           const credits = 0;
           const xp = 0;
           const bandages = isJackpot ? 3 : Math.random() < 0.45 ? 2 : 1;
+          const reviveKits = isJackpot && this.coopBattleMode ? 1 : 0;
           const ammoRefilled = this.refillAmmoPercent(isJackpot ? 1.0 : 0.6);
           const fuelAdded = this.refillFuelPercent(isJackpot ? 1.0 : 0.35);
           const ammoTxt = ammoRefilled > 0 ? `+${ammoRefilled} Ammo` : 'Ammo Full';
           const fuelTxt = fuelAdded > 0 ? `+${fuelAdded}% Fuel` : 'Fuel Full';
           const label = isJackpot
-            ? `GOLD SUPPLY CRATE! +${bandages} Bandages · ${ammoTxt} · ${fuelTxt}`
+            ? reviveKits > 0
+              ? `GOLD SUPPLY CRATE! +${reviveKits} Revive Kit · +${bandages} Bandages · ${ammoTxt}`
+              : `GOLD SUPPLY CRATE! +${bandages} Bandages · ${ammoTxt} · ${fuelTxt}`
             : `Green Supply Crate! +${bandages} Bandage${bandages > 1 ? 's' : ''} · ${ammoTxt} · ${fuelTxt}`;
-          events.lootPickups.push({ credits, xp, bandages, ammoRefilled, fuelAdded, isJackpot, label });
+          events.lootPickups.push({ credits, xp, bandages, reviveKits, ammoRefilled, fuelAdded, isJackpot, label });
           this.lastEvent = label;
           this.lastEventTimer = 3.8;
         }
@@ -3971,13 +4214,13 @@ export class CombatEngine {
         kills: this.kills,
         allyScore: allyBases,
         enemyScore: enemyBasesRemaining,
-        allyMaxScore: TOTAL_BASES,
+        allyMaxScore: this.onlineBattleMode ? ENEMY_BASE_COUNT : TOTAL_BASES,
         enemyMaxScore: ENEMY_BASE_COUNT,
         allyCount,
         enemyCount,
         sectors: this.endlessMode
           ? this.endlessAirportBases.map((eb) => ({ ...eb.state }))
-          : this.sectorMeshes.map((sm) => ({ ...sm.state })),
+          : (this.onlineBattleMode ? this.sectorMeshes.slice(1) : this.sectorMeshes).map((sm) => ({ ...sm.state })),
         targets: targets.slice(0, 10),
         blips,
         hitMarkerTimer: this.hitMarkerTimer,
@@ -3994,7 +4237,7 @@ export class CombatEngine {
         gearName: this.currentGear.name,
         gearPerks: this.currentGear.unlockedPerks,
         basesHeld: allyBases,
-        totalBases: TOTAL_BASES,
+        totalBases: this.onlineBattleMode ? ENEMY_BASE_COUNT : TOTAL_BASES,
         enemyBasesRemaining,
         nextTargetBase,
         activeBase,
@@ -4041,6 +4284,8 @@ export class CombatEngine {
         endlessBetweenWaveTimer: Math.max(0, Math.round(this.endlessBetweenWaveTimer * 10) / 10),
         endlessWave30Ready: this.endlessWave30Ready,
         endlessTotalKills: this.endlessTotalKills,
+        onlineBattleMode: this.onlineBattleMode,
+        onlineBonusTroops: this.onlineBonusTroops,
       },
     };
   }
@@ -4048,6 +4293,7 @@ export class CombatEngine {
   public dispose(): void {
     clearColliderGroup('parked');
     this.clearEndlessAirportBases();
+    this.clearOnlineExtraAllies();
     this.carRig.dispose();
     this.footRig.dispose();
     for (const sm of this.sectorMeshes) {

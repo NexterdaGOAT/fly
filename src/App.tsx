@@ -13,6 +13,7 @@ import { DebriefModal } from './components/DebriefModal';
 import { AchievementsModal } from './components/AchievementsModal';
 import { AchievementToast, type AchievementToastItem } from './components/AchievementToast';
 import { EndlessLobbyModal } from './components/EndlessLobbyModal';
+import { OnlineBattleModal } from './components/OnlineBattleModal';
 import { Wave30Modal } from './components/Wave30Modal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
@@ -29,6 +30,28 @@ import {
   type OnlineSquadmate,
   type OnlineSurvivalRoom,
 } from './sim/endlessOnline';
+import {
+  castBattleContinentVote,
+  claimBattleBase,
+  endBattleRoom,
+  launchBattleRoom,
+  leaveBattleRoom,
+  pushBattlePlayerState,
+  subscribeToBattleRoom,
+  type OnlineBattlePlayer,
+  type OnlineBattleRoom,
+} from './sim/onlineBattle';
+import {
+  launchCoopBattleRoom,
+  leaveCoopBattleRoom,
+  markCoopBaseCaptured,
+  markCoopBossDefeated,
+  pushCoopPlayerState,
+  subscribeToCoopBattleRoom,
+  triggerCoopRevive,
+  type CoopBattlePlayer,
+  type CoopBattleRoom,
+} from './sim/coopBattle';
 import {
   createLocalAccount,
   getActiveLocalUser,
@@ -554,6 +577,37 @@ export default function App() {
   endlessTierRef.current = endlessTier;
   firebaseUserRef.current = firebaseUser;
 
+  // Online Battle (Continent Vote · Starter Gear Lock · Base Race) state
+  const [onlineBattleOpen, setOnlineBattleOpen] = useState(false);
+  const [onlineBattleMode, setOnlineBattleMode] = useState(false);
+  const [battleRoom, setBattleRoom] = useState<OnlineBattleRoom | null>(null);
+  const [battlePlayers, setBattlePlayers] = useState<OnlineBattlePlayer[]>([]);
+  const onlineBattleModeRef = useRef(false);
+  const battleRoomRef = useRef<OnlineBattleRoom | null>(null);
+  const battlePlayersRef = useRef<OnlineBattlePlayer[]>([]);
+  const battleEndedSentRef = useRef(false);
+  onlineBattleModeRef.current = onlineBattleMode;
+  battleRoomRef.current = battleRoom;
+  battlePlayersRef.current = battlePlayers;
+
+  // Team Co-op Battle (Own Gear · Shared Bases · Gold Crate Revive Kits · Resume Solo) state
+  const [coopBattleMode, setCoopBattleMode] = useState(false);
+  const [coopRoom, setCoopRoom] = useState<CoopBattleRoom | null>(null);
+  const [coopPlayers, setCoopPlayers] = useState<CoopBattlePlayer[]>([]);
+  const [coopReviveKits, setCoopReviveKits] = useState(0);
+  const coopBattleModeRef = useRef(false);
+  const coopRoomRef = useRef<CoopBattleRoom | null>(null);
+  const coopPlayersRef = useRef<CoopBattlePlayer[]>([]);
+  const coopReviveKitsRef = useRef(0);
+  const lastReviveSeqRef = useRef(0);
+  const coopBossSentRef = useRef(false);
+  const playModeRef = useRef<PlayMode>(simState.playMode);
+  coopBattleModeRef.current = coopBattleMode;
+  coopRoomRef.current = coopRoom;
+  coopPlayersRef.current = coopPlayers;
+  coopReviveKitsRef.current = coopReviveKits;
+  playModeRef.current = simState.playMode;
+
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -576,9 +630,76 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  const restoreCareerLoadout = useCallback(() => {
+    const c = careerRef.current;
+    actionsRef.current?.stopOnlineBattle();
+    actionsRef.current?.stopCoopBattle();
+    actionsRef.current?.setArmoryMultipliers(getArmoryMultipliers(c.upgrades));
+    actionsRef.current?.setWarTier(c.warTier);
+    const weapon = WEAPON_CATALOG.find((w) => w.id === c.activeWeaponId) || WEAPON_CATALOG[0];
+    const vehicle = VEHICLE_CATALOG.find((v) => v.id === c.activeVehicleId) || VEHICLE_CATALOG[0];
+    const plane = PLANE_CATALOG.find((p) => p.id === c.activePlaneId) || PLANE_CATALOG[0];
+    const duty = DUTY_CATALOG.find((d) => d.id === c.activeDutyId) || DUTY_CATALOG[0];
+    actionsRef.current?.setLoadout(weapon, vehicle, plane, duty);
+    const liv = LIVERIES.find((l) => l.id === c.activeLivery) || LIVERIES[0];
+    actionsRef.current?.setLiveryHex(liv.accentHex);
+    setSimState((prev) => ({ ...prev, aircraft: plane.airframe }));
+  }, []);
+
+  const launchOnlineBattleLocal = useCallback((continentId: ContinentId) => {
+    const def = CONTINENT_MAP[continentId];
+    battleEndedSentRef.current = false;
+    onlineBattleModeRef.current = true;
+    coopBattleModeRef.current = false;
+    setCoopBattleMode(false);
+    setOnlineBattleMode(true);
+    setOnlineBattleOpen(false);
+    setEndlessMode(false);
+    setWave30Open(false);
+    setCommercialMode(false);
+    setExploreMode(false);
+    setCrashReason(null);
+    setSimState((prev) => ({
+      ...prev,
+      aircraft: PLANE_CATALOG[0].airframe,
+      weather: def.weather,
+      timeOfDay: def.timeOfDay,
+      paused: false,
+    }));
+    actionsRef.current?.setLoadout(WEAPON_CATALOG[0], VEHICLE_CATALOG[0], PLANE_CATALOG[0], DUTY_CATALOG[0]);
+    actionsRef.current?.setArmoryMultipliers(
+      getArmoryMultipliers({ weapons: 0, armor: 0, engines: 0, radar: 0, logistics: 0 })
+    );
+    actionsRef.current?.startOnlineBattle(continentId);
+    setPhase('flying');
+    radioManagerRef.current.clear();
+    if (
+      radioManagerRef.current.push(
+        'COMMAND',
+        `Online Battle live on ${def.name}! Starter gear locked — capture bases to grow your army!`,
+        'high',
+        'online_battle_start',
+        6,
+        4.2
+      )
+    ) {
+      const cur = radioManagerRef.current.update(0);
+      if (cur) setRadioMessage({ ...cur });
+    }
+  }, []);
+
   const launchEndlessLocal = useCallback(
     (continentId: ContinentId, tier: number, startWave = 1) => {
       const def = CONTINENT_MAP[continentId];
+      if (onlineBattleModeRef.current) {
+        setOnlineBattleMode(false);
+        restoreCareerLoadout();
+      }
+      if (coopBattleModeRef.current) {
+        coopBattleModeRef.current = false;
+        setCoopBattleMode(false);
+        actionsRef.current?.stopCoopBattle();
+      }
       setEndlessMode(true);
       setEndlessContinentId(continentId);
       setEndlessTier(tier);
@@ -601,7 +722,7 @@ export default function App() {
         if (cur) setRadioMessage({ ...cur });
       }
     },
-    []
+    [restoreCareerLoadout]
   );
 
   // Real-time Firestore room & squadmate subscription
@@ -752,6 +873,356 @@ export default function App() {
     launchEndlessLocal(rm.continentId, rm.difficultyTier, 1);
   }, [launchEndlessLocal]);
 
+  // Real-time Firestore Online Battle room subscription
+  useEffect(() => {
+    const roomId = battleRoom?.roomId;
+    if (!roomId || !firebaseUser) return;
+    const unsub = subscribeToBattleRoom(
+      roomId,
+      (nextRoom) => {
+        if (!nextRoom) {
+          setBattleRoom(null);
+          setBattlePlayers([]);
+          if (onlineBattleModeRef.current) {
+            setOnlineBattleMode(false);
+            restoreCareerLoadout();
+          }
+          return;
+        }
+        setBattleRoom(nextRoom);
+        if (nextRoom.status === 'active') {
+          if (!onlineBattleModeRef.current) {
+            launchOnlineBattleLocal(nextRoom.continentId);
+          }
+          actionsRef.current?.applyRemoteBattleOwners(nextRoom.baseOwners, firebaseUser.uid);
+        } else if (nextRoom.status === 'ended') {
+          if (onlineBattleModeRef.current) {
+            setOnlineBattleMode(false);
+            restoreCareerLoadout();
+            setOnlineBattleOpen(true);
+            setPhase('menu');
+          }
+        }
+      },
+      (players) => {
+        setBattlePlayers(players);
+      }
+    );
+    return () => unsub();
+  }, [battleRoom?.roomId, firebaseUser, launchOnlineBattleLocal, restoreCareerLoadout]);
+
+  // Host ends Online Battle once all 15 outer bases are claimed
+  useEffect(() => {
+    if (!battleRoom || battleRoom.status !== 'active' || !firebaseUser) return;
+    if (battleRoom.hostUid !== firebaseUser.uid || battleEndedSentRef.current) return;
+    const owners = battleRoom.baseOwners;
+    if (Object.keys(owners).length < 15) return;
+    battleEndedSentRef.current = true;
+    const counts = new Map<string, number>();
+    for (const uid of Object.values(owners)) {
+      counts.set(uid, (counts.get(uid) || 0) + 1);
+    }
+    let bestUid = firebaseUser.uid;
+    let bestScore = -1;
+    for (const [uid, score] of counts.entries()) {
+      if (score > bestScore) {
+        bestScore = score;
+        bestUid = uid;
+      }
+    }
+    const winnerName =
+      battlePlayersRef.current.find((p) => p.uid === bestUid)?.displayName ||
+      (bestUid === firebaseUser.uid ? firebaseUser.displayName || 'Pilot' : 'Pilot');
+    void endBattleRoom(battleRoom.roomId, bestUid, winnerName).catch(() => {});
+  }, [battleRoom, firebaseUser]);
+
+  // Throttled live position push for Online Battle (1.3s interval)
+  useEffect(() => {
+    if (!onlineBattleMode || phase !== 'flying' || !battleRoom?.roomId || !firebaseUser) return;
+    const id = window.setInterval(() => {
+      const c = combatRef.current;
+      const rm = battleRoomRef.current;
+      if (!rm) return;
+      const myBases = Object.values(rm.baseOwners).filter((u) => u === firebaseUser.uid).length;
+      void pushBattlePlayerState(rm.roomId, {
+        displayName: firebaseUser.displayName || undefined,
+        mode: c.mode,
+        x: c.posX,
+        y: c.posY,
+        z: c.posZ,
+        yaw: (c.vehicleHeadingDeg * Math.PI) / 180,
+        hpPct: c.playerMaxHp > 0 ? Math.round((c.playerHp / c.playerMaxHp) * 100) : 100,
+        kills: c.kills,
+        basesCaptured: myBases,
+        alive: c.playerHp > 0,
+      }).catch(() => {});
+    }, 1300);
+    return () => window.clearInterval(id);
+  }, [onlineBattleMode, phase, battleRoom?.roomId, firebaseUser]);
+
+  const handleBattleVoteContinent = useCallback((continentId: ContinentId) => {
+    const rm = battleRoomRef.current;
+    if (!rm) return;
+    void castBattleContinentVote(rm.roomId, continentId).catch(() => {});
+  }, []);
+
+  const handleHostLaunchBattle = useCallback(
+    (winningContinent: ContinentId) => {
+      const rm = battleRoomRef.current;
+      if (!rm) return;
+      void launchBattleRoom(rm.roomId, winningContinent).catch(() => {});
+      launchOnlineBattleLocal(winningContinent);
+    },
+    [launchOnlineBattleLocal]
+  );
+
+  const handleLeaveBattleRoom = useCallback(() => {
+    const rm = battleRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u) {
+      void leaveBattleRoom(rm.roomId, rm.hostUid === u.uid);
+    }
+    setBattleRoom(null);
+    setBattlePlayers([]);
+    if (onlineBattleModeRef.current) {
+      setOnlineBattleMode(false);
+      restoreCareerLoadout();
+      setPhase('menu');
+    }
+  }, [restoreCareerLoadout]);
+
+  const launchCoopBattleLocal = useCallback((room: CoopBattleRoom) => {
+    const def = CONTINENT_MAP[room.continentId];
+    coopBattleModeRef.current = true;
+    onlineBattleModeRef.current = false;
+    coopBossSentRef.current = Boolean(room.bossDefeated);
+    const myUid = firebaseUserRef.current?.uid || '';
+    lastReviveSeqRef.current = myUid ? room.reviveMap[myUid] || 0 : 0;
+    setCoopBattleMode(true);
+    setOnlineBattleMode(false);
+    setOnlineBattleOpen(false);
+    setEndlessMode(false);
+    setWave30Open(false);
+    setCommercialMode(false);
+    setExploreMode(false);
+    setCrashReason(null);
+    activeContinentRef.current = room.continentId;
+    setCampaign((prev) => ({ ...prev, activeContinent: room.continentId, exploreMode: false }));
+    setSimState((prev) => ({
+      ...prev,
+      weather: def.weather,
+      timeOfDay: def.timeOfDay,
+      paused: false,
+    }));
+    // Keep player's OWN saved career loadout & upgrades!
+    const cur = careerRef.current;
+    const weapon = WEAPON_CATALOG.find((w) => w.id === cur.activeWeaponId) || WEAPON_CATALOG[0];
+    const vehicle = VEHICLE_CATALOG.find((v) => v.id === cur.activeVehicleId) || VEHICLE_CATALOG[0];
+    const plane = PLANE_CATALOG.find((p) => p.id === cur.activePlaneId) || PLANE_CATALOG[0];
+    const duty = DUTY_CATALOG.find((d) => d.id === cur.activeDutyId) || DUTY_CATALOG[0];
+    actionsRef.current?.setLoadout(weapon, vehicle, plane, duty);
+    actionsRef.current?.setArmoryMultipliers(getArmoryMultipliers(cur.upgrades));
+    actionsRef.current?.startCoopBattle(
+      room.continentId,
+      Object.keys(room.capturedBases),
+      room.bossDefeated
+    );
+    setPhase('flying');
+    radioManagerRef.current.clear();
+    if (
+      radioManagerRef.current.push(
+        'COMMAND',
+        `Team Co-op live on ${def.name}! Use your own gear — Gold Crates drop Revive Kits.`,
+        'high',
+        'coop_battle_start',
+        6,
+        4.2
+      )
+    ) {
+      const curMsg = radioManagerRef.current.update(0);
+      if (curMsg) setRadioMessage({ ...curMsg });
+    }
+  }, []);
+
+  // Real-time Firestore Team Co-op Battle subscription
+  useEffect(() => {
+    const roomId = coopRoom?.roomId;
+    if (!roomId || !firebaseUser) return;
+    const unsub = subscribeToCoopBattleRoom(
+      roomId,
+      (nextRoom) => {
+        if (!nextRoom || nextRoom.status === 'ended') {
+          setCoopRoom(null);
+          setCoopPlayers([]);
+          if (coopBattleModeRef.current) {
+            coopBattleModeRef.current = false;
+            setCoopBattleMode(false);
+            actionsRef.current?.stopCoopBattle();
+            setCareerBanner('Team lobby closed — continuing solo with all captured bases!');
+            if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+            bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+          }
+          return;
+        }
+        setCoopRoom(nextRoom);
+        if (nextRoom.status === 'active') {
+          if (!coopBattleModeRef.current) {
+            launchCoopBattleLocal(nextRoom);
+          }
+          actionsRef.current?.applyRemoteCoopBases(nextRoom.capturedBases, nextRoom.bossDefeated);
+          const myReviveSeq = nextRoom.reviveMap[firebaseUser.uid] || 0;
+          if (myReviveSeq > lastReviveSeqRef.current) {
+            lastReviveSeqRef.current = myReviveSeq;
+            if (phaseRef.current === 'crashed') {
+              setCrashReason(null);
+              setSimState((prev) => ({ ...prev, paused: false }));
+              actionsRef.current?.respawnPlayer(playModeRef.current);
+              setPhase('flying');
+              setCareerBanner('Revived by your team with a Gold Crate Revive Kit!');
+              if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+              bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+              actionsRef.current?.playFanfare('level');
+            }
+          }
+        }
+      },
+      (players) => {
+        setCoopPlayers(players);
+      }
+    );
+    return () => unsub();
+  }, [coopRoom?.roomId, firebaseUser, launchCoopBattleLocal]);
+
+  // Broadcast boss Ace defeat in Team Co-op
+  useEffect(() => {
+    if (!coopBattleMode || !coopRoom || !combat.bossDefeated || coopBossSentRef.current) return;
+    coopBossSentRef.current = true;
+    void markCoopBossDefeated(coopRoom.roomId).catch(() => {});
+  }, [coopBattleMode, coopRoom, combat.bossDefeated]);
+
+  // Throttled live position & revive kit sync for Team Co-op (1.3s interval)
+  useEffect(() => {
+    if (!coopBattleMode || !coopRoom?.roomId || !firebaseUser) return;
+    if (phase !== 'flying' && phase !== 'crashed') return;
+    const id = window.setInterval(() => {
+      const c = combatRef.current;
+      const rm = coopRoomRef.current;
+      if (!rm) return;
+      void pushCoopPlayerState(rm.roomId, {
+        displayName: firebaseUser.displayName || undefined,
+        mode: c.mode,
+        x: c.posX,
+        y: c.posY,
+        z: c.posZ,
+        yaw: (c.vehicleHeadingDeg * Math.PI) / 180,
+        hpPct: phase === 'crashed' ? 0 : c.playerMaxHp > 0 ? Math.round((c.playerHp / c.playerMaxHp) * 100) : 100,
+        kills: c.kills,
+        reviveKits: coopReviveKitsRef.current,
+        alive: phase !== 'crashed' && c.playerHp > 0,
+      }).catch(() => {});
+    }, 1300);
+    return () => window.clearInterval(id);
+  }, [coopBattleMode, phase, coopRoom?.roomId, firebaseUser]);
+
+  const handleCoopHostLaunch = useCallback(() => {
+    const rm = coopRoomRef.current;
+    if (!rm) return;
+    void launchCoopBattleRoom(rm.roomId, rm.continentId).catch(() => {});
+    launchCoopBattleLocal({ ...rm, status: 'active' });
+  }, [launchCoopBattleLocal]);
+
+  const handleCoopLeaveRoom = useCallback(() => {
+    const rm = coopRoomRef.current;
+    const u = firebaseUserRef.current;
+    if (rm && u) {
+      void leaveCoopBattleRoom(rm.roomId, rm.hostUid === u.uid);
+    }
+    setCoopRoom(null);
+    setCoopPlayers([]);
+    if (coopBattleModeRef.current) {
+      coopBattleModeRef.current = false;
+      setCoopBattleMode(false);
+      actionsRef.current?.stopCoopBattle();
+      setPhase('menu');
+    }
+  }, []);
+
+  const handleCoopResumeSolo = useCallback(() => {
+    const rm = coopRoomRef.current;
+    const u = firebaseUserRef.current;
+    const snap = actionsRef.current?.getContinentSaveState();
+    const targetCont = rm?.continentId || activeContinentRef.current;
+    if (snap) {
+      setCampaign((prev) => ({
+        ...prev,
+        activeContinent: targetCont,
+        exploreMode: false,
+        continentProgress: {
+          ...prev.continentProgress,
+          [targetCont]: snap,
+        },
+      }));
+    }
+    if (rm && u) {
+      void leaveCoopBattleRoom(rm.roomId, rm.hostUid === u.uid);
+    }
+    setCoopRoom(null);
+    setCoopPlayers([]);
+    coopBattleModeRef.current = false;
+    setCoopBattleMode(false);
+    setOnlineBattleOpen(false);
+    actionsRef.current?.stopCoopBattle();
+    setCrashReason(null);
+    if (phaseRef.current !== 'flying') {
+      actionsRef.current?.respawnPlayer(playModeRef.current);
+      setPhase('flying');
+    }
+    setCareerBanner('Resumed Solo! All team-captured bases kept.');
+    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+  }, []);
+
+  const handleCoopReviveTeammate = useCallback((targetUid: string) => {
+    const rm = coopRoomRef.current;
+    if (!rm) return;
+    if (coopReviveKitsRef.current <= 0) {
+      setCareerBanner('Find a Gold Supply Crate to get a Revive Kit!');
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+      return;
+    }
+    setCoopReviveKits((prev) => Math.max(0, prev - 1));
+    void triggerCoopRevive(rm.roomId, targetUid)
+      .then((ok) => {
+        if (ok) {
+          const targetName =
+            coopPlayersRef.current.find((p) => p.uid === targetUid)?.displayName || 'Teammate';
+          setCareerBanner(`Revive Kit sent to ${targetName}!`);
+          if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+          bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+          actionsRef.current?.playFanfare('medal');
+        } else {
+          setCoopReviveKits((prev) => Math.min(10, prev + 1));
+        }
+      })
+      .catch(() => {
+        setCoopReviveKits((prev) => Math.min(10, prev + 1));
+      });
+  }, []);
+
+  const handleCoopSelfRevive = useCallback(() => {
+    if (coopReviveKitsRef.current <= 0) return;
+    setCoopReviveKits((prev) => Math.max(0, prev - 1));
+    setCrashReason(null);
+    setSimState((prev) => ({ ...prev, paused: false }));
+    actionsRef.current?.respawnPlayer(playModeRef.current);
+    setPhase('flying');
+    setCareerBanner('Self-revived with 1 Gold Crate Revive Kit!');
+    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = window.setTimeout(() => setCareerBanner(null), 3800);
+    actionsRef.current?.playFanfare('level');
+  }, []);
+
   useEffect(() => {
     saveGameSettings(gameSettings);
   }, [gameSettings]);
@@ -861,6 +1332,7 @@ export default function App() {
   }, [activeUsername, career, campaign]);
 
   const saveProgressNow = useCallback((includePlayerSnap = true) => {
+    if (onlineBattleModeRef.current || endlessModeRef.current) return;
     const actions = actionsRef.current;
     if (!actions) return;
     const activeId = activeContinentRef.current;
@@ -1081,6 +1553,27 @@ export default function App() {
   }, []);
 
   const handleAllyBaseCaptured = useCallback((ev?: BaseCaptureEvent) => {
+    if (onlineBattleModeRef.current) {
+      const rm = battleRoomRef.current;
+      if (rm && ev?.code) {
+        void claimBattleBase(rm.roomId, ev.code)
+          .then((claimed) => {
+            if (claimed) {
+              showCareerBanner(`${ev.code} claimed! +2 allied troops deployed.`);
+            } else {
+              showCareerBanner(`${ev.code} was already claimed by a rival!`);
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    if (coopBattleModeRef.current && battleRoomRef.current === null) {
+      const rm = coopRoomRef.current;
+      if (rm && ev?.code) {
+        void markCoopBaseCaptured(rm.roomId, ev.code).catch(() => {});
+      }
+    }
     const rewardMult = CONTINENT_MAP[activeContinentRef.current]?.aiProfile.rewardMult ?? 1;
     const activeId = activeContinentRef.current;
     const snap = actionsRef.current?.getContinentSaveState();
@@ -1315,8 +1808,13 @@ export default function App() {
     (events: LootPickupEvent[]) => {
       if (events.length === 0) return;
       let totalBandages = 0;
+      let totalReviveKits = 0;
       for (const ev of events) {
         totalBandages += ev.bandages;
+        totalReviveKits += ev.reviveKits || 0;
+      }
+      if (totalReviveKits > 0 && coopBattleModeRef.current) {
+        setCoopReviveKits((prev) => Math.min(10, prev + totalReviveKits));
       }
       applyCareerUpdate((prev) => ({
         next: {
@@ -1451,6 +1949,28 @@ export default function App() {
         ).catch(() => {});
       }
       setCrashReason(`${reason} · Reached Wave ${reachedWave} (${c.endlessTotalKills} kills)`);
+      setPhase('crashed');
+      return;
+    }
+    if (coopBattleModeRef.current) {
+      const rm = coopRoomRef.current;
+      const u = firebaseUserRef.current;
+      if (rm && u) {
+        const c = combatRef.current;
+        void pushCoopPlayerState(rm.roomId, {
+          displayName: u.displayName || undefined,
+          mode: c.mode,
+          x: c.posX,
+          y: c.posY,
+          z: c.posZ,
+          yaw: (c.vehicleHeadingDeg * Math.PI) / 180,
+          hpPct: 0,
+          kills: c.kills,
+          reviveKits: coopReviveKitsRef.current,
+          alive: false,
+        }).catch(() => {});
+      }
+      setCrashReason(`${reason} · Downed! Waiting for a teammate with a Gold Crate Revive Kit.`);
       setPhase('crashed');
       return;
     }
@@ -1827,7 +2347,8 @@ export default function App() {
   }, []);
 
   const canOpenShop =
-    phase !== 'flying' || exploreMode || Boolean(combat.battleResult) || combat.inSecuredBase;
+    !onlineBattleMode &&
+    (phase !== 'flying' || exploreMode || Boolean(combat.battleResult) || combat.inSecuredBase);
 
   const handleOpenArmoryTab = useCallback(
     (tab: HQTab = 'planes') => {
@@ -1892,6 +2413,15 @@ export default function App() {
     const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    if (onlineBattleModeRef.current) {
+      setOnlineBattleMode(false);
+      restoreCareerLoadout();
+    }
+    if (coopBattleModeRef.current) {
+      coopBattleModeRef.current = false;
+      setCoopBattleMode(false);
+      actionsRef.current?.stopCoopBattle();
+    }
     setEndlessMode(false);
     setWave30Open(false);
     actionsRef.current?.setCommercialMode(false);
@@ -1908,7 +2438,7 @@ export default function App() {
     radioManagerRef.current.clear();
     const ace = getBossAceProfile(def.id);
     handleRadioEvent('COMMAND', `Cleared hot over ${def.name}. Priority ace: ${ace.callsign}.`, 'high', 'sortie_start');
-  }, [simState.playMode, handleRadioEvent]);
+  }, [simState.playMode, handleRadioEvent, restoreCareerLoadout]);
 
   const handleStart = useCallback(() => {
     actionsRef.current?.unlockAudio();
@@ -1960,6 +2490,10 @@ export default function App() {
       const dest = contAps.find((a) => a.id === nextRoute.destId) || contAps[1] || contAps[0];
       setCommercialPendingSwitch(null);
       setCommercialRoute(nextRoute);
+      if (onlineBattleModeRef.current) {
+        setOnlineBattleMode(false);
+        restoreCareerLoadout();
+      }
       setCommercialMode(true);
       setExploreMode(false);
       setEndlessMode(false);
@@ -1984,7 +2518,7 @@ export default function App() {
         `${activeDef.name} ${contAps.length}-Airport Lap · ${planeDef.name} → ${dest.icao} (+${nextRoute.payout} CR)`
       );
     },
-    [showCareerBanner, syncLoadout]
+    [showCareerBanner, syncLoadout, restoreCareerLoadout]
   );
 
   const handleStartCommercial = useCallback(() => {
@@ -2009,6 +2543,10 @@ export default function App() {
     const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
+    if (onlineBattleModeRef.current) {
+      setOnlineBattleMode(false);
+      restoreCareerLoadout();
+    }
     setEndlessMode(false);
     setWave30Open(false);
     actionsRef.current?.setCommercialMode(false);
@@ -2023,7 +2561,7 @@ export default function App() {
     victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');
     setPhase('flying');
     showCareerBanner(`Exploring ${def.name} Landmarks`);
-  }, [simState.playMode, showCareerBanner]);
+  }, [simState.playMode, showCareerBanner, restoreCareerLoadout]);
 
   const handleRespawn = useCallback((mode: PlayMode) => {
     setCrashReason(null);
@@ -2123,6 +2661,92 @@ export default function App() {
   const rankLabel = `Lv.${rank.level} ${rank.title}`;
   const topMission = career.missions[0] || null;
 
+  const onlineBattleHudStats = (() => {
+    if (!onlineBattleMode || !battleRoom) return null;
+    const myUid = firebaseUser?.uid || '';
+    const counts = new Map<string, number>();
+    for (const uid of Object.values(battleRoom.baseOwners)) {
+      counts.set(uid, (counts.get(uid) || 0) + 1);
+    }
+    const myBases = counts.get(myUid) || 0;
+    let topRivalBases = 0;
+    let topRivalName = 'Rival';
+    for (const [uid, score] of counts.entries()) {
+      if (uid === myUid) continue;
+      if (score >= topRivalBases) {
+        topRivalBases = score;
+        topRivalName = battlePlayers.find((p) => p.uid === uid)?.displayName || 'Rival';
+      }
+    }
+    return {
+      roomCode: battleRoom.roomId,
+      myBases,
+      topRivalBases,
+      topRivalName,
+      claimedTotal: Object.keys(battleRoom.baseOwners).length,
+      playerCount: battlePlayers.length,
+    };
+  })();
+
+  const activeRemoteSquadmates: OnlineSquadmate[] = onlineBattleMode
+    ? battlePlayers
+        .filter((p) => !firebaseUser || p.uid !== firebaseUser.uid)
+        .map((p) => ({
+          uid: p.uid,
+          roomId: p.roomId,
+          displayName: p.displayName,
+          mode: p.mode,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          yaw: p.yaw,
+          hpPct: p.hpPct,
+          kills: p.kills,
+          alive: p.alive,
+        }))
+    : coopBattleMode
+      ? coopPlayers
+          .filter((p) => !firebaseUser || p.uid !== firebaseUser.uid)
+          .map((p) => ({
+            uid: p.uid,
+            roomId: p.roomId,
+            displayName: p.displayName,
+            mode: p.mode,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            yaw: p.yaw,
+            hpPct: p.hpPct,
+            kills: p.kills,
+            alive: p.alive,
+          }))
+      : firebaseUser
+        ? squadmates.filter((sq) => sq.uid !== firebaseUser.uid)
+        : [];
+
+  const coopBattleHudProps =
+    coopBattleMode && coopRoom
+      ? {
+          roomCode: coopRoom.roomId,
+          reviveKits: coopReviveKits,
+          teamCount: coopPlayers.length,
+          downedTeammates: coopPlayers
+            .filter((p) => !p.alive && (!firebaseUser || p.uid !== firebaseUser.uid))
+            .map((p) => ({ uid: p.uid, name: p.displayName })),
+          onReviveTeammate: handleCoopReviveTeammate,
+          onResumeSolo: handleCoopResumeSolo,
+        }
+      : null;
+
+  const activeContinentCapturedCodes = (
+    campaign.continentProgress[campaign.activeContinent]?.sectors || []
+  )
+    .filter((s) => s.owner === 'ally' && /^base_\d{1,2}$/.test(s.id))
+    .map((s) => s.id.replace(/^base_(\d+)$/, 'B$1'));
+  const activeContinentBossDefeated = Boolean(
+    campaign.continentProgress[campaign.activeContinent]?.bossDefeated
+  );
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#09111c]">
       <FlightViewport
@@ -2148,9 +2772,7 @@ export default function App() {
         onCommercialArrival={handleCommercialArrival}
         onGamepadStatus={handleGamepadStatus}
         onRadioEvent={handleRadioEvent}
-        remoteSquadmates={
-          firebaseUser ? squadmates.filter((sq) => sq.uid !== firebaseUser.uid) : []
-        }
+        remoteSquadmates={activeRemoteSquadmates}
         onEndlessWaveClear={handleEndlessWaveClear}
         onEndlessWave30={handleEndlessWave30}
         onActionsReady={handleActionsReady}
@@ -2190,6 +2812,7 @@ export default function App() {
           commercialLockBadge={commercialLockBadge}
           onStartCommercial={handleStartCommercial}
           onOpenEndless={() => setEndlessLobbyOpen(true)}
+          onOpenOnlineBattle={() => setOnlineBattleOpen(true)}
           activeUsername={activeUsername}
           onOpenAccount={() => setAccountModalOpen(true)}
           gamepadConnected={gamepadConnected}
@@ -2233,6 +2856,8 @@ export default function App() {
             onNextLandmark={() => actionsRef.current?.flyToNextLandmark()}
             endlessRoomCode={endlessMode ? onlineRoom?.roomId || null : null}
             endlessSquadCount={squadmates.length}
+            onlineBattle={onlineBattleHudStats}
+            coopBattle={coopBattleHudProps}
           />
 
           {!isTouchDevice && (
@@ -2781,6 +3406,32 @@ export default function App() {
                       <Home className="w-4 h-4" /> Menu
                     </button>
                   </>
+                ) : coopBattleMode ? (
+                  <>
+                    {coopReviveKits > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleCoopSelfRevive}
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm cursor-pointer"
+                      >
+                        Self-Revive (1 Kit)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCoopResumeSolo}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm cursor-pointer"
+                    >
+                      Resume Solo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCoopLeaveRoom}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 cursor-pointer"
+                    >
+                      <Home className="w-4 h-4" /> Leave
+                    </button>
+                  </>
                 ) : (
                   <>
                     <button
@@ -2901,6 +3552,27 @@ export default function App() {
         isCoopGuest={Boolean(onlineRoom && firebaseUser && onlineRoom.hostUid !== firebaseUser.uid)}
         onKeepGoing={handleWave30KeepGoing}
         onNextContinent={handleWave30NextContinent}
+      />
+
+      <OnlineBattleModal
+        open={onlineBattleOpen}
+        firebaseUser={firebaseUser}
+        activeContinentId={campaign.activeContinent}
+        activeContinentCapturedCodes={activeContinentCapturedCodes}
+        activeContinentBossDefeated={activeContinentBossDefeated}
+        activeRoom={battleRoom}
+        players={battlePlayers}
+        onClose={() => setOnlineBattleOpen(false)}
+        onRoomJoined={(rm) => setBattleRoom(rm)}
+        onVoteContinent={handleBattleVoteContinent}
+        onHostLaunch={handleHostLaunchBattle}
+        onLeaveRoom={handleLeaveBattleRoom}
+        activeCoopRoom={coopRoom}
+        coopPlayers={coopPlayers}
+        onCoopRoomJoined={(rm) => setCoopRoom(rm)}
+        onCoopHostLaunch={handleCoopHostLaunch}
+        onCoopLeaveRoom={handleCoopLeaveRoom}
+        onCoopResumeSolo={handleCoopResumeSolo}
       />
     </div>
   );

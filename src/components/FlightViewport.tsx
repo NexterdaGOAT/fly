@@ -80,6 +80,12 @@ export interface FlightViewportActions {
   startEndless: (continentId: ContinentId, difficultyTier: number, startWave?: number) => void;
   continueEndlessWave30: () => void;
   syncEndlessHostWave: (wave: number, difficultyTier: number) => void;
+  startOnlineBattle: (continentId: ContinentId) => void;
+  stopOnlineBattle: () => void;
+  applyRemoteBattleOwners: (baseOwners: Record<string, string>, localUid: string) => void;
+  startCoopBattle: (continentId: ContinentId, initialCapturedCodes?: string[], bossDefeated?: boolean) => void;
+  stopCoopBattle: () => void;
+  applyRemoteCoopBases: (capturedBases: Record<string, string>, bossDefeated?: boolean) => void;
 }
 
 interface FlightViewportProps {
@@ -738,6 +744,48 @@ export function FlightViewport({
       },
       syncEndlessHostWave: (wave: number, difficultyTier: number) => {
         combat.syncEndlessFromHost(wave, difficultyTier);
+      },
+      startOnlineBattle: (continentId: ContinentId) => {
+        audio.unlock();
+        clearCrashState(true);
+        exploreModeActive = false;
+        commercialModeActive = false;
+        exploreBeaconGroup.visible = false;
+        commBeaconGroup.visible = false;
+        const c = CONTINENT_MAP[continentId];
+        world.applyContinentTheme(c);
+        rebuildExploreBeacons();
+        atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
+        combat.startOnlineBattle(c);
+        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      stopOnlineBattle: () => {
+        combat.stopOnlineBattle();
+      },
+      applyRemoteBattleOwners: (baseOwners: Record<string, string>, localUid: string) => {
+        combat.applyRemoteBattleBaseOwners(baseOwners, localUid);
+      },
+      startCoopBattle: (continentId: ContinentId, initialCapturedCodes: string[] = [], bossDefeated = false) => {
+        audio.unlock();
+        clearCrashState(true);
+        exploreModeActive = false;
+        commercialModeActive = false;
+        exploreBeaconGroup.visible = false;
+        commBeaconGroup.visible = false;
+        const c = CONTINENT_MAP[continentId];
+        world.applyContinentTheme(c);
+        rebuildExploreBeacons();
+        atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
+        combat.startCoopBattle(c, initialCapturedCodes, bossDefeated);
+        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+      },
+      stopCoopBattle: () => {
+        combat.stopCoopBattle();
+      },
+      applyRemoteCoopBases: (capturedBases: Record<string, string>, bossDefeated?: boolean) => {
+        combat.applyRemoteCoopCapturedBases(capturedBases, bossDefeated);
       },
       getContinentSaveState: () => combat.exportState(),
       getPlayerSaveSnapshot: (continentId: ContinentId) => {
