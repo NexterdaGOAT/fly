@@ -16,7 +16,7 @@ import { EndlessLobbyModal } from './components/EndlessLobbyModal';
 import { Wave30Modal } from './components/Wave30Modal';
 import { PhotoModeOverlay } from './components/PhotoModeOverlay';
 import { MobileControls, type TouchInputState } from './components/MobileControls';
-import { getBossAceProfile, loadGameSettings, saveGameSettings, type GameSettings } from './sim/gameSettings';
+import { getBossAceProfile, getEndlessTargetWave, loadGameSettings, saveGameSettings, type GameSettings } from './sim/gameSettings';
 import { RadioCommsManager, type RadioMessage } from './sim/radioComms';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { auth } from './sim/firebase';
@@ -664,12 +664,13 @@ export default function App() {
 
   const handleEndlessWaveClear = useCallback((wave: number) => {
     setEndlessBestWave((prev) => Math.max(prev, wave));
+    const goalWave = getEndlessTargetWave(endlessContinentRef.current, endlessTierRef.current);
     const rm = onlineRoomRef.current;
     const u = firebaseUserRef.current;
-    if (rm && u && rm.hostUid === u.uid && wave !== 30) {
+    if (rm && u && rm.hostUid === u.uid && wave !== goalWave) {
       void updateRoomHostState(rm.roomId, { wave: wave + 1, waveKills: 0 }).catch(() => {});
     }
-    if (u && (wave % 5 === 0 || wave >= 30)) {
+    if (u && (wave % 5 === 0 || wave >= goalWave)) {
       void submitSurvivalScore(
         endlessContinentRef.current,
         wave,
@@ -682,17 +683,18 @@ export default function App() {
   }, []);
 
   const handleEndlessWave30 = useCallback(() => {
-    setEndlessBestWave((prev) => Math.max(prev, 30));
+    const goalWave = getEndlessTargetWave(endlessContinentRef.current, endlessTierRef.current);
+    setEndlessBestWave((prev) => Math.max(prev, goalWave));
     setWave30Open(true);
     const rm = onlineRoomRef.current;
     const u = firebaseUserRef.current;
     if (rm && u && rm.hostUid === u.uid) {
-      void updateRoomHostState(rm.roomId, { wave: 30, status: 'wave30' }).catch(() => {});
+      void updateRoomHostState(rm.roomId, { wave: goalWave, status: 'wave30' }).catch(() => {});
     }
     if (u) {
       void submitSurvivalScore(
         endlessContinentRef.current,
-        30,
+        goalWave,
         combatRef.current.endlessTotalKills,
         endlessTierRef.current,
         Boolean(rm),
@@ -702,12 +704,13 @@ export default function App() {
   }, []);
 
   const handleWave30KeepGoing = useCallback(() => {
+    const goalWave = getEndlessTargetWave(endlessContinentRef.current, endlessTierRef.current);
     setWave30Open(false);
     actionsRef.current?.continueEndlessWave30();
     const rm = onlineRoomRef.current;
     const u = firebaseUserRef.current;
     if (rm && u && rm.hostUid === u.uid) {
-      void updateRoomHostState(rm.roomId, { wave: 31, waveKills: 0, status: 'active' }).catch(() => {});
+      void updateRoomHostState(rm.roomId, { wave: goalWave + 1, waveKills: 0, status: 'active' }).catch(() => {});
     }
   }, []);
 
@@ -2886,6 +2889,7 @@ export default function App() {
 
       <Wave30Modal
         open={wave30Open && endlessMode}
+        targetWave={getEndlessTargetWave(endlessContinentId, endlessTier)}
         continentName={CONTINENT_MAP[endlessContinentId]?.name || 'Theater'}
         nextContinentName={
           CONTINENTS[(CONTINENTS.findIndex((c) => c.id === endlessContinentId) + 1) % CONTINENTS.length]

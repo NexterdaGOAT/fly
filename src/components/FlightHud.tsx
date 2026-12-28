@@ -342,7 +342,7 @@ export function FlightHud({
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wide">Wave</span>
               <span className="font-mono-num text-xs sm:text-sm font-black text-white">
-                {c.endlessWave}
+                {c.endlessWave <= c.endlessTargetWave ? `${c.endlessWave}/${c.endlessTargetWave}` : c.endlessWave}
               </span>
             </div>
             <div className="w-20 sm:w-32 h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden">

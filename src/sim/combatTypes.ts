@@ -454,6 +454,7 @@ export interface CombatTelemetry {
   shotsHit: number;
   endlessMode: boolean;
   endlessWave: number;
+  endlessTargetWave: number;
   endlessWaveKills: number;
   endlessWaveTotal: number;
   endlessDifficultyTier: number;
@@ -548,6 +549,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   shotsHit: 0,
   endlessMode: false,
   endlessWave: 1,
+  endlessTargetWave: 30,
   endlessWaveKills: 0,
   endlessWaveTotal: 11,
   endlessDifficultyTier: 1,

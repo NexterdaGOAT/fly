@@ -2,6 +2,7 @@ import { ArrowRight, Flame, Trophy } from 'lucide-react';
 
 interface Wave30ModalProps {
   open: boolean;
+  targetWave: number;
   continentName: string;
   nextContinentName: string;
   nextTier: number;
@@ -14,6 +15,7 @@ interface Wave30ModalProps {
 
 export function Wave30Modal({
   open,
+  targetWave,
   continentName,
   nextContinentName,
   nextTier,
@@ -36,13 +38,13 @@ export function Wave30Modal({
             <div className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
               Milestone Reached
             </div>
-            <h2 className="text-lg font-black text-white">Wave 30 Cleared!</h2>
+            <h2 className="text-lg font-black text-white">Wave {targetWave} Cleared!</h2>
           </div>
         </div>
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-300 leading-relaxed">
-            You survived 30 escalating waves across <strong className="text-white">{continentName}</strong> (Tier {currentTier}). Choose how to continue:
+            You survived {targetWave} escalating waves across <strong className="text-white">{continentName}</strong> (Tier {currentTier}). Choose how to continue:
           </p>
 
           {isCoopGuest ? (
@@ -58,7 +60,7 @@ export function Wave30Modal({
               >
                 <div>
                   <div className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                    <Flame className="w-3.5 h-3.5" /> Keep Going (Wave 31+)
+                    <Flame className="w-3.5 h-3.5" /> Keep Going (Wave {targetWave + 1}+)
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
                     Stay in {continentName} and push your personal best wave.

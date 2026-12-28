@@ -2035,7 +2035,12 @@ export function FlightViewport({
       }
       if (combatStep.events.endlessWave30Reached) {
         audio.playBossKill();
-        radioCbRef.current?.('COMMAND', 'Wave 30 beaten! Choose to push higher or deploy to the next continent.', 'high', 'wave_30');
+        radioCbRef.current?.(
+          'COMMAND',
+          `Wave ${combatStep.telemetry.endlessTargetWave} beaten! Choose to push higher or deploy to the next continent.`,
+          'high',
+          'wave_milestone'
+        );
         endlessWave30Ref.current?.();
       }
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from '../sim/continents';
+import { getEndlessBossAceProfile, getEndlessTargetWave } from '../sim/gameSettings';
 import {
   createSurvivalRoom,
   fetchSurvivalLeaderboard,
@@ -187,7 +188,7 @@ export function EndlessLobbyModal({
               </h2>
               <p className="text-[11px] text-slate-400">
                 {isUnlocked
-                  ? `Tier ${difficultyTier} · Best Wave ${bestWave || 0} · Beat Wave 30 to advance`
+                  ? `Tier ${difficultyTier} · Best Wave ${bestWave || 0} · Goal W${getEndlessTargetWave(selectedContinent, difficultyTier)}`
                   : `Locked — Conquer all 7 continents in Battle Mode (${conqueredCount}/7)`}
               </p>
             </div>
@@ -367,7 +368,9 @@ export function EndlessLobbyModal({
                                 <span className="text-[11px] font-bold truncate">{cont.name}</span>
                                 {!unlocked && <Lock className="w-3 h-3 shrink-0" />}
                               </div>
-                              <div className="text-[9px] text-slate-400 mt-0.5">{cont.aiProfile.label}</div>
+                              <div className="text-[9px] text-slate-400 mt-0.5">
+                                Goal W{getEndlessTargetWave(cont.id, difficultyTier)} · {getEndlessBossAceProfile(cont.id).callsign}
+                              </div>
                             </button>
                           );
                         })}
@@ -381,7 +384,7 @@ export function EndlessLobbyModal({
                           <Shield className="w-3.5 h-3.5 text-sky-400" /> Solo Endless Survival
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          Defend HQ against infinite escalating waves. Beat Wave 30 to advance.
+                          Defend all 5 airport bases. Beat Wave {getEndlessTargetWave(selectedContinent, difficultyTier)} to advance.
                         </div>
                       </div>
                       <button

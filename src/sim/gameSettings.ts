@@ -155,3 +155,75 @@ export const CONTINENT_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
 export function getBossAceProfile(continentId: string): BossAceProfile {
   return CONTINENT_BOSS_ACES[continentId as ContinentId] || CONTINENT_BOSS_ACES.north_america;
 }
+
+export const ENDLESS_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
+  north_america: {
+    callsign: 'APEX-9',
+    title: 'Horizon Reaper',
+    squad: 'Obsidian Wave Wing',
+    briefing: 'Apex-9 leads the Endless Wave air assaults over North America every 5th wave.',
+  },
+  south_america: {
+    callsign: 'STORM-4',
+    title: 'Tempest Talon',
+    squad: 'Jaguar Intercept Wing',
+    briefing: 'Storm-4 dominates high-altitude Endless sorties across South America.',
+  },
+  europe: {
+    callsign: 'KRAKEN-2',
+    title: 'Baltic Phantom',
+    squad: 'Iron Valkyrie Wing',
+    briefing: 'Kraken-2 commands heavy mixed Endless waves across Europe.',
+  },
+  africa: {
+    callsign: 'SIROCCO-7',
+    title: 'Dune Fang',
+    squad: 'Red Mirage Squadron',
+    briefing: 'Sirocco-7 sweeps desert and coastal airport bases during Endless waves.',
+  },
+  asia: {
+    callsign: 'RONIN-X',
+    title: 'Crimson Tempest',
+    squad: 'Night Lotus Wing',
+    briefing: 'Ronin-X leads relentless high-speed Endless air raids across Asia.',
+  },
+  oceania: {
+    callsign: 'CYCLONE-5',
+    title: 'Reef Raider',
+    squad: 'Southern Gale Wing',
+    briefing: 'Cyclone-5 strikes across open ocean airport bases in Oceania.',
+  },
+  antarctica: {
+    callsign: 'ZERO-OMEGA',
+    title: 'Polar Sovereign',
+    squad: 'Whiteout Directorate',
+    briefing: 'Zero-Omega commands the hardest Endless wave assaults on Earth.',
+  },
+};
+
+export function getEndlessBossAceProfile(continentId: string): BossAceProfile {
+  return ENDLESS_BOSS_ACES[continentId as ContinentId] || ENDLESS_BOSS_ACES.north_america;
+}
+
+const ENDLESS_CONTINENT_ORDER: readonly ContinentId[] = [
+  'north_america',
+  'south_america',
+  'europe',
+  'africa',
+  'asia',
+  'oceania',
+  'antarctica',
+];
+
+/**
+ * Escalating Endless milestone wave per continent:
+ * C1 (NA) = 30, C2 (SA) = 40, C3 (EU) = 50, C4 (AF) = 60,
+ * C5 (AS) = 70, C6 (OC) = 80, C7 (AN) = 90.
+ * Looping past Antarctica adds +70 waves per full cycle.
+ */
+export function getEndlessTargetWave(continentId: string, difficultyTier = 1): number {
+  const idx = Math.max(0, ENDLESS_CONTINENT_ORDER.indexOf(continentId as ContinentId));
+  const cycleBonus = Math.floor(Math.max(0, difficultyTier - 1) / ENDLESS_CONTINENT_ORDER.length) * 70;
+  return 30 + idx * 10 + cycleBonus;
+}
+

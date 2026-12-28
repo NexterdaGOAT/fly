@@ -29,7 +29,7 @@ import { CONTINENTS, type ContinentAIProfile, type ContinentDef } from './contin
 import { buildMilitaryBase, type MilitaryBaseRig } from './militaryBases';
 import { BASE_REWARD_LABELS, computeGearStats, type GearStats } from './gearSystem';
 import { getArmoryMultipliers, getStreakLabel, type ArmoryMultipliers } from './progression';
-import { getBossAceProfile } from './gameSettings';
+import { getBossAceProfile, getEndlessBossAceProfile, getEndlessTargetWave } from './gameSettings';
 import type { WingmanOrder } from './gamepadInput';
 import {
   DUTY_CATALOG,
@@ -169,6 +169,7 @@ export class CombatEngine {
   public bossDefeated = false;
   public endlessMode = false;
   public endlessWave = 1;
+  public endlessTargetWave = 30;
   public endlessWaveKills = 0;
   public endlessWaveTotal = 11;
   public endlessDifficultyTier = 1;
@@ -970,9 +971,15 @@ export class CombatEngine {
       this.activeAIProfile.damageMult *
       (1 + (this.endlessDifficultyTier - 1) * 0.16 + Math.min(1.8, (this.endlessWave - 1) * 0.025));
 
-    const bossTag = this.endlessWave % 5 === 0 ? ` · ${getBossAceProfile(this.activeContinent.id).callsign} inbound!` : '';
+    const bossTag = this.endlessWave % 5 === 0 ? ` · ${this.getActiveAceProfile().callsign} inbound!` : '';
     this.lastEvent = `WAVE ${this.endlessWave} (Tier ${this.endlessDifficultyTier}) · ${this.endlessWaveTotal} hostiles${bossTag}`;
     this.lastEventTimer = 4.2;
+  }
+
+  private getActiveAceProfile() {
+    return this.endlessMode
+      ? getEndlessBossAceProfile(this.activeContinent.id)
+      : getBossAceProfile(this.activeContinent.id);
   }
 
   public setEndlessMode(enabled: boolean, continent?: ContinentDef, difficultyTier = 1, startWave = 1): void {
@@ -1013,6 +1020,7 @@ export class CombatEngine {
     this.battleResult = null;
     this.bossDefeated = false;
     this.endlessDifficultyTier = Math.max(1, Math.round(difficultyTier));
+    this.endlessTargetWave = getEndlessTargetWave(this.activeContinent.id, this.endlessDifficultyTier);
     this.kills = 0;
     this.streakCount = 0;
     this.killFeed = [];
@@ -1077,7 +1085,7 @@ export class CombatEngine {
     this.endlessWave30Ready = false;
     this.endlessWave30EventQueued = false;
     this.clearEndlessUnits();
-    this.startEndlessWave(31);
+    this.startEndlessWave(Math.max(this.endlessWave + 1, this.endlessTargetWave + 1));
   }
 
   public syncEndlessFromHost(wave: number, difficultyTier: number): void {
@@ -2339,11 +2347,11 @@ export class CombatEngine {
         this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.round(this.playerMaxHp * 0.2));
         this.refillAmmoPercent(0.6);
         this.refillFuelPercent(0.35);
-        if (cleared === 30 && !this.endlessWave30OfferedForContinent) {
+        if (cleared === this.endlessTargetWave && !this.endlessWave30OfferedForContinent) {
           this.endlessWave30OfferedForContinent = true;
           this.endlessWave30Ready = true;
           this.endlessWave30EventQueued = true;
-          this.lastEvent = 'WAVE 30 CLEARED! Choose: Keep Going (31+) or Next Continent (Harder)!';
+          this.lastEvent = `WAVE ${cleared} CLEARED! Choose: Keep Going (${cleared + 1}+) or Next Continent (Harder)!`;
           this.lastEventTimer = 8.0;
         } else {
           this.endlessBetweenWaveTimer = 3.0;
@@ -2432,7 +2440,7 @@ export class CombatEngine {
       }
     }
 
-    const aceCallsign = u.isBoss ? getBossAceProfile(this.activeContinent.id).callsign : '';
+    const aceCallsign = u.isBoss ? this.getActiveAceProfile().callsign : '';
     const unitLabel = u.isBoss ? aceCallsign : u.kind === 'jet' ? 'FIGHTER' : u.kind === 'car' ? 'MBT TANK' : 'INFANTRY';
     const killerLabel =
       fromPlayer && isBlastKill
@@ -3941,7 +3949,7 @@ export class CombatEngine {
     if (!this.exploreMode) {
       const bossUnit = this.units.find((u) => u.isBoss && u.alive && u.faction === 'enemy');
       if (bossUnit) {
-        const ace = getBossAceProfile(this.activeContinent.id);
+        const ace = this.getActiveAceProfile();
         activeBoss = {
           name: `${ace.callsign} · ${ace.title}`,
           hpPct: Math.max(0, Math.min(100, Math.round((bossUnit.hp / Math.max(1, bossUnit.maxHp)) * 100))),
@@ -4020,12 +4028,13 @@ export class CombatEngine {
         hitFromAngleDeg: this.hitFromAngleDeg,
         hitKillFlash: this.hitKillFlash,
         activeBoss,
-        bossCallsign: getBossAceProfile(this.activeContinent.id).callsign,
+        bossCallsign: this.getActiveAceProfile().callsign,
         bossDefeated: this.bossDefeated,
         shotsFired: this.shotsFired,
         shotsHit: this.shotsHit,
         endlessMode: this.endlessMode,
         endlessWave: this.endlessWave,
+        endlessTargetWave: this.endlessTargetWave,
         endlessWaveKills: this.endlessWaveKills,
         endlessWaveTotal: this.endlessWaveTotal,
         endlessDifficultyTier: this.endlessDifficultyTier,
