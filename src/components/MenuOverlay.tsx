@@ -66,7 +66,6 @@ export function MenuOverlay({
   onOpenWorldMap,
   onOpenArmory,
   onOpenAchievements,
-  onSelectOwnedPlane,
   onSelectMode,
   onSelectWeather,
   onChangeTime,
@@ -108,11 +107,6 @@ export function MenuOverlay({
   }, [openSolo]);
 
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
-  const featuredPlanes = [
-    PLANE_CATALOG.find((p) => p.id === 'p_skyhawk')!,
-    PLANE_CATALOG.find((p) => p.id === 'p_falcon')!,
-    PLANE_CATALOG.find((p) => p.id === 'p_horizon')!,
-  ];
   const activeTimeLabel =
     TIME_PRESETS.reduce((best, tp) =>
       Math.abs(tp.h - timeOfDay) < Math.abs(best.h - timeOfDay) ? tp : best
@@ -245,7 +239,7 @@ export function MenuOverlay({
               <span className="flex items-center gap-1.5 min-w-0 truncate">
                 <SlidersHorizontal className="w-3 h-3 text-sky-300 shrink-0" />
                 <span className="truncate">
-                  {activePlane.name} · {activeTimeLabel} · {WEATHER_PRESETS[weather].label}
+                  {activeTimeLabel} · {WEATHER_PRESETS[weather].label}
                 </span>
               </span>
               <span className="flex items-center gap-1 text-sky-300 font-semibold shrink-0">
@@ -254,47 +248,12 @@ export function MenuOverlay({
               </span>
             </button>
 
-            {/* Hangar Aircraft & Environment Row (always visible on tall desktop, toggleable on mobile/short screens) */}
+            {/* Time & Weather Row (always visible on tall desktop, toggleable on mobile/short screens) */}
             <div
               className={`${
                 mobileSetupOpen ? 'flex' : 'hidden sm:flex [@media(max-height:520px)]:hidden'
               } flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-white/10 text-[11px] sm:text-xs`}
             >
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-400 mr-0.5">Aircraft</span>
-                {featuredPlanes.map((p) => {
-                  const isOwned = ownedPlanes.includes(p.id);
-                  const isActive = activePlaneId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        if (isOwned) onSelectOwnedPlane(p.id);
-                        else onOpenArmory('planes');
-                      }}
-                      className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer whitespace-nowrap ${
-                        isActive
-                          ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-medium'
-                          : isOwned
-                            ? 'border-white/15 text-slate-200 hover:text-white'
-                            : 'border-amber-400/35 text-amber-200/90 hover:bg-amber-500/15'
-                      }`}
-                    >
-                      {!isOwned && <Lock className="w-3 h-3 text-amber-300" />}
-                      <span>{p.name}</span>
-                      {!isOwned && <span className="font-mono-num text-[10px] text-amber-300">{p.cost} CR</span>}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => onOpenArmory('planes')}
-                  className="px-2 py-1 rounded border border-amber-400/50 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22 cursor-pointer whitespace-nowrap font-medium"
-                >
-                  Hangar ({ownedPlanes.length}/{PLANE_CATALOG.length})
-                </button>
-              </div>
 
               <div className="flex flex-wrap items-center gap-1">
                 <Sun className="w-3.5 h-3.5 text-amber-300" />

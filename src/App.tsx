@@ -959,8 +959,6 @@ export default function App() {
     setSimState((prev) => ({
       ...prev,
       aircraft: PLANE_CATALOG[0].airframe,
-      weather: def.weather,
-      timeOfDay: def.timeOfDay,
       paused: false,
     }));
     actionsRef.current?.setLoadout(WEAPON_CATALOG[0], VEHICLE_CATALOG[0], PLANE_CATALOG[0], DUTY_CATALOG[0]);
@@ -1007,8 +1005,6 @@ export default function App() {
       setCrashReason(null);
       setSimState((prev) => ({
         ...prev,
-        weather: def.weather,
-        timeOfDay: def.timeOfDay,
         paused: false,
       }));
       actionsRef.current?.startEndless(continentId, tier, startWave);
@@ -1337,8 +1333,6 @@ export default function App() {
     setCampaign((prev) => ({ ...prev, activeContinent: room.continentId, exploreMode: false }));
     setSimState((prev) => ({
       ...prev,
-      weather: def.weather,
-      timeOfDay: def.timeOfDay,
       paused: false,
     }));
     // Keep player's OWN saved career loadout & upgrades!
@@ -2858,8 +2852,6 @@ export default function App() {
     setSimState((prev) => ({
       ...prev,
       playMode: targetMode,
-      weather: def.weather,
-      timeOfDay: def.timeOfDay,
       paused: false,
     }));
     const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
@@ -2955,8 +2947,6 @@ export default function App() {
         ...prev,
         aircraft: planeDef.airframe,
         playMode: 'air',
-        weather: activeDef.weather,
-        timeOfDay: activeDef.timeOfDay,
         paused: false,
       }));
       setCrashReason(null);
@@ -2988,8 +2978,6 @@ export default function App() {
     setCampaign((prev) => ({ ...prev, exploreMode: true }));
     setSimState((prev) => ({
       ...prev,
-      weather: def.weather,
-      timeOfDay: def.timeOfDay,
       paused: false,
     }));
     const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
