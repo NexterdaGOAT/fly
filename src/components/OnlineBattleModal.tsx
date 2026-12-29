@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Cloud,
+  Copy,
+  Download,
   Globe,
   HeartHandshake,
+  Link2,
+  Lock,
   LogIn,
   LogOut,
   Play,
   RefreshCw,
   ShieldAlert,
   Swords,
+  Trash2,
   Trophy,
+  Upload,
   UserCheck,
+  UserPlus,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { CONTINENTS, CONTINENT_MAP, type ContinentId } from '../sim/continents';
@@ -26,16 +35,39 @@ import {
   joinBattleRoom,
   listOpenBattleRooms,
   tallyContinentVotes,
+  type BattleRoomVisibility,
   type OnlineBattlePlayer,
   type OnlineBattleRoom,
 } from '../sim/onlineBattle';
 import {
   createCoopBattleRoom,
+  getMyHostedCoopServer,
   joinCoopBattleRoom,
+  leaveCoopBattleRoom,
   listOpenCoopBattleRooms,
   type CoopBattlePlayer,
   type CoopBattleRoom,
+  type RoomVisibility,
 } from '../sim/coopBattle';
+import {
+  acceptFriendRequest,
+  ensureMyFriendCode,
+  removeFriendOrRequest,
+  sanitizeFriendCode,
+  sendFriendRequestByCode,
+  type FriendsState,
+} from '../sim/friends';
+import {
+  buildFriendInviteUrl,
+  buildServerInviteUrl,
+  copyTextToClipboard,
+  type PendingInvite,
+} from '../sim/inviteLinks';
+
+export interface CloudSaveUiStatus {
+  state: 'idle' | 'saving' | 'saved' | 'loading' | 'error';
+  label: string;
+}
 
 interface OnlineBattleModalProps {
   open: boolean;
@@ -49,6 +81,7 @@ interface OnlineBattleModalProps {
   onRoomJoined: (room: OnlineBattleRoom) => void;
   onVoteContinent: (continentId: ContinentId) => void;
   onHostLaunch: (winningContinent: ContinentId) => void;
+  onToggleRaceVisibility: (visibility: BattleRoomVisibility) => void;
   onLeaveRoom: () => void;
   // Team Co-op Battle props
   activeCoopRoom: CoopBattleRoom | null;
@@ -58,6 +91,16 @@ interface OnlineBattleModalProps {
   onCoopLeaveRoom: () => void;
   onCoopCloseRoom: () => void;
   onCoopResumeSolo: () => void;
+  onToggleCoopVisibility: (visibility: RoomVisibility) => void;
+  // Friends state
+  friendsState: FriendsState;
+  // Invite link & Cloud Save
+  preferredTab?: 'coop' | 'race' | 'friends';
+  pendingInvite?: PendingInvite | null;
+  onClearPendingInvite?: () => void;
+  cloudSaveStatus?: CloudSaveUiStatus;
+  onSaveToCloudNow?: () => void;
+  onLoadFromCloudNow?: () => void;
   onClose: () => void;
 }
 
@@ -72,6 +115,7 @@ export function OnlineBattleModal({
   onRoomJoined,
   onVoteContinent,
   onHostLaunch,
+  onToggleRaceVisibility,
   onLeaveRoom,
   activeCoopRoom,
   coopPlayers,
@@ -80,23 +124,70 @@ export function OnlineBattleModal({
   onCoopLeaveRoom,
   onCoopCloseRoom,
   onCoopResumeSolo,
+  onToggleCoopVisibility,
+  friendsState,
+  preferredTab,
+  pendingInvite = null,
+  onClearPendingInvite,
+  cloudSaveStatus,
+  onSaveToCloudNow,
+  onLoadFromCloudNow,
   onClose,
 }: OnlineBattleModalProps) {
-  const [tab, setTab] = useState<'coop' | 'race'>('coop');
+  const [tab, setTab] = useState<'coop' | 'race' | 'friends'>('coop');
   const [coopContinent, setCoopContinent] = useState<ContinentId>(activeContinentId);
+  const [coopVis, setCoopVis] = useState<RoomVisibility>('public');
+  const [raceVis, setRaceVis] = useState<BattleRoomVisibility>('public');
   const [joinCode, setJoinCode] = useState('');
   const [openRaceRooms, setOpenRaceRooms] = useState<OnlineBattleRoom[]>([]);
   const [openCoopRooms, setOpenCoopRooms] = useState<CoopBattleRoom[]>([]);
+  const [myHostedCoop, setMyHostedCoop] = useState<CoopBattleRoom | null>(null);
+  const [myFriendCode, setMyFriendCode] = useState<string | null>(null);
+  const [friendCodeInput, setFriendCodeInput] = useState('');
+  const [friendStatusMsg, setFriendStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLinkKey, setCopiedLinkKey] = useState<'coop' | 'race' | 'friend' | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const friendUids = friendsState.accepted.map((f) => f.otherUid);
+  const friendUidsKey = friendUids.join(',');
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
+    setFriendStatusMsg(null);
     setCoopContinent(activeContinentId);
+    if (pendingInvite) {
+      if (pendingInvite.kind === 'friend') {
+        setTab('friends');
+        setFriendCodeInput(pendingInvite.code);
+      } else {
+        setTab(pendingInvite.mode);
+        setJoinCode(pendingInvite.code);
+      }
+      return;
+    }
     if (activeRoom && !activeCoopRoom) setTab('race');
     else if (activeCoopRoom && !activeRoom) setTab('coop');
-  }, [open, activeContinentId, activeRoom, activeCoopRoom]);
+    else if (preferredTab) setTab(preferredTab);
+  }, [open, activeContinentId, activeRoom, activeCoopRoom, pendingInvite, preferredTab]);
+
+  useEffect(() => {
+    if (!open || !firebaseUser) {
+      if (!firebaseUser) setMyFriendCode(null);
+      return;
+    }
+    let cancelled = false;
+    void ensureMyFriendCode(firebaseUser.displayName || undefined)
+      .then((code) => {
+        if (!cancelled && code) setMyFriendCode(code);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, firebaseUser]);
 
   const isRaceHost = Boolean(activeRoom && firebaseUser && activeRoom.hostUid === firebaseUser.uid);
   const isCoopHost = Boolean(
@@ -110,14 +201,19 @@ export function OnlineBattleModal({
 
   const refreshRooms = useCallback(async () => {
     if (!firebaseUser) return;
+    const fIds = friendUidsKey ? friendUidsKey.split(',').filter(Boolean) : [];
     setBusy(true);
     setErrorMsg(null);
     try {
-      if (tab === 'coop') {
-        const list = await listOpenCoopBattleRooms();
+      if (tab === 'coop' || tab === 'friends') {
+        const [list, mine] = await Promise.all([
+          listOpenCoopBattleRooms(fIds),
+          getMyHostedCoopServer(),
+        ]);
         setOpenCoopRooms(list);
+        setMyHostedCoop(mine);
       } else {
-        const list = await listOpenBattleRooms();
+        const list = await listOpenBattleRooms(fIds);
         setOpenRaceRooms(list);
       }
     } catch {
@@ -125,16 +221,129 @@ export function OnlineBattleModal({
     } finally {
       setBusy(false);
     }
-  }, [firebaseUser, tab]);
+  }, [firebaseUser, tab, friendUidsKey]);
 
   useEffect(() => {
     if (!open || !firebaseUser) return;
-    if ((tab === 'coop' && !activeCoopRoom) || (tab === 'race' && !activeRoom)) {
+    if ((tab === 'coop' && !activeCoopRoom) || (tab === 'race' && !activeRoom) || tab === 'friends') {
       void refreshRooms();
     }
   }, [open, firebaseUser, tab, activeCoopRoom, activeRoom, refreshRooms]);
 
+  // Auto-process invite link once signed in with Google
+  useEffect(() => {
+    if (!open || !firebaseUser || !pendingInvite) return;
+    const inv = pendingInvite;
+    onClearPendingInvite?.();
+    if (inv.kind === 'friend') {
+      setTab('friends');
+      setFriendCodeInput(inv.code);
+      setBusy(true);
+      void sendFriendRequestByCode(inv.code, firebaseUser.displayName || undefined)
+        .then((res) => {
+          setFriendStatusMsg({ ok: res.ok, text: res.message });
+          if (res.ok) setFriendCodeInput('');
+        })
+        .finally(() => setBusy(false));
+    } else if (inv.mode === 'coop') {
+      setTab('coop');
+      setBusy(true);
+      void joinCoopBattleRoom(inv.code, firebaseUser.displayName || undefined)
+        .then((room) => {
+          if (!room) setErrorMsg(`Invited Co-op server "${inv.code}" was not found or has ended.`);
+          else onCoopRoomJoined(room);
+        })
+        .catch(() => {
+          setErrorMsg(`Could not join invited server "${inv.code}". Add the host as a friend if it is private.`);
+        })
+        .finally(() => setBusy(false));
+    } else {
+      setTab('race');
+      setBusy(true);
+      void joinBattleRoom(inv.code, firebaseUser.displayName || undefined)
+        .then((room) => {
+          if (!room) setErrorMsg(`Invited Base Race lobby "${inv.code}" was not found or has ended.`);
+          else onRoomJoined(room);
+        })
+        .catch(() => {
+          setErrorMsg(`Could not join invited lobby "${inv.code}".`);
+        })
+        .finally(() => setBusy(false));
+    }
+  }, [open, firebaseUser, pendingInvite, onClearPendingInvite, onCoopRoomJoined, onRoomJoined]);
+
   if (!open) return null;
+
+  const copyInviteUrl = async (key: 'coop' | 'race' | 'friend', url: string) => {
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopiedLinkKey(key);
+      window.setTimeout(() => setCopiedLinkKey((cur) => (cur === key ? null : cur)), 2000);
+    }
+  };
+
+  const handleQuickPlayCoop = async () => {
+    if (!firebaseUser) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const fIds = friendUidsKey ? friendUidsKey.split(',').filter(Boolean) : [];
+      const [list, mine] = await Promise.all([
+        listOpenCoopBattleRooms(fIds),
+        getMyHostedCoopServer(),
+      ]);
+      const publicList = list.filter((r) => r.visibility !== 'friends');
+      const target = publicList[0] || mine;
+      if (target) {
+        const joined = await joinCoopBattleRoom(target.roomId, firebaseUser.displayName || undefined);
+        if (joined) {
+          onCoopRoomJoined(joined);
+          return;
+        }
+      }
+      const seedBases = coopContinent === activeContinentId ? activeContinentCapturedCodes : [];
+      const seedBoss = coopContinent === activeContinentId ? activeContinentBossDefeated : false;
+      const room = await createCoopBattleRoom(
+        coopContinent,
+        seedBases,
+        seedBoss,
+        firebaseUser.displayName || undefined,
+        'public'
+      );
+      setMyHostedCoop(room);
+      onCoopRoomJoined(room);
+    } catch {
+      setErrorMsg('Quick Play could not find or create a Co-op server right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickPlayRace = async () => {
+    if (!firebaseUser) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const fIds = friendUidsKey ? friendUidsKey.split(',').filter(Boolean) : [];
+      const list = await listOpenBattleRooms(fIds);
+      const best =
+        list.find((r) => r.status === 'voting' && r.visibility !== 'friends') ||
+        list.find((r) => r.visibility !== 'friends');
+      if (best) {
+        const joined = await joinBattleRoom(best.roomId, firebaseUser.displayName || undefined);
+        if (joined) {
+          onRoomJoined(joined);
+          return;
+        }
+      }
+      const room = await createBattleRoom(firebaseUser.displayName || undefined, 'public');
+      onRoomJoined(room);
+    } catch {
+      setErrorMsg('Quick Play could not find or create a Base Race lobby right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setBusy(true);
@@ -157,11 +366,32 @@ export function OnlineBattleModal({
         coopContinent,
         seedBases,
         seedBoss,
-        firebaseUser?.displayName || undefined
+        firebaseUser?.displayName || undefined,
+        coopVis
       );
+      setMyHostedCoop(room);
       onCoopRoomJoined(room);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message.includes('only host 1 server')
+          ? err.message
+          : 'Failed to create Team Co-op server. Check your sign-in and retry.'
+      );
+      void refreshRooms();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCloseHostedCoop = async (roomId: string) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await leaveCoopBattleRoom(roomId, true);
+      setMyHostedCoop(null);
+      await refreshRooms();
     } catch {
-      setErrorMsg('Failed to create Team Co-op lobby. Check your sign-in and retry.');
+      setErrorMsg('Could not close that server right now.');
     } finally {
       setBusy(false);
     }
@@ -170,7 +400,7 @@ export function OnlineBattleModal({
   const handleJoinCoopCode = async (raw: string) => {
     const clean = sanitizeRoomCode(raw);
     if (clean.length < 4) {
-      setErrorMsg('Enter a valid 6-character lobby code.');
+      setErrorMsg('Enter a valid 6-character server code.');
       return;
     }
     setBusy(true);
@@ -178,12 +408,15 @@ export function OnlineBattleModal({
     try {
       const room = await joinCoopBattleRoom(clean, firebaseUser?.displayName || undefined);
       if (!room) {
-        setErrorMsg(`Co-op lobby "${clean}" was not found or has ended.`);
+        setErrorMsg(`Co-op server "${clean}" was not found or has ended.`);
       } else {
+        setTab('coop');
         onCoopRoomJoined(room);
       }
     } catch {
-      setErrorMsg('Could not join that Co-op lobby.');
+      setErrorMsg(
+        `Could not join "${clean}". If it is Friends-Only, add the host as a friend first.`
+      );
     } finally {
       setBusy(false);
     }
@@ -193,7 +426,7 @@ export function OnlineBattleModal({
     setBusy(true);
     setErrorMsg(null);
     try {
-      const room = await createBattleRoom(firebaseUser?.displayName || undefined);
+      const room = await createBattleRoom(firebaseUser?.displayName || undefined, raceVis);
       onRoomJoined(room);
     } catch {
       setErrorMsg('Failed to create Base Race lobby. Check your sign-in and retry.');
@@ -288,9 +521,76 @@ export function OnlineBattleModal({
           >
             <Swords className="w-3.5 h-3.5" /> Base Race (PvP)
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('friends');
+              setErrorMsg(null);
+            }}
+            className={`px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
+              tab === 'friends'
+                ? 'border-amber-400 text-amber-200'
+                : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" /> Friends
+            {friendsState.incoming.length > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black leading-4">
+                {friendsState.incoming.length}
+              </span>
+            )}
+          </button>
         </div>
 
         <div className="p-4 overflow-y-auto flex-1 space-y-4">
+          {firebaseUser && cloudSaveStatus && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/90 border border-sky-400/20 text-[11px]">
+              <div className="flex items-center gap-2 min-w-0">
+                <Cloud className={`w-3.5 h-3.5 shrink-0 ${
+                  cloudSaveStatus.state === 'error'
+                    ? 'text-rose-400'
+                    : cloudSaveStatus.state === 'saved'
+                      ? 'text-emerald-400'
+                      : 'text-sky-300'
+                }`} />
+                <span className="font-semibold text-slate-200 truncate">
+                  Cloud Save: {cloudSaveStatus.label}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onSaveToCloudNow && (
+                  <button
+                    type="button"
+                    disabled={cloudSaveStatus.state === 'saving' || cloudSaveStatus.state === 'loading'}
+                    onClick={onSaveToCloudNow}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/35 text-[10px] font-bold uppercase text-sky-100 cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3 h-3" /> Save
+                  </button>
+                )}
+                {onLoadFromCloudNow && (
+                  <button
+                    type="button"
+                    disabled={cloudSaveStatus.state === 'saving' || cloudSaveStatus.state === 'loading'}
+                    onClick={onLoadFromCloudNow}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-bold uppercase text-slate-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="w-3 h-3" /> Load
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {pendingInvite && !firebaseUser && (
+            <div className="px-3 py-2 rounded-lg bg-amber-950/55 border border-amber-400/40 text-xs text-amber-100">
+              Sign in with Google below to automatically{' '}
+              {pendingInvite.kind === 'friend'
+                ? `add friend code ${pendingInvite.code}`
+                : `join ${pendingInvite.mode === 'coop' ? 'Team Co-op server' : 'Base Race lobby'} ${pendingInvite.code}`}.
+            </div>
+          )}
+
           {errorMsg && (
             <div className="px-3 py-2 rounded-lg bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200">
               {errorMsg}
@@ -325,10 +625,25 @@ export function OnlineBattleModal({
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-emerald-950/35 border border-emerald-400/35">
                     <div>
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-                        {activeCoopRoom.status === 'active'
-                          ? 'Team Server Live'
-                          : 'Team Co-op Server Ready'}
+                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-300">
+                        <span>
+                          {activeCoopRoom.status === 'active'
+                            ? 'Team Server Live'
+                            : 'Team Co-op Server Ready'}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] border ${
+                            activeCoopRoom.visibility === 'friends'
+                              ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                              : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                          }`}
+                        >
+                          {activeCoopRoom.visibility === 'friends' ? (
+                            <><Lock className="w-2.5 h-2.5" /> Friends Only</>
+                          ) : (
+                            <><Globe className="w-2.5 h-2.5" /> Public</>
+                          )}
+                        </span>
                       </div>
                       <div className="text-xl font-black font-mono tracking-widest text-white">
                         {activeCoopRoom.roomId}
@@ -341,6 +656,41 @@ export function OnlineBattleModal({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyInviteUrl(
+                            'coop',
+                            buildServerInviteUrl(activeCoopRoom.roomId, 'coop')
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-[10px] font-bold uppercase tracking-wider text-emerald-100 cursor-pointer flex items-center gap-1"
+                        title="Copy one-click invite link for this server"
+                      >
+                        {copiedLinkKey === 'coop' ? (
+                          <><Check className="w-3 h-3" /> Link Copied</>
+                        ) : (
+                          <><Link2 className="w-3 h-3" /> Copy Link</>
+                        )}
+                      </button>
+                      {isCoopHost && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleCoopVisibility(
+                              activeCoopRoom.visibility === 'friends' ? 'public' : 'friends'
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-[10px] font-bold uppercase tracking-wider text-amber-100 cursor-pointer flex items-center gap-1"
+                          title="Switch between Public and Friends Only"
+                        >
+                          {activeCoopRoom.visibility === 'friends' ? (
+                            <><Globe className="w-3 h-3" /> Make Public</>
+                          ) : (
+                            <><Lock className="w-3 h-3" /> Friends Only</>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={onCoopResumeSolo}
@@ -501,39 +851,110 @@ export function OnlineBattleModal({
 
                     {firebaseUser && (
                       <>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleCreateCoopRoom()}
-                            className="px-4 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60"
-                          >
-                            Host Co-op Lobby
-                          </button>
-                          <div className="flex items-center gap-1.5 flex-1 min-w-[190px]">
-                            <input
-                              type="text"
-                              value={joinCode}
-                              onChange={(e) => setJoinCode(sanitizeRoomCode(e.target.value))}
-                              placeholder="LOBBY CODE"
-                              maxLength={6}
-                              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-white/15 text-xs font-mono uppercase tracking-widest text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                            />
+                        {myHostedCoop ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-emerald-950/40 border border-emerald-400/40">
+                            <div>
+                              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                                <span>Your 1 Hosted Server</span>
+                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-white font-mono">
+                                  {myHostedCoop.roomId}
+                                </span>
+                                <span className="text-[9px] text-amber-200">
+                                  · {myHostedCoop.visibility === 'friends' ? 'Friends Only' : 'Public'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-300 mt-0.5">
+                                {CONTINENT_MAP[myHostedCoop.continentId]?.name} ·{' '}
+                                {Object.keys(myHostedCoop.capturedBases).length}/15 bases · Limit: 1 server at a time
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleJoinCoopCode(myHostedCoop.roomId)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black uppercase cursor-pointer"
+                              >
+                                Resume
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleCloseHostedCoop(myHostedCoop.roomId)}
+                                className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-[11px] font-bold uppercase cursor-pointer"
+                              >
+                                Close
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex rounded-lg overflow-hidden border border-white/15 bg-slate-950 text-[10px] font-bold uppercase">
+                              <button
+                                type="button"
+                                onClick={() => setCoopVis('public')}
+                                className={`px-2.5 py-2 flex items-center gap-1 cursor-pointer ${
+                                  coopVis === 'public'
+                                    ? 'bg-sky-500/25 text-sky-200'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                <Globe className="w-3 h-3" /> Public
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCoopVis('friends')}
+                                className={`px-2.5 py-2 flex items-center gap-1 cursor-pointer border-l border-white/10 ${
+                                  coopVis === 'friends'
+                                    ? 'bg-amber-500/25 text-amber-200'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                <Lock className="w-3 h-3" /> Friends
+                              </button>
+                            </div>
                             <button
                               type="button"
-                              disabled={busy || joinCode.length < 4}
-                              onClick={() => void handleJoinCoopCode(joinCode)}
-                              className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                              disabled={busy}
+                              onClick={() => void handleCreateCoopRoom()}
+                              className="px-4 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-100 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60"
                             >
-                              Join
+                              Host Server
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleQuickPlayCoop()}
+                              className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-60 flex items-center gap-1"
+                            >
+                              <Zap className="w-3.5 h-3.5" /> Quick Play
                             </button>
                           </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={joinCode}
+                            onChange={(e) => setJoinCode(sanitizeRoomCode(e.target.value))}
+                            placeholder="SERVER CODE"
+                            maxLength={6}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-white/15 text-xs font-mono uppercase tracking-widest text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || joinCode.length < 4}
+                            onClick={() => void handleJoinCoopCode(joinCode)}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                          >
+                            Join
+                          </button>
                         </div>
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Online Co-op Servers (Resume / Join)
+                              Online Co-op Servers (Public &amp; Friends)
                             </span>
                             <button
                               type="button"
@@ -546,7 +967,7 @@ export function OnlineBattleModal({
                           </div>
                           {openCoopRooms.length === 0 ? (
                             <div className="text-[11px] text-slate-500 py-3 text-center border border-dashed border-white/10 rounded-lg">
-                              No open Team Co-op servers yet — host one and invite your squad!
+                              No open Team Co-op servers yet — host one and invite your friends!
                             </div>
                           ) : (
                             <div className="space-y-1.5 max-h-48 overflow-y-auto">
@@ -596,6 +1017,19 @@ export function OnlineBattleModal({
                                           <span className="text-[11px] text-white font-semibold truncate">
                                             {r.hostName}
                                           </span>
+                                          <span
+                                            className={`inline-flex items-center gap-0.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                                              r.visibility === 'friends'
+                                                ? 'bg-amber-500/20 border-amber-400/35 text-amber-200'
+                                                : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
+                                            }`}
+                                          >
+                                            {r.visibility === 'friends' ? (
+                                              <><Lock className="w-2.5 h-2.5" /> Friends</>
+                                            ) : (
+                                              <><Globe className="w-2.5 h-2.5" /> Public</>
+                                            )}
+                                          </span>
                                           {playedBefore && (
                                             <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 text-emerald-200">
                                               {isHost ? 'Your Server' : 'Played Before'}
@@ -632,7 +1066,7 @@ export function OnlineBattleModal({
                 </div>
               )}
             </>
-          ) : (
+          ) : tab === 'race' ? (
             /* Base Race (PvP) Tab */
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
@@ -681,12 +1115,27 @@ export function OnlineBattleModal({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between p-3 rounded-lg bg-sky-950/35 border border-sky-400/35">
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-sky-950/35 border border-sky-400/35">
                       <div>
-                        <div className="text-[10px] font-bold uppercase tracking-widest text-sky-300">
-                          {activeRoom.status === 'active'
-                            ? 'Battle In Progress'
-                            : 'Continent Voting Open'}
+                        <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-sky-300">
+                          <span>
+                            {activeRoom.status === 'active'
+                              ? 'Battle In Progress'
+                              : 'Continent Voting Open'}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] border ${
+                              activeRoom.visibility === 'friends'
+                                ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                                : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                            }`}
+                          >
+                            {activeRoom.visibility === 'friends' ? (
+                              <><Lock className="w-2.5 h-2.5" /> Friends Only</>
+                            ) : (
+                              <><Globe className="w-2.5 h-2.5" /> Public</>
+                            )}
+                          </span>
                         </div>
                         <div className="text-xl font-black font-mono tracking-widest text-white">
                           {activeRoom.roomId}
@@ -700,13 +1149,49 @@ export function OnlineBattleModal({
                           {voteCounts[votedWinner] === 1 ? 'vote' : 'votes'})
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={onLeaveRoom}
-                        className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[11px] font-bold uppercase tracking-wider text-rose-200 cursor-pointer"
-                      >
-                        Leave
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyInviteUrl(
+                              'race',
+                              buildServerInviteUrl(activeRoom.roomId, 'race')
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[10px] font-bold uppercase tracking-wider text-sky-100 cursor-pointer flex items-center gap-1"
+                          title="Copy one-click invite link for this lobby"
+                        >
+                          {copiedLinkKey === 'race' ? (
+                            <><Check className="w-3 h-3" /> Link Copied</>
+                          ) : (
+                            <><Link2 className="w-3 h-3" /> Copy Link</>
+                          )}
+                        </button>
+                        {isRaceHost && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleRaceVisibility(
+                                activeRoom.visibility === 'friends' ? 'public' : 'friends'
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-[10px] font-bold uppercase tracking-wider text-amber-100 cursor-pointer flex items-center gap-1"
+                          >
+                            {activeRoom.visibility === 'friends' ? (
+                              <><Globe className="w-3 h-3" /> Make Public</>
+                            ) : (
+                              <><Lock className="w-3 h-3" /> Friends Only</>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={onLeaveRoom}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-[11px] font-bold uppercase tracking-wider text-rose-200 cursor-pointer"
+                        >
+                          Leave
+                        </button>
+                      </div>
                     </div>
 
                     <div>
@@ -846,6 +1331,30 @@ export function OnlineBattleModal({
                   {firebaseUser && (
                     <>
                       <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex rounded-lg overflow-hidden border border-white/15 bg-slate-950 text-[10px] font-bold uppercase">
+                          <button
+                            type="button"
+                            onClick={() => setRaceVis('public')}
+                            className={`px-2.5 py-2 flex items-center gap-1 cursor-pointer ${
+                              raceVis === 'public'
+                                ? 'bg-sky-500/25 text-sky-200'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <Globe className="w-3 h-3" /> Public
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRaceVis('friends')}
+                            className={`px-2.5 py-2 flex items-center gap-1 cursor-pointer border-l border-white/10 ${
+                              raceVis === 'friends'
+                                ? 'bg-amber-500/25 text-amber-200'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <Lock className="w-3 h-3" /> Friends
+                          </button>
+                        </div>
                         <button
                           type="button"
                           disabled={busy}
@@ -853,6 +1362,14 @@ export function OnlineBattleModal({
                           className="px-4 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60"
                         >
                           Host Race Lobby
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleQuickPlayRace()}
+                          className="px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-60 flex items-center gap-1"
+                        >
+                          <Zap className="w-3.5 h-3.5" /> Quick Play
                         </button>
                         <div className="flex items-center gap-1.5 flex-1 min-w-[190px]">
                           <input
@@ -901,14 +1418,27 @@ export function OnlineBattleModal({
                                   key={r.roomId}
                                   className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-950/80 border border-white/10"
                                 >
-                                  <div>
-                                    <span className="text-xs font-mono font-bold text-sky-300 mr-2">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-mono font-bold text-sky-300">
                                       {r.roomId}
                                     </span>
                                     <span className="text-[11px] text-white font-semibold">
                                       {r.hostName}
                                     </span>
-                                    <span className="text-[10px] text-slate-400 ml-2">
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                                        r.visibility === 'friends'
+                                          ? 'bg-amber-500/20 border-amber-400/35 text-amber-200'
+                                          : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
+                                      }`}
+                                    >
+                                      {r.visibility === 'friends' ? (
+                                        <><Lock className="w-2.5 h-2.5" /> Friends</>
+                                      ) : (
+                                        <><Globe className="w-2.5 h-2.5" /> Public</>
+                                      )}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
                                       {r.status === 'voting'
                                         ? 'Voting'
                                         : `${CONTINENT_MAP[r.continentId]?.name} · ${claimed}/15 bases`}
@@ -933,6 +1463,246 @@ export function OnlineBattleModal({
                 </div>
               )}
             </>
+          ) : (
+            /* Friends Tab */
+            <div className="space-y-3.5">
+              {!firebaseUser ? (
+                <div className="p-6 rounded-xl bg-slate-900/80 border border-white/10 text-center space-y-3">
+                  <Users className="w-9 h-9 text-amber-300 mx-auto" />
+                  <div className="text-sm font-bold text-white">Sign in to use Friends</div>
+                  <p className="text-xs text-slate-400">
+                    Share your Friend Code to play on Friends-Only servers or jump into your squad&apos;s live server anytime.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleGoogleLogin()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                  >
+                    <LogIn className="w-3.5 h-3.5" /> Sign In (Google)
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Your Friend Code */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-amber-950/30 border border-amber-400/35">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                        Your Friend Code
+                      </div>
+                      <div className="text-xl font-black font-mono tracking-widest text-white">
+                        {myFriendCode || '••••••'}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!myFriendCode}
+                        onClick={() => {
+                          if (!myFriendCode) return;
+                          void copyTextToClipboard(myFriendCode);
+                          setCopiedCode(true);
+                          window.setTimeout(() => setCopiedCode(false), 1800);
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/45 text-amber-100 text-xs font-bold uppercase cursor-pointer"
+                      >
+                        {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedCode ? 'Copied' : 'Copy Code'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!myFriendCode}
+                        onClick={() => {
+                          if (!myFriendCode) return;
+                          void copyInviteUrl('friend', buildFriendInviteUrl(myFriendCode));
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-100 text-xs font-bold uppercase cursor-pointer"
+                      >
+                        {copiedLinkKey === 'friend' ? (
+                          <><Check className="w-3.5 h-3.5" /> Link Copied</>
+                        ) : (
+                          <><Link2 className="w-3.5 h-3.5" /> Friend Link</>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Add Friend */}
+                  <div className="p-3 rounded-lg bg-slate-900/75 border border-white/10 space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                      <UserPlus className="w-3.5 h-3.5 text-amber-300" /> Add Friend by Code
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={friendCodeInput}
+                        onChange={(e) => setFriendCodeInput(sanitizeFriendCode(e.target.value))}
+                        placeholder="ENTER FRIEND CODE"
+                        maxLength={8}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-white/15 text-xs font-mono uppercase tracking-widest text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || friendCodeInput.length < 4}
+                        onClick={() => {
+                          setBusy(true);
+                          setFriendStatusMsg(null);
+                          void sendFriendRequestByCode(
+                            friendCodeInput,
+                            firebaseUser.displayName || undefined
+                          )
+                            .then((res) => {
+                              setFriendStatusMsg({ ok: res.ok, text: res.message });
+                              if (res.ok) setFriendCodeInput('');
+                            })
+                            .finally(() => setBusy(false));
+                        }}
+                        className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    {friendStatusMsg && (
+                      <div
+                        className={`text-[11px] px-2.5 py-1.5 rounded border ${
+                          friendStatusMsg.ok
+                            ? 'bg-emerald-950/60 border-emerald-400/40 text-emerald-200'
+                            : 'bg-rose-950/60 border-rose-400/40 text-rose-200'
+                        }`}
+                      >
+                        {friendStatusMsg.text}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Incoming Requests */}
+                  {friendsState.incoming.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                        Friend Requests ({friendsState.incoming.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {friendsState.incoming.map((req) => (
+                          <div
+                            key={req.pairId}
+                            className="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-950/25 border border-amber-400/35"
+                          >
+                            <span className="text-xs font-semibold text-white">{req.otherName}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void acceptFriendRequest(req.pairId)}
+                                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase cursor-pointer"
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removeFriendOrRequest(req.pairId)}
+                                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-300 text-[10px] font-bold uppercase cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Friends List */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Friends ({friendsState.accepted.length})
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void refreshRooms()}
+                        className="flex items-center gap-1 text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} /> Refresh Servers
+                      </button>
+                    </div>
+                    {friendsState.accepted.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 py-3 text-center border border-dashed border-white/10 rounded-lg">
+                        No friends yet — share your Friend Code or add one above!
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                        {friendsState.accepted.map((f) => {
+                          const hostedServer = openCoopRooms.find((r) => r.hostUid === f.otherUid);
+                          return (
+                            <div
+                              key={f.pairId}
+                              className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-950/80 border border-white/10"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white truncate">
+                                  {f.otherName}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {hostedServer
+                                    ? `Hosting ${hostedServer.roomId} · ${CONTINENT_MAP[hostedServer.continentId]?.name} (${hostedServer.visibility === 'friends' ? 'Friends' : 'Public'})`
+                                    : 'No active Co-op server'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {hostedServer && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleJoinCoopCode(hostedServer.roomId)}
+                                    className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase cursor-pointer"
+                                  >
+                                    Join
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void removeFriendOrRequest(f.pairId)}
+                                  className="p-1.5 rounded-md bg-white/5 hover:bg-rose-500/25 text-slate-400 hover:text-rose-200 cursor-pointer"
+                                  title="Remove friend"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Outgoing Requests */}
+                  {friendsState.outgoing.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Sent Requests ({friendsState.outgoing.length})
+                      </div>
+                      <div className="space-y-1">
+                        {friendsState.outgoing.map((req) => (
+                          <div
+                            key={req.pairId}
+                            className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-900/60 border border-white/5 text-xs"
+                          >
+                            <span className="text-slate-300">{req.otherName} · Pending</span>
+                            <button
+                              type="button"
+                              onClick={() => void removeFriendOrRequest(req.pairId)}
+                              className="text-[10px] text-slate-400 hover:text-rose-300 font-bold uppercase cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>

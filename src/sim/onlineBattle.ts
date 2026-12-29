@@ -20,6 +20,7 @@ import type { PlayMode } from './combatTypes';
 import { generateRoomCode, sanitizeContinent, sanitizeRoomCode } from './endlessOnline';
 
 export type BattleRoomStatus = 'voting' | 'active' | 'ended';
+export type BattleRoomVisibility = 'public' | 'friends';
 
 export interface OnlineBattleRoom {
   roomId: string;
@@ -31,6 +32,7 @@ export interface OnlineBattleRoom {
   winnerUid: string;
   winnerName: string;
   isOpen: boolean;
+  visibility: BattleRoomVisibility;
 }
 
 export interface OnlineBattlePlayer {
@@ -47,6 +49,7 @@ export interface OnlineBattlePlayer {
   kills: number;
   basesCaptured: number;
   alive: boolean;
+  paintHex?: number;
 }
 
 function sanitizeDisplayName(raw: string | null | undefined): string {
@@ -97,12 +100,38 @@ export function tallyContinentVotes(
   return { winner: best, counts };
 }
 
-export async function createBattleRoom(displayName?: string): Promise<OnlineBattleRoom> {
+function sanitizeBattleVis(raw: unknown, isOpen?: unknown): BattleRoomVisibility {
+  if (raw === 'friends') return 'friends';
+  if (raw === 'public') return 'public';
+  return isOpen === false ? 'friends' : 'public';
+}
+
+function mapBattleDoc(docId: string, d: Partial<OnlineBattleRoom>): OnlineBattleRoom {
+  return {
+    roomId: String(d.roomId || docId),
+    hostUid: String(d.hostUid || ''),
+    hostName: sanitizeDisplayName(d.hostName),
+    continentId: sanitizeContinent(String(d.continentId || 'north_america')),
+    status: (d.status as BattleRoomStatus) || 'voting',
+    baseOwners: sanitizeBaseOwners(d.baseOwners),
+    winnerUid: String(d.winnerUid || ''),
+    winnerName: String(d.winnerName || ''),
+    isOpen: Boolean(d.isOpen),
+    visibility: sanitizeBattleVis(d.visibility, d.isOpen),
+  };
+}
+
+export async function createBattleRoom(
+  displayName?: string,
+  visibility: BattleRoomVisibility = 'public'
+): Promise<OnlineBattleRoom> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in with Google to host an Online Battle.');
   const roomId = generateRoomCode();
   const path = `battleRooms/${roomId}`;
   const safeName = sanitizeDisplayName(displayName || user.displayName);
+  const safeVis: BattleRoomVisibility = visibility === 'friends' ? 'friends' : 'public';
+  const isOpen = safeVis === 'public';
 
   try {
     await setDoc(doc(db, 'battleRooms', roomId), {
@@ -114,7 +143,8 @@ export async function createBattleRoom(displayName?: string): Promise<OnlineBatt
       baseOwners: {},
       winnerUid: '',
       winnerName: '',
-      isOpen: true,
+      isOpen,
+      visibility: safeVis,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -143,7 +173,8 @@ export async function createBattleRoom(displayName?: string): Promise<OnlineBatt
       baseOwners: {},
       winnerUid: '',
       winnerName: '',
-      isOpen: true,
+      isOpen,
+      visibility: safeVis,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -184,46 +215,64 @@ export async function joinBattleRoom(
       updatedAt: serverTimestamp(),
     });
 
-    return {
-      roomId,
-      hostUid: String(d.hostUid || ''),
-      hostName: sanitizeDisplayName(d.hostName),
-      continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-      status: (d.status as BattleRoomStatus) || 'voting',
-      baseOwners: sanitizeBaseOwners(d.baseOwners),
-      winnerUid: String(d.winnerUid || ''),
-      winnerName: String(d.winnerName || ''),
-      isOpen: Boolean(d.isOpen),
-    };
+    return mapBattleDoc(roomId, d);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
-export async function listOpenBattleRooms(): Promise<OnlineBattleRoom[]> {
-  if (!auth.currentUser) return [];
+export async function listOpenBattleRooms(friendUids: string[] = []): Promise<OnlineBattleRoom[]> {
+  const user = auth.currentUser;
+  if (!user) return [];
   const path = 'battleRooms';
   try {
-    const q = query(collection(db, path), where('isOpen', '==', true), limit(15));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((docSnap) => {
-        const d = docSnap.data() as Partial<OnlineBattleRoom>;
-        return {
-          roomId: String(d.roomId || docSnap.id),
-          hostUid: String(d.hostUid || ''),
-          hostName: sanitizeDisplayName(d.hostName),
-          continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-          status: (d.status as BattleRoomStatus) || 'voting',
-          baseOwners: sanitizeBaseOwners(d.baseOwners),
-          winnerUid: String(d.winnerUid || ''),
-          winnerName: String(d.winnerName || ''),
-          isOpen: Boolean(d.isOpen),
-        };
-      })
-      .filter((r) => r.status !== 'ended');
+    const byId = new Map<string, OnlineBattleRoom>();
+    const addSnap = (docs: Array<{ id: string; data: () => unknown }>) => {
+      for (const docSnap of docs) {
+        const room = mapBattleDoc(docSnap.id, docSnap.data() as Partial<OnlineBattleRoom>);
+        if (room.status !== 'ended') byId.set(room.roomId, room);
+      }
+    };
+
+    const pubSnap = await getDocs(query(collection(db, path), where('isOpen', '==', true), limit(15)));
+    addSnap(pubSnap.docs);
+
+    const ownSnap = await getDocs(query(collection(db, path), where('hostUid', '==', user.uid), limit(5)));
+    addSnap(ownSnap.docs);
+
+    const uniqueFriends = Array.from(new Set(friendUids.filter((id) => id && id !== user.uid))).slice(0, 15);
+    for (const fUid of uniqueFriends) {
+      try {
+        const fSnap = await getDocs(query(collection(db, path), where('hostUid', '==', fUid), limit(2)));
+        addSnap(fSnap.docs);
+      } catch {
+        // skip if friendship changed
+      }
+    }
+
+    return Array.from(byId.values());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function setBattleRoomVisibility(
+  roomId: string,
+  visibility: BattleRoomVisibility
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRoomCode(roomId);
+  const safeVis: BattleRoomVisibility = visibility === 'friends' ? 'friends' : 'public';
+  const path = `battleRooms/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'battleRooms', safeId), {
+      visibility: safeVis,
+      isOpen: safeVis === 'public',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -257,7 +306,6 @@ export async function launchBattleRoom(roomId: string, continentId: ContinentId)
       baseOwners: {},
       winnerUid: '',
       winnerName: '',
-      isOpen: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -329,6 +377,7 @@ export async function pushBattlePlayerState(
     kills: number;
     basesCaptured: number;
     alive: boolean;
+    paintHex?: number;
   }
 ): Promise<void> {
   const user = auth.currentUser;
@@ -336,7 +385,7 @@ export async function pushBattlePlayerState(
   const safeId = sanitizeRoomCode(roomId);
   const path = `battleRooms/${safeId}/players/${user.uid}`;
   try {
-    await updateDoc(doc(db, 'battleRooms', safeId, 'players', user.uid), {
+    const payload: Record<string, unknown> = {
       displayName: sanitizeDisplayName(state.displayName || user.displayName),
       mode: state.mode === 'car' || state.mode === 'foot' ? state.mode : 'air',
       x: Math.round(clampNum(state.x, -14500, 14500) * 10) / 10,
@@ -348,7 +397,11 @@ export async function pushBattlePlayerState(
       basesCaptured: Math.round(clampNum(state.basesCaptured, 0, 16)),
       alive: Boolean(state.alive),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof state.paintHex === 'number' && Number.isFinite(state.paintHex)) {
+      payload.paintHex = Math.max(0, Math.min(0xffffff, Math.floor(state.paintHex)));
+    }
+    await updateDoc(doc(db, 'battleRooms', safeId, 'players', user.uid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -389,17 +442,7 @@ export function subscribeToBattleRoom(
         return;
       }
       const d = snap.data() as Partial<OnlineBattleRoom>;
-      onRoom({
-        roomId: String(d.roomId || safeId),
-        hostUid: String(d.hostUid || ''),
-        hostName: sanitizeDisplayName(d.hostName),
-        continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-        status: (d.status as BattleRoomStatus) || 'voting',
-        baseOwners: sanitizeBaseOwners(d.baseOwners),
-        winnerUid: String(d.winnerUid || ''),
-        winnerName: String(d.winnerName || ''),
-        isOpen: Boolean(d.isOpen),
-      });
+      onRoom(mapBattleDoc(safeId, d));
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, roomPath);
@@ -430,6 +473,7 @@ export function subscribeToBattleRoom(
           kills: Math.max(0, Math.round(Number(d.kills || 0))),
           basesCaptured: Math.max(0, Math.min(16, Math.round(Number(d.basesCaptured || 0)))),
           alive: d.alive !== false,
+          paintHex: typeof d.paintHex === 'number' && Number.isFinite(d.paintHex) ? Math.max(0, Math.min(0xffffff, Math.floor(d.paintHex))) : undefined,
         };
       });
       onPlayers(list);

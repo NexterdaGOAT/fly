@@ -272,6 +272,11 @@
           "type": "boolean",
           "description": "Whether the room is listed publicly."
         },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "friends"],
+          "description": "Whether anyone can join or only the host's accepted friends."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -348,6 +353,12 @@
         "kills": { "type": "number", "description": "Total kills in match." },
         "basesCaptured": { "type": "number", "description": "Bases captured by this player." },
         "alive": { "type": "boolean", "description": "Whether player is alive." },
+        "paintHex": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16777215,
+          "description": "Optional RGB hex integer for player livery paint."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -434,6 +445,11 @@
           "type": "boolean",
           "description": "Whether the room is publicly visible in the lobby browser."
         },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "friends"],
+          "description": "Whether anyone can join or only the host's accepted friends."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -497,6 +513,12 @@
         "kills": { "type": "number", "description": "Total kills in this co-op battle." },
         "reviveKits": { "type": "number", "description": "Gold Crate revive kits currently held (0-10)." },
         "alive": { "type": "boolean", "description": "Whether the player is alive or waiting for a revive." },
+        "paintHex": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16777215,
+          "description": "Optional RGB hex integer for player livery paint."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -516,6 +538,211 @@
         "kills",
         "reviveKits",
         "alive",
+        "updatedAt"
+      ]
+    },
+    "FriendCode": {
+      "title": "FriendCode",
+      "description": "Public friend-code lookup mapping a short code to a player's UID and callsign (no PII).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Short uppercase friend code."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public pilot callsign."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["code", "uid", "displayName", "updatedAt"]
+    },
+    "FriendEdge": {
+      "title": "FriendEdge",
+      "description": "Friend request or accepted friendship between two players keyed deterministically as sorted uid1_uid2.",
+      "type": "object",
+      "properties": {
+        "pairId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic sorted pair ID (uid1_uid2)."
+        },
+        "user1Uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Lexicographically smaller Firebase Auth UID."
+        },
+        "user1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public callsign of user1."
+        },
+        "user2Uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Lexicographically larger Firebase Auth UID."
+        },
+        "user2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Public callsign of user2."
+        },
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who sent the friend request."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "description": "Friendship status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of request creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last status change."
+        }
+      },
+      "required": [
+        "pairId",
+        "user1Uid",
+        "user1Name",
+        "user2Uid",
+        "user2Name",
+        "requesterUid",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostLock": {
+      "title": "HostLock",
+      "description": "Per-user lock document enforcing at most one hosted persistent Team Co-op server per player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Host Firebase Auth UID."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Active hosted Team Co-op room code."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of lock creation."
+        }
+      },
+      "required": ["uid", "roomId", "updatedAt"]
+    },
+    "UserCareerSave": {
+      "title": "UserCareerSave",
+      "description": "Owner-only cloud backup of career credits, XP, unlocked shop gear, continent progress, and endless wave records.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "version": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Cloud save schema version."
+        },
+        "totalBasesCaptured": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Summary progress metric used for safe merge comparison."
+        },
+        "credits": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "description": "Summary career credits."
+        },
+        "xp": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "description": "Summary career XP."
+        },
+        "careerJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60000,
+          "description": "Serialized career inventory and loadouts."
+        },
+        "campaignJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60000,
+          "description": "Serialized continent campaign capture progress."
+        },
+        "endlessJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8000,
+          "description": "Serialized endless wave unlocks and best waves."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save."
+        }
+      },
+      "required": [
+        "uid",
+        "version",
+        "totalBasesCaptured",
+        "credits",
+        "xp",
+        "careerJson",
+        "campaignJson",
+        "endlessJson",
         "updatedAt"
       ]
     }
@@ -548,6 +775,22 @@
     "/coopRooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/CoopBattlePlayer" },
       "description": "Live Team Co-op Battle player state and revive kit count."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCode" },
+      "description": "Short friend-code lookup documents (get only, no list)."
+    },
+    "/friends/{pairId}": {
+      "schema": { "$ref": "#/entities/FriendEdge" },
+      "description": "Friend requests and accepted friendships keyed by sorted uid1_uid2."
+    },
+    "/hostLocks/{uid}": {
+      "schema": { "$ref": "#/entities/HostLock" },
+      "description": "Enforces at most one hosted persistent Team Co-op server per player."
+    },
+    "/userSaves/{uid}": {
+      "schema": { "$ref": "#/entities/UserCareerSave" },
+      "description": "Owner-only cloud save backup for career, campaign, and endless wave progression."
     }
   }
 }

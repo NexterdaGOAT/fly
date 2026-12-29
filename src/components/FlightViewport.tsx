@@ -38,6 +38,8 @@ import { buildCityTraffic } from '../sim/cityTraffic';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../sim/gameSettings';
 import { pollGamepad, triggerGamepadRumble, type WingmanOrder } from '../sim/gamepadInput';
 import type { OnlineSquadmate } from '../sim/endlessOnline';
+import { RemotePlayerRenderer } from '../sim/remotePlayerRenderer';
+import { CombatJuiceState } from '../sim/combatJuice';
 
 export interface FlightViewportActions {
   spawn: (spawnId: SpawnId, aircraftId?: AircraftId) => void;
@@ -112,6 +114,8 @@ interface FlightViewportProps {
   onGamepadStatus?: (connected: boolean, label: string) => void;
   onRadioEvent?: (speaker: 'COMMAND' | 'WING 1' | 'AWACS' | 'RWR', text: string, priority: 'low' | 'medium' | 'high' | 'critical', key: string) => void;
   remoteSquadmates?: OnlineSquadmate[];
+  remoteIsRival?: boolean;
+  spectateUid?: string | null;
   onEndlessWaveClear?: (wave: number) => void;
   onEndlessWave30?: () => void;
   onActionsReady: (actions: FlightViewportActions) => void;
@@ -156,11 +160,15 @@ export function FlightViewport({
   onGamepadStatus,
   onRadioEvent,
   remoteSquadmates = [],
+  remoteIsRival = false,
+  spectateUid = null,
   onEndlessWaveClear,
   onEndlessWave30,
   onActionsReady,
 }: FlightViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const killFlashRef = useRef<HTMLDivElement>(null);
+  const lowHullRef = useRef<HTMLDivElement>(null);
   const [contextLost, setContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -186,6 +194,8 @@ export function FlightViewport({
   const gamepadCbRef = useRef(onGamepadStatus);
   const radioCbRef = useRef(onRadioEvent);
   const remoteSquadmatesRef = useRef<OnlineSquadmate[]>(remoteSquadmates);
+  const remoteIsRivalRef = useRef<boolean>(remoteIsRival);
+  const spectateUidRef = useRef<string | null>(spectateUid);
   const endlessWaveClearRef = useRef(onEndlessWaveClear);
   const endlessWave30Ref = useRef(onEndlessWave30);
   const initialSpawnRef = useRef(initialSpawn);
@@ -213,6 +223,8 @@ export function FlightViewport({
   gamepadCbRef.current = onGamepadStatus;
   radioCbRef.current = onRadioEvent;
   remoteSquadmatesRef.current = remoteSquadmates;
+  remoteIsRivalRef.current = remoteIsRival;
+  spectateUidRef.current = spectateUid;
   endlessWaveClearRef.current = onEndlessWaveClear;
   endlessWave30Ref.current = onEndlessWave30;
 
@@ -289,22 +301,12 @@ export function FlightViewport({
     const world = buildWorld(maxAniso, isSoftwareGl);
     scene.add(world.group);
 
-    // Lightweight live co-op squadmate 3D rigs (emerald/cyan beacons)
+    // Composite 3D multiplayer players (dead reckoning, callsigns, HP bars, revive beacons)
     const squadGroup = new THREE.Group();
     scene.add(squadGroup);
-    const squadBodyMat = new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x065f46, emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.55 });
-    const squadTrimMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
-    const squadJetBodyGeo = new THREE.ConeGeometry(1.5, 9.5, 6);
-    squadJetBodyGeo.rotateX(-Math.PI / 2);
-    const squadJetWingGeo = new THREE.BoxGeometry(10.5, 0.3, 3.2);
-    const squadCarGeo = new THREE.BoxGeometry(3.6, 2.0, 6.2);
-    const squadFootGeo = new THREE.CapsuleGeometry(0.65, 1.3, 4, 6);
-    const squadBeaconGeo = new THREE.CylinderGeometry(0.55, 0.55, 42, 6, 1, true);
-    const squadBeaconMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-    const squadMeshes = new Map<
-      string,
-      { root: THREE.Group; jet: THREE.Group; car: THREE.Mesh; foot: THREE.Mesh; pos: THREE.Vector3; yaw: number }
-    >();
+    const remoteRenderer = new RemotePlayerRenderer(squadGroup);
+    const combatJuice = new CombatJuiceState();
+    const _shakeSample = { x: 0, y: 0, z: 0 };
 
     // Living City Traffic Pool (batched InstancedMesh on 15x15 city road grid)
     const cityTraffic = buildCityTraffic();
@@ -2052,7 +2054,11 @@ export function FlightViewport({
         audio.playIncomingHit();
         triggerGamepadRumble(curSettings.rumbleEnabled, 0.7, 0.5, 170);
       }
-      if (combatStep.events.sectorCaptured) audio.playSectorCapture();
+      if (combatStep.events.sectorCaptured) {
+        audio.playSectorCapture();
+        combatJuice.triggerFlash(0.18);
+        combatJuice.addShake(0.45);
+      }
       if (combatStep.events.baseCaptures.length > 0) {
         for (const bc of combatStep.events.baseCaptures) {
           radioCbRef.current?.('COMMAND', `${bc.code} ${bc.name} secured! +${bc.rewardCredits} CR`, 'high', `cap_${bc.code}`);
@@ -2065,9 +2071,16 @@ export function FlightViewport({
         for (const ke of combatStep.events.killEvents) {
           if (ke.isBoss) {
             audio.playBossKill();
+            combatJuice.triggerHitStop(0.065);
+            combatJuice.triggerFlash(0.24);
+            combatJuice.addShake(1.45);
             radioCbRef.current?.('COMMAND', `${combatStep.telemetry.bossCallsign} confirmed splashed! Great flying.`, 'high', 'boss_down');
-          } else if (ke.streak >= 2) {
-            audio.playKillStreak(ke.streak);
+          } else {
+            combatJuice.triggerFlash(0.1);
+            combatJuice.addShake(0.32);
+            if (ke.streak >= 2) {
+              audio.playKillStreak(ke.streak);
+            }
           }
         }
         killCbRef.current(combatStep.events.killEvents);
@@ -2092,50 +2105,9 @@ export function FlightViewport({
         endlessWave30Ref.current?.();
       }
 
-      // Sync remote online squadmates smoothly in 3D space
-      const remotes = remoteSquadmatesRef.current;
-      const seenUids = new Set<string>();
-      for (let ri = 0; ri < remotes.length; ri++) {
-        const rm = remotes[ri];
-        seenUids.add(rm.uid);
-        let entry = squadMeshes.get(rm.uid);
-        if (!entry) {
-          const root = new THREE.Group();
-          const jet = new THREE.Group();
-          jet.add(new THREE.Mesh(squadJetBodyGeo, squadBodyMat));
-          const wing = new THREE.Mesh(squadJetWingGeo, squadTrimMat);
-          wing.position.set(0, 0, 1.0);
-          jet.add(wing);
-          const car = new THREE.Mesh(squadCarGeo, squadBodyMat);
-          car.position.y = 1.1;
-          const foot = new THREE.Mesh(squadFootGeo, squadBodyMat);
-          foot.position.y = 1.3;
-          const beacon = new THREE.Mesh(squadBeaconGeo, squadBeaconMat);
-          beacon.position.y = 21;
-          root.add(jet, car, foot, beacon);
-          root.position.set(rm.x, rm.y, rm.z);
-          squadGroup.add(root);
-          entry = { root, jet, car, foot, pos: new THREE.Vector3(rm.x, rm.y, rm.z), yaw: rm.yaw };
-          squadMeshes.set(rm.uid, entry);
-        }
-        entry.root.visible = rm.alive;
-        entry.jet.visible = rm.mode === 'air';
-        entry.car.visible = rm.mode === 'car';
-        entry.foot.visible = rm.mode === 'foot';
-        entry.pos.set(rm.x, rm.y, rm.z);
-        entry.yaw = rm.yaw;
-        const lerpAlpha = Math.min(1, dt * 6.5);
-        entry.root.position.lerp(entry.pos, lerpAlpha);
-        entry.root.rotation.y += Math.atan2(Math.sin(entry.yaw - entry.root.rotation.y), Math.cos(entry.yaw - entry.root.rotation.y)) * lerpAlpha;
-      }
-      if (squadMeshes.size > seenUids.size) {
-        for (const [uid, entry] of squadMeshes.entries()) {
-          if (!seenUids.has(uid)) {
-            squadGroup.remove(entry.root);
-            squadMeshes.delete(uid);
-          }
-        }
-      }
+      // Sync remote online players with composite 3D rigs, dead reckoning, nameplates & revive beacons
+      const _localPos = combat.getPlayerPosition(physics.position);
+      remoteRenderer.update(remoteSquadmatesRef.current, dt, elapsed, remoteIsRivalRef.current, _localPos);
       // RWR missile lock audio & radio warning
       const missileWarn = combatStep.telemetry.missileWarning;
       audio.playRwrLockTick(dt, isActive && missileWarn.active && !exploreModeActive, missileWarn.distM < 320 ? 0.9 : 0.45);
@@ -2153,20 +2125,59 @@ export function FlightViewport({
       audio.updateAdaptiveMusic(dt, isActive, musicIntensity);
 
       if (crashShakePending > 0) {
+        combatJuice.addShake(crashShakePending);
         shakeAmount = Math.max(shakeAmount, crashShakePending);
         crashShakePending = 0;
       }
       if (combatStep.events.shakeImpulse > 0 && curSettings.screenShake) {
-        shakeAmount = Math.min(2.2, shakeAmount + combatStep.events.shakeImpulse);
+        combatJuice.addShake(combatStep.events.shakeImpulse);
+        shakeAmount = Math.min(2.6, shakeAmount + combatStep.events.shakeImpulse);
       }
-      if (shakeAmount > 0.008 && curSettings.screenShake && (isActive || curPhase === 'crashed')) {
-        const s = shakeAmount * (curPhase === 'crashed' ? 1.15 : 0.55);
-        camera.position.x += (Math.random() - 0.5) * s;
-        camera.position.y += (Math.random() - 0.5) * s;
-        camera.position.z += (Math.random() - 0.5) * s * 0.45;
-        shakeAmount *= Math.pow(curPhase === 'crashed' ? 0.91 : 0.86, dt * 60);
+      combatJuice.step(dt);
+      if (combatJuice.shake > 0.008 && curSettings.screenShake && (isActive || curPhase === 'crashed')) {
+        combatJuice.sampleShake(_shakeSample);
+        const mult = curPhase === 'crashed' ? 1.35 : 0.9;
+        camera.position.x += _shakeSample.x * mult;
+        camera.position.y += _shakeSample.y * mult;
+        camera.position.z += _shakeSample.z * mult;
+        shakeAmount = combatJuice.shake;
       } else {
         shakeAmount = 0;
+      }
+      if (killFlashRef.current) {
+        const fi = combatJuice.getFlashIntensity();
+        killFlashRef.current.style.opacity = fi > 0.01 ? String((fi * 0.24).toFixed(3)) : '0';
+      }
+      if (lowHullRef.current) {
+        const hpRatio = combatStep.telemetry.playerMaxHp > 0
+          ? combatStep.telemetry.playerHp / combatStep.telemetry.playerMaxHp
+          : 1;
+        if (isActive && !exploreModeActive && hpRatio > 0 && hpRatio < 0.28) {
+          const severity = (0.28 - hpRatio) / 0.28;
+          const pulse = 0.55 + 0.45 * Math.sin(elapsed * 6.5);
+          lowHullRef.current.style.opacity = (severity * pulse * 0.42).toFixed(3);
+        } else {
+          lowHullRef.current.style.opacity = '0';
+        }
+      }
+
+      // Downed Co-op / Endless spectator camera smoothly follows chosen living teammate
+      const specId = spectateUidRef.current;
+      if (specId && curPhase === 'crashed' && !photoModeRef.current) {
+        const tr = remoteRenderer.getTrackedTransform(specId, _camLook);
+        if (tr.found) {
+          const d = tr.mode === 'foot' ? 14 : tr.mode === 'car' ? 22 : 34;
+          const h = tr.mode === 'foot' ? 5 : tr.mode === 'car' ? 9 : 11;
+          const camYaw = tr.yaw + wreckOrbitYaw * 0.25;
+          _camDesired.set(
+            _camLook.x + Math.sin(camYaw) * d,
+            Math.max(getSolidSurfaceHeight(_camLook.x, _camLook.z, true) + 2, _camLook.y + h),
+            _camLook.z + Math.cos(camYaw) * d
+          );
+          camera.position.lerp(_camDesired, 1 - Math.exp(-6.5 * dt));
+          camera.up.set(0, 1, 0);
+          camera.lookAt(_camLook.x, _camLook.y + 1.5, _camLook.z);
+        }
       }
 
       // Live Photo Mode free orbit camera while paused
@@ -2344,14 +2355,7 @@ export function FlightViewport({
       beaconRingMat.dispose();
       commBeaconMat.dispose();
       commRingMat.dispose();
-      squadBodyMat.dispose();
-      squadTrimMat.dispose();
-      squadJetBodyGeo.dispose();
-      squadJetWingGeo.dispose();
-      squadCarGeo.dispose();
-      squadFootGeo.dispose();
-      squadBeaconGeo.dispose();
-      squadBeaconMat.dispose();
+      remoteRenderer.dispose();
       envTex?.dispose();
       audio.dispose();
       renderer.dispose();
@@ -2364,6 +2368,22 @@ export function FlightViewport({
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full cursor-crosshair" />
+      <div
+        ref={killFlashRef}
+        className="pointer-events-none absolute inset-0 z-10"
+        style={{
+          opacity: 0,
+          boxShadow: 'inset 0 0 90px rgba(251, 191, 36, 0.85)',
+        }}
+      />
+      <div
+        ref={lowHullRef}
+        className="pointer-events-none absolute inset-0 z-10"
+        style={{
+          opacity: 0,
+          boxShadow: 'inset 0 0 110px rgba(220, 38, 38, 0.9)',
+        }}
+      />
       {webglError && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#09111c] z-50 text-center p-6">
           <div className="max-w-md rounded-xl border border-amber-400/40 bg-[#0d1726] p-6">

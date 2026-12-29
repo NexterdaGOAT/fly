@@ -45,6 +45,7 @@ export interface OnlineSquadmate {
   hpPct: number;
   kills: number;
   alive: boolean;
+  paintHex?: number;
 }
 
 export interface SurvivalLeaderboardEntry {

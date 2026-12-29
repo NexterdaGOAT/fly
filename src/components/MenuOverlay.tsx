@@ -1,4 +1,5 @@
-import { Award, Car, Compass, Flame, Globe, Lock, Plane, Sun, Swords, Trophy, User } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Award, Car, ChevronUp, Compass, Flame, Globe, HeartHandshake, Lock, Plane, Sun, Swords, Trophy, User, Users } from 'lucide-react';
 import {
   WEATHER_PRESETS,
   type SpawnId,
@@ -34,9 +35,11 @@ interface MenuOverlayProps {
   commercialLockBadge?: string | null;
   onStartCommercial: () => void;
   onOpenEndless: () => void;
-  onOpenOnlineBattle: () => void;
+  onOpenOnlineBattle: (tab?: 'coop' | 'race' | 'friends') => void;
   activeUsername: string | null;
   onOpenAccount: () => void;
+  rejoinServer?: { roomId: string; continentName: string } | null;
+  onRejoinServer?: () => void;
   gamepadConnected?: boolean;
   gamepadLabel?: string;
 }
@@ -77,15 +80,39 @@ export function MenuOverlay({
   onOpenOnlineBattle,
   activeUsername,
   onOpenAccount,
+  rejoinServer = null,
+  onRejoinServer,
   gamepadConnected = false,
   gamepadLabel = '',
 }: MenuOverlayProps) {
+  const [openGroup, setOpenGroup] = useState<'solo' | 'coop' | null>(null);
+  const groupWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openGroup) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (groupWrapRef.current && !groupWrapRef.current.contains(e.target as Node)) {
+        setOpenGroup(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenGroup(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openGroup]);
+
   const activePlane = PLANE_CATALOG.find((p) => p.id === activePlaneId) || PLANE_CATALOG[0];
   const featuredPlanes = [
     PLANE_CATALOG.find((p) => p.id === 'p_skyhawk')!,
     PLANE_CATALOG.find((p) => p.id === 'p_falcon')!,
     PLANE_CATALOG.find((p) => p.id === 'p_horizon')!,
   ];
+  const commercialDisabled = !commercialUnlocked && credits <= 0 && commercialLockBadge === '(0 CR)';
 
   return (
     <div
@@ -276,78 +303,237 @@ export function MenuOverlay({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-2 sm:gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onStartCommercial}
-            disabled={!commercialUnlocked && credits <= 0 && commercialLockBadge === '(0 CR)'}
-            className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl whitespace-nowrap transition-colors ${
-              commercialUnlocked
-                ? 'border-sky-400/70 bg-sky-900/65 hover:bg-sky-800/75 text-sky-100 cursor-pointer'
-                : commercialLockBadge === '(0 CR)'
-                  ? 'border-red-400/45 bg-slate-900/80 text-red-200/75 opacity-80 cursor-not-allowed'
-                  : 'border-amber-400/45 bg-slate-900/80 hover:bg-slate-800/85 text-amber-200/90 cursor-pointer'
-            }`}
-            title={commercialUnlocked ? 'Fly Commercial Routes for Credits' : commercialMissingLabel || 'Buy Horizon 737 & Turkish Voyager to unlock'}
-          >
-            {commercialUnlocked ? (
-              <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" />
-            ) : (
-              <Lock className={`w-4 h-4 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300'}`} />
+        <div className="flex flex-col sm:items-end gap-2 shrink-0" ref={groupWrapRef}>
+          {rejoinServer && onRejoinServer && (
+            <button
+              type="button"
+              onClick={onRejoinServer}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-emerald-400/55 text-emerald-100 hover:bg-emerald-500/20 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+              style={{ background: 'rgba(6, 26, 22, 0.92)' }}
+            >
+              <HeartHandshake className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span>Rejoin {rejoinServer.roomId} · {rejoinServer.continentName}</span>
+            </button>
+          )}
+          {/* Secondary Modes grouped neatly into Solo / Co-op / PvP */}
+          <div className="relative flex items-center gap-1.5 w-full sm:w-auto">
+            {openGroup === 'solo' && (
+              <div
+                role="menu"
+                className="absolute bottom-full mb-2 left-0 sm:left-auto sm:right-0 w-72 max-w-[90vw] rounded-xl border border-white/15 p-2 shadow-2xl flex flex-col gap-1 z-40"
+                style={{ background: 'rgba(9, 16, 26, 0.96)' }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onStartExplore();
+                  }}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Compass className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Explore</span>
+                      <span className="block text-[11px] text-slate-400">Free-roam sightseeing</span>
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={commercialDisabled}
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onStartCommercial();
+                  }}
+                  title={commercialUnlocked ? 'Fly Commercial Routes for Credits' : commercialMissingLabel || 'Buy Horizon 737 & Turkish Voyager to unlock'}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left transition-colors ${
+                    commercialDisabled
+                      ? 'opacity-55 cursor-not-allowed'
+                      : 'hover:bg-white/10 cursor-pointer'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {commercialUnlocked ? (
+                      <Plane className="w-4 h-4 text-sky-300 shrink-0" />
+                    ) : (
+                      <Lock className={`w-4 h-4 shrink-0 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300'}`} />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Commercial</span>
+                      <span className="block text-[11px] text-slate-400 truncate">
+                        {commercialUnlocked ? 'Passenger routes for credits' : commercialMissingLabel || 'Requires 737 & A350'}
+                      </span>
+                    </span>
+                  </span>
+                  {!commercialUnlocked && (
+                    <span className={`text-[11px] font-mono-num shrink-0 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300'}`}>
+                      {commercialLockBadge || '737+A350'}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onOpenEndless();
+                  }}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {conqueredCount >= 7 ? (
+                      <Flame className="w-4 h-4 text-amber-300 shrink-0" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Endless Waves</span>
+                      <span className="block text-[11px] text-slate-400">
+                        {conqueredCount >= 7 ? 'Airport defense · solo or co-op' : 'Beat all 7 continents to unlock'}
+                      </span>
+                    </span>
+                  </span>
+                  {conqueredCount < 7 && (
+                    <span className="text-[11px] font-mono-num text-amber-300 shrink-0">{conqueredCount}/7</span>
+                  )}
+                </button>
+              </div>
             )}
-            <span>Commercial</span>
-            {!commercialUnlocked && (
-              <span className={`text-[10px] font-mono-num font-normal ml-0.5 ${commercialLockBadge === '(0 CR)' ? 'text-red-300' : 'text-amber-300/90'}`}>
-                {commercialLockBadge || '(737+A350)'}
-              </span>
+
+            {openGroup === 'coop' && (
+              <div
+                role="menu"
+                className="absolute bottom-full mb-2 left-0 sm:left-auto sm:right-0 w-72 max-w-[90vw] rounded-xl border border-white/15 p-2 shadow-2xl flex flex-col gap-1 z-40"
+                style={{ background: 'rgba(9, 16, 26, 0.96)' }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onOpenOnlineBattle('coop');
+                  }}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <HeartHandshake className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Team Co-op Battle</span>
+                      <span className="block text-[11px] text-slate-400">Your gear · revive kits · always online</span>
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onOpenEndless();
+                  }}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {conqueredCount >= 7 ? (
+                      <Flame className="w-4 h-4 text-amber-300 shrink-0" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Endless Co-op</span>
+                      <span className="block text-[11px] text-slate-400">
+                        {conqueredCount >= 7 ? 'Defend airports with your squad' : 'Beat all 7 continents to unlock'}
+                      </span>
+                    </span>
+                  </span>
+                  {conqueredCount < 7 && (
+                    <span className="text-[11px] font-mono-num text-amber-300 shrink-0">{conqueredCount}/7</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenGroup(null);
+                    onOpenOnlineBattle('friends');
+                  }}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-left hover:bg-white/10 transition-colors cursor-pointer border-t border-white/10 mt-0.5 pt-2.5"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Users className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-white whitespace-nowrap">Friends</span>
+                      <span className="block text-[11px] text-slate-400">Add codes & join squad servers</span>
+                    </span>
+                  </span>
+                </button>
+              </div>
             )}
-          </button>
+
+            <button
+              type="button"
+              aria-expanded={openGroup === 'solo'}
+              onClick={() => setOpenGroup((g) => (g === 'solo' ? null : 'solo'))}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border text-sm font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                openGroup === 'solo'
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                  : 'border-white/20 text-slate-200 hover:border-white/35 hover:text-white'
+              }`}
+              style={openGroup === 'solo' ? undefined : { background: 'rgba(10, 18, 28, 0.86)' }}
+            >
+              <Compass className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>Solo</span>
+              <ChevronUp className={`w-3.5 h-3.5 text-slate-400 transition-transform ${openGroup === 'solo' ? 'rotate-180' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={openGroup === 'coop'}
+              onClick={() => setOpenGroup((g) => (g === 'coop' ? null : 'coop'))}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border text-sm font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                openGroup === 'coop'
+                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+                  : 'border-white/20 text-slate-200 hover:border-white/35 hover:text-white'
+              }`}
+              style={openGroup === 'coop' ? undefined : { background: 'rgba(10, 18, 28, 0.86)' }}
+            >
+              <Users className="w-4 h-4 text-sky-300 shrink-0" />
+              <span>Co-op</span>
+              <ChevronUp className={`w-3.5 h-3.5 text-slate-400 transition-transform ${openGroup === 'coop' ? 'rotate-180' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenGroup(null);
+                onOpenOnlineBattle('race');
+              }}
+              title="Base Race (PvP) — Vote on a continent, starter gear locked, 0 starting bases"
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-white/20 text-slate-200 hover:border-sky-400/60 hover:text-sky-100 text-sm font-semibold cursor-pointer whitespace-nowrap transition-colors"
+              style={{ background: 'rgba(10, 18, 28, 0.86)' }}
+            >
+              <Swords className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>PvP</span>
+            </button>
+          </div>
+
+          {/* Primary Focal CTA: Campaign */}
           <button
             type="button"
-            onClick={onStartExplore}
-            className="flex items-center justify-center gap-2 px-4 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border border-emerald-400/60 bg-emerald-900/55 hover:bg-emerald-800/65 text-emerald-100 font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              setOpenGroup(null);
+              onStart();
+            }}
+            className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-8 py-4 [@media(max-height:520px)]:py-2.5 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-base sm:text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
           >
-            <Compass className="w-4 h-4 sm:w-5 sm:h-5" />
-            Explore
-          </button>
-          <button
-            type="button"
-            onClick={onOpenEndless}
-            title={conqueredCount >= 7 ? 'Endless Wave Survival & Online Co-op' : `Beat all 7 continents in Battle Mode to unlock (${conqueredCount}/7)`}
-            className={`flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors ${
-              conqueredCount >= 7
-                ? 'border-amber-400/75 bg-gradient-to-b from-red-900/80 to-amber-950/85 hover:from-red-800/85 hover:to-amber-900/90 text-amber-200'
-                : 'border-white/20 bg-slate-900/80 hover:bg-slate-800/85 text-slate-300'
-            }`}
-          >
-            {conqueredCount >= 7 ? (
-              <Flame className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300" />
-            ) : (
-              <Lock className="w-4 h-4 text-slate-400" />
-            )}
-            <span>Endless</span>
-            {conqueredCount < 7 && (
-              <span className="text-[10px] font-mono-num text-amber-300/90">
-                {conqueredCount}/7
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenOnlineBattle}
-            title="Online Lobbies — Team Co-op (keep your gear, Gold Crate revives, resume solo) or Base Race (PvP)"
-            className="flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl border border-sky-400/75 bg-gradient-to-b from-sky-900/75 to-indigo-950/85 hover:from-sky-800/80 hover:to-indigo-900/90 text-sky-100 font-display font-bold text-sm sm:text-base shadow-xl cursor-pointer whitespace-nowrap transition-colors"
-          >
-            <Swords className="w-4 h-4 sm:w-5 sm:h-5 text-sky-300" />
-            <span>Online</span>
-          </button>
-          <button
-            type="button"
-            onClick={onStart}
-            className="flex items-center justify-center gap-2 px-5 sm:px-8 py-3 sm:py-4 [@media(max-height:520px)]:py-2.5 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-base sm:text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
-          >
-            {playMode === 'air' ? <Plane className="w-4 h-4 sm:w-5 sm:h-5" /> : playMode === 'car' ? <Car className="w-4 h-4 sm:w-5 sm:h-5" /> : <User className="w-4 h-4 sm:w-5 sm:h-5" />}
-            To Battle
+            {playMode === 'air' ? <Plane className="w-5 h-5 shrink-0" /> : playMode === 'car' ? <Car className="w-5 h-5 shrink-0" /> : <User className="w-5 h-5 shrink-0" />}
+            <span>Play Campaign</span>
           </button>
         </div>
         </div>

@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -20,6 +21,7 @@ import type { PlayMode } from './combatTypes';
 import { generateRoomCode, sanitizeContinent, sanitizeRoomCode } from './endlessOnline';
 
 export type CoopRoomStatus = 'waiting' | 'active' | 'ended';
+export type RoomVisibility = 'public' | 'friends';
 
 export interface CoopBattleRoom {
   roomId: string;
@@ -32,6 +34,7 @@ export interface CoopBattleRoom {
   members: Record<string, string>; // memberUid -> displayName (persists for rejoin/resume)
   bossDefeated: boolean;
   isOpen: boolean;
+  visibility: RoomVisibility;
 }
 
 export interface CoopBattlePlayer {
@@ -47,6 +50,7 @@ export interface CoopBattlePlayer {
   kills: number;
   reviveKits: number;
   alive: boolean;
+  paintHex?: number;
 }
 
 function sanitizeDisplayName(raw: string | null | undefined): string {
@@ -93,18 +97,80 @@ function sanitizeMembers(raw: unknown): Record<string, string> {
   return out;
 }
 
+function sanitizeVisibility(raw: unknown, isOpen?: unknown): RoomVisibility {
+  if (raw === 'friends') return 'friends';
+  if (raw === 'public') return 'public';
+  return isOpen === false ? 'friends' : 'public';
+}
+
+function mapCoopDoc(docId: string, d: Partial<CoopBattleRoom>): CoopBattleRoom {
+  const visibility = sanitizeVisibility(d.visibility, d.isOpen);
+  return {
+    roomId: String(d.roomId || docId),
+    hostUid: String(d.hostUid || ''),
+    hostName: sanitizeDisplayName(d.hostName),
+    continentId: sanitizeContinent(String(d.continentId || 'north_america')),
+    status: (d.status as CoopRoomStatus) || 'waiting',
+    capturedBases: sanitizeCapturedBases(d.capturedBases),
+    reviveMap: sanitizeReviveMap(d.reviveMap),
+    members: sanitizeMembers(d.members),
+    bossDefeated: Boolean(d.bossDefeated),
+    isOpen: Boolean(d.isOpen),
+    visibility,
+  };
+}
+
+export async function getMyHostedCoopServer(): Promise<CoopBattleRoom | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    const lockSnap = await getDoc(doc(db, 'hostLocks', user.uid));
+    if (lockSnap.exists()) {
+      const lockRoomId = String((lockSnap.data() as { roomId?: string }).roomId || '');
+      if (lockRoomId) {
+        const roomSnap = await getDoc(doc(db, 'coopRooms', lockRoomId));
+        if (roomSnap.exists()) {
+          const room = mapCoopDoc(roomSnap.id, roomSnap.data() as Partial<CoopBattleRoom>);
+          if (room.status !== 'ended') return room;
+        }
+      }
+    }
+    const q = query(collection(db, 'coopRooms'), where('hostUid', '==', user.uid), limit(5));
+    const snap = await getDocs(q);
+    for (const s of snap.docs) {
+      const room = mapCoopDoc(s.id, s.data() as Partial<CoopBattleRoom>);
+      if (room.status !== 'ended') return room;
+    }
+    return null;
+  } catch (err) {
+    console.warn('Could not check existing hosted co-op server:', err);
+    return null;
+  }
+}
+
 export async function createCoopBattleRoom(
   continentId: ContinentId,
   initialCapturedBaseCodes: string[] = [],
   bossDefeated = false,
-  displayName?: string
+  displayName?: string,
+  visibility: RoomVisibility = 'public'
 ): Promise<CoopBattleRoom> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sign in with Google to host a Team Co-op Battle.');
+
+  const existing = await getMyHostedCoopServer();
+  if (existing) {
+    throw new Error(
+      `You can only host 1 server at a time. Resume or close ${existing.roomId} first.`
+    );
+  }
+
   const roomId = generateRoomCode();
   const path = `coopRooms/${roomId}`;
   const safeName = sanitizeDisplayName(displayName || user.displayName);
   const safeCont = sanitizeContinent(continentId);
+  const safeVis: RoomVisibility = visibility === 'friends' ? 'friends' : 'public';
+  const isOpen = safeVis === 'public';
 
   const capturedBases: Record<string, string> = {};
   for (const code of initialCapturedBaseCodes) {
@@ -116,7 +182,8 @@ export async function createCoopBattleRoom(
   const members: Record<string, string> = { [user.uid]: safeName };
 
   try {
-    await setDoc(doc(db, 'coopRooms', roomId), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'coopRooms', roomId), {
       roomId,
       hostUid: user.uid,
       hostName: safeName,
@@ -126,11 +193,17 @@ export async function createCoopBattleRoom(
       reviveMap: {},
       members,
       bossDefeated: Boolean(bossDefeated),
-      isOpen: true,
+      isOpen,
+      visibility: safeVis,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(doc(db, 'coopRooms', roomId, 'players', user.uid), {
+    batch.set(doc(db, 'hostLocks', user.uid), {
+      uid: user.uid,
+      roomId,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'coopRooms', roomId, 'players', user.uid), {
       uid: user.uid,
       roomId,
       displayName: safeName,
@@ -145,6 +218,7 @@ export async function createCoopBattleRoom(
       alive: true,
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
     return {
       roomId,
       hostUid: user.uid,
@@ -155,7 +229,8 @@ export async function createCoopBattleRoom(
       reviveMap: {},
       members,
       bossDefeated: Boolean(bossDefeated),
-      isOpen: true,
+      isOpen,
+      visibility: safeVis,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -220,48 +295,70 @@ export async function joinCoopBattleRoom(
       updatedAt: serverTimestamp(),
     });
 
-    return {
-      roomId,
-      hostUid: String(d.hostUid || ''),
-      hostName: sanitizeDisplayName(d.hostName),
-      continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-      status: (d.status as CoopRoomStatus) || 'waiting',
-      capturedBases: sanitizeCapturedBases(d.capturedBases),
-      reviveMap: sanitizeReviveMap(d.reviveMap),
-      members,
-      bossDefeated: Boolean(d.bossDefeated),
-      isOpen: Boolean(d.isOpen),
-    };
+    return mapCoopDoc(roomId, { ...d, members });
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
-export async function listOpenCoopBattleRooms(): Promise<CoopBattleRoom[]> {
-  if (!auth.currentUser) return [];
+export async function listOpenCoopBattleRooms(friendUids: string[] = []): Promise<CoopBattleRoom[]> {
+  const user = auth.currentUser;
+  if (!user) return [];
   const path = 'coopRooms';
   try {
-    const q = query(collection(db, path), where('isOpen', '==', true), limit(25));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((docSnap) => {
-        const d = docSnap.data() as Partial<CoopBattleRoom>;
-        return {
-          roomId: String(d.roomId || docSnap.id),
-          hostUid: String(d.hostUid || ''),
-          hostName: sanitizeDisplayName(d.hostName),
-          continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-          status: (d.status as CoopRoomStatus) || 'waiting',
-          capturedBases: sanitizeCapturedBases(d.capturedBases),
-          reviveMap: sanitizeReviveMap(d.reviveMap),
-          members: sanitizeMembers(d.members),
-          bossDefeated: Boolean(d.bossDefeated),
-          isOpen: Boolean(d.isOpen),
-        };
-      })
-      .filter((r) => r.status !== 'ended');
+    const byId = new Map<string, CoopBattleRoom>();
+    const addSnap = (docs: Array<{ id: string; data: () => unknown }>) => {
+      for (const docSnap of docs) {
+        const room = mapCoopDoc(docSnap.id, docSnap.data() as Partial<CoopBattleRoom>);
+        if (room.status !== 'ended') byId.set(room.roomId, room);
+      }
+    };
+
+    const pubSnap = await getDocs(
+      query(collection(db, path), where('isOpen', '==', true), limit(25))
+    );
+    addSnap(pubSnap.docs);
+
+    const ownSnap = await getDocs(
+      query(collection(db, path), where('hostUid', '==', user.uid), limit(5))
+    );
+    addSnap(ownSnap.docs);
+
+    const uniqueFriends = Array.from(new Set(friendUids.filter((id) => id && id !== user.uid))).slice(0, 20);
+    for (const fUid of uniqueFriends) {
+      try {
+        const fSnap = await getDocs(
+          query(collection(db, path), where('hostUid', '==', fUid), limit(2))
+        );
+        addSnap(fSnap.docs);
+      } catch {
+        // skip if friendship changed mid-query
+      }
+    }
+
+    return Array.from(byId.values());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function setCoopRoomVisibility(
+  roomId: string,
+  visibility: RoomVisibility
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRoomCode(roomId);
+  const safeVis: RoomVisibility = visibility === 'friends' ? 'friends' : 'public';
+  const path = `coopRooms/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'coopRooms', safeId), {
+      visibility: safeVis,
+      isOpen: safeVis === 'public',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -273,7 +370,6 @@ export async function launchCoopBattleRoom(roomId: string, continentId?: Contine
   try {
     const patch: Record<string, unknown> = {
       status: 'active',
-      isOpen: true,
       updatedAt: serverTimestamp(),
     };
     if (continentId) patch.continentId = sanitizeContinent(continentId);
@@ -361,6 +457,7 @@ export async function pushCoopPlayerState(
     kills: number;
     reviveKits: number;
     alive: boolean;
+    paintHex?: number;
   }
 ): Promise<void> {
   const user = auth.currentUser;
@@ -368,7 +465,7 @@ export async function pushCoopPlayerState(
   const safeId = sanitizeRoomCode(roomId);
   const path = `coopRooms/${safeId}/players/${user.uid}`;
   try {
-    await updateDoc(doc(db, 'coopRooms', safeId, 'players', user.uid), {
+    const payload: Record<string, unknown> = {
       displayName: sanitizeDisplayName(state.displayName || user.displayName),
       mode: state.mode === 'car' || state.mode === 'foot' ? state.mode : 'air',
       x: Math.round(clampNum(state.x, -14500, 14500) * 10) / 10,
@@ -380,7 +477,11 @@ export async function pushCoopPlayerState(
       reviveKits: Math.round(clampNum(state.reviveKits, 0, 10)),
       alive: Boolean(state.alive),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof state.paintHex === 'number' && Number.isFinite(state.paintHex)) {
+      payload.paintHex = Math.max(0, Math.min(0xffffff, Math.floor(state.paintHex)));
+    }
+    await updateDoc(doc(db, 'coopRooms', safeId, 'players', user.uid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -391,13 +492,22 @@ export async function leaveCoopBattleRoom(roomId: string, closeServer = false): 
   if (!user) return;
   const safeId = sanitizeRoomCode(roomId);
   try {
-    await deleteDoc(doc(db, 'coopRooms', safeId, 'players', user.uid));
     if (closeServer) {
-      await updateDoc(doc(db, 'coopRooms', safeId), {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'coopRooms', safeId, 'players', user.uid));
+      batch.update(doc(db, 'coopRooms', safeId), {
         status: 'ended',
         isOpen: false,
         updatedAt: serverTimestamp(),
       });
+      const lockRef = doc(db, 'hostLocks', user.uid);
+      const lockSnap = await getDoc(lockRef);
+      if (lockSnap.exists() && (lockSnap.data() as { roomId?: string }).roomId === safeId) {
+        batch.delete(lockRef);
+      }
+      await batch.commit();
+    } else {
+      await deleteDoc(doc(db, 'coopRooms', safeId, 'players', user.uid));
     }
   } catch (err) {
     console.warn('Leave co-op battle room cleanup warning:', err);
@@ -421,18 +531,7 @@ export function subscribeToCoopBattleRoom(
         return;
       }
       const d = snap.data() as Partial<CoopBattleRoom>;
-      onRoom({
-        roomId: String(d.roomId || safeId),
-        hostUid: String(d.hostUid || ''),
-        hostName: sanitizeDisplayName(d.hostName),
-        continentId: sanitizeContinent(String(d.continentId || 'north_america')),
-        status: (d.status as CoopRoomStatus) || 'waiting',
-        capturedBases: sanitizeCapturedBases(d.capturedBases),
-        reviveMap: sanitizeReviveMap(d.reviveMap),
-        members: sanitizeMembers(d.members),
-        bossDefeated: Boolean(d.bossDefeated),
-        isOpen: Boolean(d.isOpen),
-      });
+      onRoom(mapCoopDoc(safeId, d));
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, roomPath);
@@ -462,6 +561,7 @@ export function subscribeToCoopBattleRoom(
           kills: Math.max(0, Math.round(Number(d.kills || 0))),
           reviveKits: Math.max(0, Math.min(10, Math.round(Number(d.reviveKits || 0)))),
           alive: d.alive !== false,
+          paintHex: typeof d.paintHex === 'number' && Number.isFinite(d.paintHex) ? Math.max(0, Math.min(0xffffff, Math.floor(d.paintHex))) : undefined,
         };
       });
       onPlayers(list);

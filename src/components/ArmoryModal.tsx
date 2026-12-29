@@ -22,6 +22,7 @@ import {
   VEHICLE_CATALOG,
   WEAPON_CATALOG,
 } from '../sim/arsenal';
+import { HangarPreview3D } from './HangarPreview3D';
 
 export type HQTab = 'weapons' | 'vehicles' | 'planes' | 'duties' | 'supplies' | 'upgrades' | 'missions' | 'career';
 
@@ -102,14 +103,21 @@ export function ArmoryModal({
   const [planeClass, setPlaneClass] = useState<string>('All');
   const [vehicleClass, setVehicleClass] = useState<string>('All');
   const [weaponClass, setWeaponClass] = useState<string>('All');
+  const [hoverPlaneId, setHoverPlaneId] = useState<string | null>(null);
+  const [hoverVehicleId, setHoverVehicleId] = useState<string | null>(null);
+  const [hoverWeaponId, setHoverWeaponId] = useState<string | null>(null);
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
   const rank = getRankInfo(career.xp);
+  const activeLivery = LIVERIES.find((l) => l.id === career.activeLivery) || LIVERIES[0];
   const filteredPlanes = planeClass === 'All' ? PLANE_CATALOG : PLANE_CATALOG.filter((p) => p.category === planeClass);
   const filteredVehicles = vehicleClass === 'All' ? VEHICLE_CATALOG : VEHICLE_CATALOG.filter((v) => v.category === vehicleClass);
   const filteredWeapons = weaponClass === 'All' ? WEAPON_CATALOG : WEAPON_CATALOG.filter((w) => w.category === weaponClass);
+  const previewPlane = PLANE_CATALOG.find((p) => p.id === (hoverPlaneId || career.activePlaneId)) || filteredPlanes[0] || PLANE_CATALOG[0];
+  const previewVehicle = VEHICLE_CATALOG.find((v) => v.id === (hoverVehicleId || career.activeVehicleId)) || filteredVehicles[0] || VEHICLE_CATALOG[0];
+  const previewWeapon = WEAPON_CATALOG.find((w) => w.id === (hoverWeaponId || career.activeWeaponId)) || filteredWeapons[0] || WEAPON_CATALOG[0];
   const medkitSavings = BANDAGE_COST * MEDKIT_PACK_COUNT - MEDKIT_PACK_COST;
 
   const tabs: Array<{ id: HQTab; label: string; icon: typeof Wrench }> = [
@@ -217,6 +225,7 @@ export function ArmoryModal({
         <div className="p-4 sm:p-5 overflow-y-auto flex-1">
           {tab === 'planes' && (
             <div className="flex flex-col gap-3">
+              <HangarPreview3D item={{ kind: 'plane', def: previewPlane }} liveryAccentHex={activeLivery.accentHex} />
               <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
                 {PLANE_CLASSES.map((cls) => (
                   <button
@@ -241,6 +250,8 @@ export function ArmoryModal({
                       key={p.id}
                       type="button"
                       disabled={!owned && !canAfford}
+                      onMouseEnter={() => setHoverPlaneId(p.id)}
+                      onFocus={() => setHoverPlaneId(p.id)}
                       onClick={() => onSelectOrBuyPlane(p.id)}
                       className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
                         active
@@ -406,6 +417,7 @@ export function ArmoryModal({
 
           {tab === 'vehicles' && (
             <div className="flex flex-col gap-3">
+              <HangarPreview3D item={{ kind: 'vehicle', def: previewVehicle }} liveryAccentHex={activeLivery.accentHex} />
               <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
                 {VEHICLE_CLASSES.map((cls) => (
                   <button
@@ -430,6 +442,8 @@ export function ArmoryModal({
                       key={v.id}
                       type="button"
                       disabled={!owned && !canAfford}
+                      onMouseEnter={() => setHoverVehicleId(v.id)}
+                      onFocus={() => setHoverVehicleId(v.id)}
                       onClick={() => onSelectOrBuyVehicle(v.id)}
                       className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
                         active
@@ -472,6 +486,7 @@ export function ArmoryModal({
 
           {tab === 'weapons' && (
             <div className="flex flex-col gap-3">
+              <HangarPreview3D item={{ kind: 'weapon', def: previewWeapon }} />
               <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] overflow-x-auto">
                 {WEAPON_CLASSES.map((cls) => (
                   <button
@@ -496,6 +511,8 @@ export function ArmoryModal({
                       key={w.id}
                       type="button"
                       disabled={!owned && !canAfford}
+                      onMouseEnter={() => setHoverWeaponId(w.id)}
+                      onFocus={() => setHoverWeaponId(w.id)}
                       onClick={() => onSelectOrBuyWeapon(w.id)}
                       className={`rounded-xl border p-3 text-left flex flex-col gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${
                         active
