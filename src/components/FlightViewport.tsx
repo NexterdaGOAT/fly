@@ -725,6 +725,7 @@ export function FlightViewport({
         combat.startContinentBattle(c, saved);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
       },
       startEndless: (continentId: ContinentId, difficultyTier: number, startWave = 1) => {
         audio.unlock();
@@ -740,6 +741,7 @@ export function FlightViewport({
         combat.setEndlessMode(true, c, difficultyTier, startWave);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
       },
       continueEndlessWave30: () => {
         combat.continuePastWave30();
@@ -761,6 +763,7 @@ export function FlightViewport({
         combat.startOnlineBattle(c);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
       },
       stopOnlineBattle: () => {
         combat.stopOnlineBattle();
@@ -782,6 +785,7 @@ export function FlightViewport({
         combat.startCoopBattle(c, initialCapturedCodes, bossDefeated);
         physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
+        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
       },
       stopCoopBattle: () => {
         combat.stopCoopBattle();
@@ -1796,15 +1800,44 @@ export function FlightViewport({
         }
       } else if (curPhase === 'menu') {
         const ang = elapsed * 0.22;
-        const dist = spec.chaseDistance * 1.35;
-        _camDesired.set(
-          physics.position.x + Math.sin(ang) * dist,
-          physics.position.y + spec.chaseHeight * 1.05 + 1.8,
-          physics.position.z + Math.cos(ang) * dist
-        );
-        _camLook.set(physics.position.x, physics.position.y + 1.2, physics.position.z - 2);
-        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-4 * dt));
-        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-5 * dt));
+        if (sim.playMode === 'car') {
+          combat.carRig.root.visible = true;
+          combat.carRig.root.position.copy(combat.carPos);
+          combat.carRig.root.rotation.y = combat.carYaw;
+          combat.footRig.root.visible = false;
+          const dist = 11.2;
+          _camDesired.set(
+            combat.carPos.x + Math.sin(ang) * dist,
+            combat.carPos.y + 4.1,
+            combat.carPos.z + Math.cos(ang) * dist
+          );
+          const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive, combat.carPos.y + 2.5);
+          _camDesired.y = Math.max(_camDesired.y, camGround + 1.5);
+          _camLook.set(combat.carPos.x, combat.carPos.y + 1.35, combat.carPos.z);
+        } else if (sim.playMode === 'foot') {
+          combat.footRig.root.visible = true;
+          combat.footRig.root.position.copy(combat.footPos);
+          combat.footRig.root.rotation.y = combat.footYaw;
+          const dist = 4.9;
+          _camDesired.set(
+            combat.footPos.x + Math.sin(ang) * dist,
+            combat.footPos.y + 2.05,
+            combat.footPos.z + Math.cos(ang) * dist
+          );
+          const camGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive, combat.footPos.y + 2.0);
+          _camDesired.y = Math.max(_camDesired.y, camGround + 0.85);
+          _camLook.set(combat.footPos.x, combat.footPos.y + 1.15, combat.footPos.z);
+        } else {
+          const dist = spec.chaseDistance * 1.35;
+          _camDesired.set(
+            physics.position.x + Math.sin(ang) * dist,
+            physics.position.y + spec.chaseHeight * 1.05 + 1.8,
+            physics.position.z + Math.cos(ang) * dist
+          );
+          _camLook.set(physics.position.x, physics.position.y + 1.2, physics.position.z - 2);
+        }
+        _camCurrentPos.lerp(_camDesired, 1 - Math.exp(-4.8 * dt));
+        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-6.0 * dt));
         camera.position.copy(_camCurrentPos);
         camera.up.set(0, 1, 0);
         camera.lookAt(_camCurrentLook);

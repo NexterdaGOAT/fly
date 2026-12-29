@@ -2822,12 +2822,7 @@ export default function App() {
         ? savedCampaign.playerSnapshot
         : null;
     const savedSnap = rawSnap && !rawSnap.exploreMode ? rawSnap : null;
-    const comingFromExplore = savedCampaign.exploreMode || Boolean(rawSnap?.exploreMode) || exploreModeRef.current || commercialModeRef.current;
-    const targetMode: PlayMode = savedSnap
-      ? savedSnap.mode
-      : comingFromExplore
-        ? 'air'
-        : simState.playMode;
+    const targetMode: PlayMode = simState.playMode;
     setCommercialPendingSwitch(null);
     setCommercialMode(false);
     setExploreMode(false);
@@ -2871,7 +2866,7 @@ export default function App() {
     actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(false);
     actionsRef.current?.loadContinent(def.id, savedCont);
-    if (savedSnap) {
+    if (savedSnap && savedSnap.mode === targetMode) {
       actionsRef.current?.restorePlayerSnapshot(savedSnap);
     } else {
       actionsRef.current?.respawnPlayer(targetMode);
@@ -2992,10 +2987,14 @@ export default function App() {
     actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(true);
     actionsRef.current?.loadContinent(def.id, savedCont);
-    if (savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id) {
+    if (
+      savedCampaign.playerSnapshot &&
+      savedCampaign.playerSnapshot.continentId === def.id &&
+      savedCampaign.playerSnapshot.mode === simState.playMode
+    ) {
       actionsRef.current?.restorePlayerSnapshot(savedCampaign.playerSnapshot);
     } else {
-      actionsRef.current?.setMode(simState.playMode);
+      actionsRef.current?.respawnPlayer(simState.playMode);
     }
     setCrashReason(null);
     victoryRecordedRef.current = Boolean(savedCont?.battleResult === 'victory');
