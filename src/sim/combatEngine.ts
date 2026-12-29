@@ -224,6 +224,8 @@ export class CombatEngine {
   // Parachute & parked vehicle persistence
   public isParachuting = false;
   public hasParkedPlane = false;
+  private lastAirPos = new THREE.Vector3();
+  private hasLastAirPos = false;
   public parkedPlanePos = new THREE.Vector3();
   public parkedPlaneYaw = 0;
   public hasParkedCar = false;
@@ -2142,6 +2144,13 @@ export class CombatEngine {
     this.syncParkedColliders();
   }
 
+  public clearParkedCar(): void {
+    if (!this.hasParkedCar) return;
+    this.hasParkedCar = false;
+    this.carRig.root.visible = false;
+    this.syncParkedColliders();
+  }
+
   public isOnCommercialFuelStation(x: number, z: number): string | null {
     for (let i = 0; i < BATTLE_SECTORS.length; i++) {
       const def = BATTLE_SECTORS[i];
@@ -2402,6 +2411,7 @@ export class CombatEngine {
   public setMode(nextMode: PlayMode, aircraftPos: THREE.Vector3, aircraftQuat: THREE.Quaternion): void {
     if (this.mode === nextMode) return;
     this.mode = nextMode;
+    this.hasLastAirPos = false;
     this.isParachuting = false;
     this.parachuteRig.visible = false;
 
@@ -3746,6 +3756,95 @@ export class CombatEngine {
         }
         this.group.remove(p.mesh);
         this.projectiles.splice(i, 1);
+      }
+    }
+
+    // 3b. Mutual Collision Explosions (if something hits something else, both explode!)
+    if (active && !this.exploreMode) {
+      let playerAirSpeed = 0;
+      if (this.mode === 'air') {
+        if (this.hasLastAirPos && clampedDt > 0.001) {
+          playerAirSpeed = this.lastAirPos.distanceTo(playerPos) / clampedDt;
+        }
+        this.lastAirPos.copy(playerPos);
+        this.hasLastAirPos = true;
+      } else {
+        this.hasLastAirPos = false;
+      }
+
+      const pRad = this.mode === 'air' ? 8.0 : this.mode === 'car' ? 3.8 : 1.4;
+      const pSpeed =
+        this.mode === 'air'
+          ? playerAirSpeed
+          : this.mode === 'car'
+            ? Math.abs(this.carSpeed)
+            : Math.abs(this.footSpeed);
+
+      // Player vs AI unit collisions
+      if (this.playerHp > 0 && !events.playerDied) {
+        for (const u of this.units) {
+          if (!u.alive) continue;
+          if (this.mode === 'foot' && u.kind === 'soldier') continue;
+          const uRad = u.kind === 'jet' ? 9.0 : u.kind === 'car' ? 4.0 : 1.6;
+          const dist = playerPos.distanceTo(u.position);
+          if (dist >= pRad + uRad) continue;
+          const uSpeed = u.velocity.length();
+          const minSpeed = this.mode === 'air' || u.kind === 'jet' ? 12 : 10;
+          if (Math.max(pSpeed, uSpeed) < minSpeed) continue;
+          // Avoid instant accidental runway collision with parked/slow allied vehicles
+          if (u.faction === 'ally' && u.kind !== 'jet' && this.mode !== 'air' && pSpeed < 16) continue;
+
+          this.spawnExplosion(u.position, u.kind === 'jet' ? 1.65 : 1.15);
+          this.registerUnitKill(u, 'environment', u.faction === 'enemy', playerPos, events);
+          this.playerHp = 0;
+          this.spawnExplosion(playerPos, this.mode === 'air' ? 1.9 : 1.45);
+          this.streakCount = 0;
+          this.streakTimer = 0;
+          events.explosion = true;
+          events.explosionNear = true;
+          events.playerDied = true;
+          events.shakeImpulse = 1.0;
+          break;
+        }
+      }
+
+      // AI vs AI unit collisions (opposite factions, or any jet crashing into a vehicle)
+      const nUnits = this.units.length;
+      for (let i = 0; i < nUnits; i++) {
+        const a = this.units[i];
+        if (!a.alive) continue;
+        const rA = a.kind === 'jet' ? 8.5 : a.kind === 'car' ? 3.8 : 1.4;
+        for (let j = i + 1; j < nUnits; j++) {
+          const b = this.units[j];
+          if (!b.alive) continue;
+          if (a.kind === 'soldier' && b.kind === 'soldier') continue;
+          const sameFaction = a.faction === b.faction;
+          const jetVsCar = (a.kind === 'jet' && b.kind === 'car') || (a.kind === 'car' && b.kind === 'jet');
+          if (sameFaction && !jetVsCar) continue;
+          const rB = b.kind === 'jet' ? 8.5 : b.kind === 'car' ? 3.8 : 1.4;
+          const dx = a.position.x - b.position.x;
+          const dy = a.position.y - b.position.y;
+          const dz = a.position.z - b.position.z;
+          const hitDist = rA + rB;
+          if (dx * dx + dy * dy + dz * dz >= hitDist * hitDist) continue;
+          const relSpeed = Math.hypot(
+            a.velocity.x - b.velocity.x,
+            a.velocity.y - b.velocity.y,
+            a.velocity.z - b.velocity.z
+          );
+          const minRel = a.kind === 'jet' || b.kind === 'jet' ? 16 : 9;
+          if (relSpeed < minRel) continue;
+
+          this.spawnExplosion(a.position, a.kind === 'jet' ? 1.55 : 1.1);
+          this.spawnExplosion(b.position, b.kind === 'jet' ? 1.55 : 1.1);
+          this.registerUnitKill(a, 'environment', false, playerPos, events);
+          this.registerUnitKill(b, 'environment', false, playerPos, events);
+          events.explosion = true;
+          if (a.position.distanceTo(playerPos) < 620 || b.position.distanceTo(playerPos) < 620) {
+            events.explosionNear = true;
+          }
+          break;
+        }
       }
     }
 

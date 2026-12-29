@@ -517,6 +517,38 @@ export function FlightViewport({
         impactSpeedMps: Math.max(kind === 'trooper' ? 5 : 25, impactSpeedMps),
       });
 
+      // Mutual parked-vehicle explosion if the player crashes into their own parked tank or plane
+      if (kind !== 'vehicle' && combat.hasParkedCar && pos.distanceTo(combat.carPos) < 20) {
+        const tankPos = combat.carPos.clone();
+        combat.clearParkedCar();
+        enemyCrashPool.trigger({
+          position: tankPos,
+          velocity: new THREE.Vector3(0, 6, 0),
+          surface: 'ground',
+          kind: 'vehicle',
+          scale: 1.15,
+          hullHex: 0x4b5563,
+          secondaryHex: 0x334155,
+          liveryHex: activeLiveryHex,
+          impactSpeedMps: Math.max(28, impactSpeedMps * 0.8),
+        });
+      }
+      if (kind !== 'aircraft' && combat.hasParkedPlane && pos.distanceTo(combat.parkedPlanePos) < 22) {
+        const pPos = combat.parkedPlanePos.clone();
+        combat.clearParkedPlane();
+        enemyCrashPool.trigger({
+          position: pPos,
+          velocity: new THREE.Vector3(0, 8, 0),
+          surface: 'ground',
+          kind: 'aircraft',
+          scale: airScale,
+          hullHex: activePlaneStyle?.hullHex ?? 0x64748b,
+          secondaryHex: activePlaneStyle?.secondaryHex ?? 0x475569,
+          liveryHex: activePlaneStyle?.liveryHex ?? activeLiveryHex,
+          impactSpeedMps: Math.max(32, impactSpeedMps * 0.85),
+        });
+      }
+
       const intensity = THREE.MathUtils.clamp(impactSpeedMps / 70, 0.85, 1.35) * (kind === 'aircraft' ? 1.15 : 0.9);
       audio.playCrashImpact(surface, intensity, kind);
       crashShakePending = kind === 'aircraft' ? 2.1 : kind === 'vehicle' ? 1.45 : 0.45;
@@ -554,6 +586,10 @@ export function FlightViewport({
       scene.add(aircraftRig.root);
       physics.aircraftId = nextId;
       if (nextId === 'skyhawk') physics.gearDown = true;
+      if (physics.onGround) {
+        const gy = Math.max(WATER_LEVEL, getSurfaceHeight(physics.position.x, physics.position.z));
+        physics.position.y = gy + AIRCRAFT_SPECS[nextId].gearHeight;
+      }
     };
 
     const actions: FlightViewportActions = {
@@ -594,8 +630,12 @@ export function FlightViewport({
           return { allowed: false, message: 'Commercial Mode is plane-only!' };
         }
         if (phaseRef.current === 'menu') {
+          physics.resetToSpawn('kslv_runway', activeAircraftId);
+          combat.resetGroundPositionsNear(0, 820, 0);
           combat.setMode(mode, physics.position, physics.quaternion);
-          aircraftRig.root.visible = mode === 'air' || combat.hasParkedPlane;
+          aircraftRig.root.visible = mode === 'air';
+          combat.carRig.root.visible = mode === 'car';
+          combat.footRig.root.visible = mode === 'foot';
           return { allowed: true };
         }
         const prevMode = combat.mode;
@@ -664,24 +704,34 @@ export function FlightViewport({
 
         if (mode === 'air') {
           ghostPlane.active = false;
+          const spec = AIRCRAFT_SPECS[activeAircraftId];
           if (res.boardedParkedPlane) {
-            physics.position.copy(combat.parkedPlanePos);
+            const gy = Math.max(WATER_LEVEL, getSurfaceHeight(combat.parkedPlanePos.x, combat.parkedPlanePos.z));
+            physics.position.set(combat.parkedPlanePos.x, gy + spec.gearHeight, combat.parkedPlanePos.z);
             physics.quaternion.setFromEuler(new THREE.Euler(0, combat.parkedPlaneYaw, 0, 'YXZ'));
+            physics.velocity.set(0, 0, 0);
             physics.airspeedMps = 0;
             physics.throttle = 0;
+            physics.actualThrust = 0;
             physics.gearDown = true;
             physics.onGround = true;
             physics.crashed = false;
             physics.crashReason = null;
           } else if (res.deployedAtBase) {
-            const px = prevMode === 'car' ? combat.carPos.x : combat.footPos.x;
-            const pz = prevMode === 'car' ? combat.carPos.z : combat.footPos.z;
+            const srcX = prevMode === 'car' ? combat.carPos.x : combat.footPos.x;
+            const srcZ = prevMode === 'car' ? combat.carPos.z : combat.footPos.z;
             const pyaw = prevMode === 'car' ? combat.carYaw : combat.footYaw;
+            // Place the plane cleanly beside the parked tank/soldier so it never spawns inside the tank collider
+            const sideOff = activeAircraftId === 'horizon' ? 34 : 24;
+            const px = srcX + Math.cos(pyaw) * sideOff;
+            const pz = srcZ - Math.sin(pyaw) * sideOff;
             const gy = Math.max(WATER_LEVEL, getSurfaceHeight(px, pz));
-            physics.position.set(px, gy + 2.2, pz);
+            physics.position.set(px, gy + spec.gearHeight, pz);
             physics.quaternion.setFromEuler(new THREE.Euler(0, pyaw, 0, 'YXZ'));
+            physics.velocity.set(0, 0, 0);
             physics.airspeedMps = 0;
             physics.throttle = 0;
+            physics.actualThrust = 0;
             physics.gearDown = true;
             physics.onGround = true;
             physics.crashed = false;
@@ -704,7 +754,9 @@ export function FlightViewport({
         physics.crashed = false;
         physics.crashReason = null;
         if (mode === 'air') {
-          physics.resetToSpawn('kslv_approach', activeAircraftId);
+          physics.resetToSpawn('kslv_runway', activeAircraftId);
+        } else {
+          physics.resetToSpawn('kslv_runway', activeAircraftId);
         }
         combat.setMode(mode, physics.position, physics.quaternion);
         combat.playerHp = combat.playerMaxHp;
@@ -712,8 +764,9 @@ export function FlightViewport({
         combat.planeFuel = 100;
         combat.tankFuel = 100;
         if (mode === 'car' || mode === 'foot') {
-          combat.resetGroundPositionsNear(0, -140, 0);
+          combat.resetGroundPositionsNear(0, 820, 0);
         }
+        aircraftRig.root.visible = mode === 'air';
       },
       loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => {
         audio.unlock();
@@ -723,9 +776,10 @@ export function FlightViewport({
         rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
         combat.startContinentBattle(c, saved);
-        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
-        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
+        aircraftRig.root.visible = simRef.current.playMode === 'air';
       },
       startEndless: (continentId: ContinentId, difficultyTier: number, startWave = 1) => {
         audio.unlock();
@@ -739,9 +793,10 @@ export function FlightViewport({
         rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
         combat.setEndlessMode(true, c, difficultyTier, startWave);
-        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
-        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
+        aircraftRig.root.visible = simRef.current.playMode === 'air';
       },
       continueEndlessWave30: () => {
         combat.continuePastWave30();
@@ -761,9 +816,10 @@ export function FlightViewport({
         rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
         combat.startOnlineBattle(c);
-        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
-        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
+        aircraftRig.root.visible = simRef.current.playMode === 'air';
       },
       stopOnlineBattle: () => {
         combat.stopOnlineBattle();
@@ -783,9 +839,10 @@ export function FlightViewport({
         rebuildExploreBeacons();
         atmosphere.setWaterColors(c.waterDeep, c.waterShallow);
         combat.startCoopBattle(c, initialCapturedCodes, bossDefeated);
-        physics.resetToSpawn(simRef.current.playMode === 'air' ? 'kslv_approach' : 'kslv_runway', activeAircraftId);
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
         combat.setMode(simRef.current.playMode, physics.position, physics.quaternion);
-        aircraftRig.root.visible = simRef.current.playMode === 'air' || combat.hasParkedPlane;
+        aircraftRig.root.visible = simRef.current.playMode === 'air';
       },
       stopCoopBattle: () => {
         combat.stopCoopBattle();
@@ -825,14 +882,27 @@ export function FlightViewport({
         const sz = THREE.MathUtils.clamp(snap.z, -6400, 6400);
         const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(sx, sz));
         if (mode === 'air') {
-          const sy = Math.max(groundY + 12, Math.min(2600, snap.y));
+          const spec = AIRCRAFT_SPECS[activeAircraftId];
+          const gearY = groundY + spec.gearHeight;
+          const airborne = snap.y > gearY + 6;
+          const sy = airborne ? Math.max(groundY + 18, Math.min(2600, snap.y)) : gearY;
+          const yaw = Number.isFinite(snap.yaw) ? snap.yaw : 0;
           physics.position.set(sx, sy, sz);
-          physics.quaternion.setFromEuler(new THREE.Euler(0, Number.isFinite(snap.yaw) ? snap.yaw : 0, 0, 'YXZ'));
-          const airborne = sy > groundY + 18;
-          physics.airspeedMps = airborne ? 82 : 0;
-          physics.throttle = airborne ? 0.72 : 0;
-          physics.gearDown = !airborne;
-          physics.onGround = !airborne;
+          physics.quaternion.setFromEuler(new THREE.Euler(0, yaw, 0, 'YXZ'));
+          const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(physics.quaternion);
+          if (airborne) {
+            physics.velocity.copy(fwd).multiplyScalar(82);
+            physics.throttle = 0.68;
+            physics.actualThrust = 0.68;
+            physics.gearDown = false;
+            physics.onGround = false;
+          } else {
+            physics.velocity.set(0, 0, 0);
+            physics.throttle = 0;
+            physics.actualThrust = 0;
+            physics.gearDown = true;
+            physics.onGround = true;
+          }
           physics.crashed = false;
           physics.crashReason = null;
           combat.setMode('air', physics.position, physics.quaternion);
@@ -1323,6 +1393,7 @@ export function FlightViewport({
     let lastTelemetryTime = 0;
     let lastTrailTime = 0;
     let shakeAmount = 0;
+    let prevLoopPhase: typeof phaseRef.current = phaseRef.current;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext | null;
@@ -1371,11 +1442,22 @@ export function FlightViewport({
         }
         lastObservedCombatMode = combat.mode;
       }
+      if (curPhase === 'menu' && prevLoopPhase !== 'menu') {
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
+        aircraftRig.root.visible = sim.playMode === 'air';
+        combat.carRig.root.visible = sim.playMode === 'car';
+        combat.footRig.root.visible = sim.playMode === 'foot';
+      }
+      prevLoopPhase = curPhase;
       if (curPhase === 'menu' && crashFx.active) {
         clearCrashState(true);
       }
       lastObservedParachuting = combat.isParachuting;
-      aircraftRig.root.visible = !crashHidAircraft && (sim.playMode === 'air' || combat.hasParkedPlane || ghostPlane.active);
+      aircraftRig.root.visible =
+        curPhase === 'menu'
+          ? sim.playMode === 'air'
+          : !crashHidAircraft && (sim.playMode === 'air' || combat.hasParkedPlane || ghostPlane.active);
       const curSettings = settingsRef.current;
       audio.setMuted(sim.muted);
       audio.setVolumeMix({
@@ -1801,6 +1883,7 @@ export function FlightViewport({
       } else if (curPhase === 'menu') {
         const ang = elapsed * 0.22;
         if (sim.playMode === 'car') {
+          aircraftRig.root.visible = false;
           combat.carRig.root.visible = true;
           combat.carRig.root.position.copy(combat.carPos);
           combat.carRig.root.rotation.y = combat.carYaw;
@@ -1815,6 +1898,8 @@ export function FlightViewport({
           _camDesired.y = Math.max(_camDesired.y, camGround + 1.5);
           _camLook.set(combat.carPos.x, combat.carPos.y + 1.35, combat.carPos.z);
         } else if (sim.playMode === 'foot') {
+          aircraftRig.root.visible = false;
+          combat.carRig.root.visible = false;
           combat.footRig.root.visible = true;
           combat.footRig.root.position.copy(combat.footPos);
           combat.footRig.root.rotation.y = combat.footYaw;
@@ -1828,6 +1913,9 @@ export function FlightViewport({
           _camDesired.y = Math.max(_camDesired.y, camGround + 0.85);
           _camLook.set(combat.footPos.x, combat.footPos.y + 1.15, combat.footPos.z);
         } else {
+          aircraftRig.root.visible = true;
+          combat.carRig.root.visible = false;
+          combat.footRig.root.visible = false;
           const dist = spec.chaseDistance * 1.35;
           _camDesired.set(
             physics.position.x + Math.sin(ang) * dist,

@@ -493,7 +493,7 @@ export default function App() {
   const [commercialFlights, setCommercialFlights] = useState(0);
   const [commercialPendingSwitch, setCommercialPendingSwitch] = useState<CommercialPendingSwitch | null>(null);
   const [phase, setPhase] = useState<FlightPhase>('menu');
-  const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_approach');
+  const [selectedSpawn, setSelectedSpawn] = useState<SpawnId>('kslv_runway');
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(DEFAULT_TELEMETRY);
   const [combat, setCombat] = useState<CombatTelemetry>(DEFAULT_COMBAT_TELEMETRY);
   const [crashReason, setCrashReason] = useState<string | null>(null);
@@ -1991,9 +1991,8 @@ export default function App() {
     const c = CONTINENT_MAP[savedCampaign.activeContinent];
     const savedCont = savedCampaign.continentProgress[c.id] || null;
     actions.loadContinent(c.id, savedCont);
-    if (savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === c.id) {
-      actions.restorePlayerSnapshot(savedCampaign.playerSnapshot);
-    }
+    // Keep the main menu showcase parked cleanly on the runway;
+    // launchSortieNow / handleStartExplore restores saved battle position on launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2674,7 +2673,7 @@ export default function App() {
       timeOfDay: def.timeOfDay,
       paused: false,
     }));
-    if (leavingExplore) setSelectedSpawn('kslv_approach');
+    if (leavingExplore) setSelectedSpawn('kslv_runway');
     victoryRecordedRef.current = Boolean(nextSaved?.battleResult === 'victory');
     battleModesKilledRef.current.clear();
     actions?.setExploreMode(nextExplore);
@@ -2762,7 +2761,7 @@ export default function App() {
     if (!next) {
       // Switching from Explore Mode back to War Mode always returns you to your plane at Allied HQ
       setSimState((prev) => ({ ...prev, playMode: 'air', paused: false }));
-      setSelectedSpawn('kslv_approach');
+      setSelectedSpawn('kslv_runway');
       actionsRef.current?.respawnPlayer('air');
       showCareerBanner('Combat Mode — Returned to your plane at Allied HQ.');
     } else {
@@ -2821,7 +2820,13 @@ export default function App() {
       savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id
         ? savedCampaign.playerSnapshot
         : null;
-    const savedSnap = rawSnap && !rawSnap.exploreMode ? rawSnap : null;
+    const isStaleDefaultApproach = Boolean(
+      rawSnap &&
+        rawSnap.mode === 'air' &&
+        Math.hypot(rawSnap.x - 0, rawSnap.z - 4200) < 280 &&
+        Math.abs(rawSnap.y - 260) < 60
+    );
+    const savedSnap = rawSnap && !rawSnap.exploreMode && !isStaleDefaultApproach ? rawSnap : null;
     const targetMode: PlayMode = simState.playMode;
     setCommercialPendingSwitch(null);
     setCommercialMode(false);
@@ -2849,7 +2854,7 @@ export default function App() {
       playMode: targetMode,
       paused: false,
     }));
-    const spawnForMode: SpawnId = targetMode === 'air' ? 'kslv_approach' : 'kslv_runway';
+    const spawnForMode: SpawnId = 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
     if (onlineBattleModeRef.current) {
@@ -2975,7 +2980,7 @@ export default function App() {
       ...prev,
       paused: false,
     }));
-    const spawnForMode: SpawnId = simState.playMode === 'air' ? 'kslv_approach' : 'kslv_runway';
+    const spawnForMode: SpawnId = 'kslv_runway';
     setSelectedSpawn(spawnForMode);
     battleModesKilledRef.current.clear();
     if (onlineBattleModeRef.current) {
@@ -3463,6 +3468,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                saveProgressNow(true);
                 setSimState((prev) => ({ ...prev, paused: false }));
                 setPhase('menu');
               }}
