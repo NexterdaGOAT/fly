@@ -105,6 +105,11 @@ export interface BossAceProfile {
   title: string;
   squad: string;
   briefing: string;
+  chapterLabel: string;
+  operationName: string;
+  storyHook: string;
+  intelObjective: string;
+  victoryReport: string;
 }
 
 export const CONTINENT_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
@@ -112,43 +117,92 @@ export const CONTINENT_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
     callsign: 'VIPER-1',
     title: 'Iron Horizon Lead',
     squad: 'Redwood Intercept Wing',
+    chapterLabel: 'Act 1 of 7',
+    operationName: 'Operation First Light',
+    storyHook:
+      'At dawn, the Iron Horizon Directorate seized 15 coastal and mountain relay bases across North America to blind our air defense network. Retake the relays and bring down their wing leader Viper-1 before they lock down the northern skies.',
+    intelObjective: 'Follow the amber waypoint marker to clear the nearest enemy base first, then intercept Viper-1.',
     briefing: 'Break the coastal AA ring and secure downtown skies before Viper-1 scrambles over the ridge.',
+    victoryReport:
+      'North America is back online. Decrypted flight logs from Viper-1 reveal a supply corridor feeding deeper south into the Amazon Basin.',
   },
   south_america: {
     callsign: 'CONDOR-09',
     title: 'Andean Striker',
     squad: 'Emerald Canopy Group',
+    chapterLabel: 'Act 2 of 7',
+    operationName: 'Operation Canopy Break',
+    storyHook:
+      'Viper-1’s logs led us to hidden fuel depots carved beneath the Amazon fog and guarded by the Andean Striker, Condor-09. Cut their southern supply line base by base to starve the Directorate’s Atlantic fleet.',
+    intelObjective: 'Track the gold beacon through the haze to secure each depot, then shoot down Condor-09.',
     briefing: 'High-altitude turbulence favors agile jets. Push through river valleys and neutralize Condor-09.',
+    victoryReport:
+      'With Condor-09 downed and the southern depots ours, the Directorate has shifted its command relays across the ocean to Europe.',
   },
   europe: {
     callsign: 'FALKE-7',
     title: 'Alpine Duelist',
     squad: 'White Peak Squadron',
+    chapterLabel: 'Act 3 of 7',
+    operationName: 'Operation Iron Fjord',
+    storyHook:
+      'The Directorate’s veteran armor division has fortified Europe’s northern fjords and city hubs behind radar walls. Pair air strikes with armor pushes to shatter their command net and duel Falke-7 above the peaks.',
+    intelObjective: 'Use the waypoint chevron to hit enemy bases in sequence, breaching with Tank (2) and Foot (3) for raid bonuses.',
     briefing: 'Dense urban blocks and fortified mountain citadels demand tight armor-air coordination.',
+    victoryReport:
+      'Europe’s airspace is liberated. Satellite intercepts pinpoint the Directorate’s drone foundry operating out of North Africa.',
   },
   africa: {
     callsign: 'MIRAGE-X',
     title: 'Dune Sovereign',
     squad: 'Solar Lance Command',
+    chapterLabel: 'Act 4 of 7',
+    operationName: 'Operation Solar Lance',
+    storyHook:
+      'Beneath the Sahara sun, Mirage-X commands a desert bastion feeding autonomous interceptors to every front. Push across the mainland dunes first, then strike the offshore islands to shut the foundry down.',
+    intelObjective: 'Follow the compass diamond from mainland bases to the outer islands, then eliminate Mirage-X.',
     briefing: 'Clear mainland strongholds first, then launch amphibious strikes across the offshore island chain.',
+    victoryReport:
+      'The desert foundry is silent. A final high-altitude carrier signal confirms the Directorate’s elite wing is massing over Asia.',
   },
   asia: {
     callsign: 'KAZE-ZERO',
     title: 'Typhoon Ace',
     squad: 'Crimson Lotus Wing',
+    chapterLabel: 'Act 5 of 7',
+    operationName: 'Operation Dragon Gate',
+    storyHook:
+      'The Directorate’s finest interceptors guard Jade Bay and the Dragon Pass under Kaze-Zero’s command. Watch your flare cooldown as you break their layered radar grid and reclaim the eastern strongholds.',
+    intelObjective: 'Clear every marked fortress along the bay while saving flares [X] for lock-on warnings, then down Kaze-Zero.',
     briefing: 'Expect layered island radar networks and fast interceptors. Use flares liberally on approach.',
+    victoryReport:
+      'Dragon Gate has fallen. Captured naval charts reveal a fortified Pacific ring shielding the Directorate’s last retreat route.',
   },
   oceania: {
     callsign: 'RIFT-4',
     title: 'Reef Phantom',
     squad: 'Coral Bastion Patrol',
+    chapterLabel: 'Act 6 of 7',
+    operationName: 'Operation Reef Hammer',
+    storyHook:
+      'Out across open ocean atolls, Rift-4’s stealth patrol holds the final stepping stone to the polar fortress. Hop from captured runway to runway to stay fueled as you hunt down the Reef Phantom.',
+    intelObjective: 'Refuel at captured blue bases between long island hops, follow the amber beam, and stop Rift-4.',
     briefing: 'Long ocean crossings separate each fortified atoll. Refuel at captured strips before pushing deep.',
+    victoryReport:
+      'The Pacific cordon is broken. Nothing stands between Skyline Wing and the Directorate’s Glacier Citadel in Antarctica.',
   },
   antarctica: {
     callsign: 'FROST-OMEGA',
     title: 'Polar Warden',
     squad: 'Glacier Zero Directorate',
+    chapterLabel: 'Act 7 of 7 · Finale',
+    operationName: 'Operation Whiteout',
+    storyHook:
+      'In the blinding polar storm sits the Glacier Citadel—the heart of the Iron Horizon Directorate. Dismantle all 15 outer ice bases and defeat Supreme Ace Frost-Omega to end the global war for good.',
+    intelObjective: 'Stay locked onto the waypoint arrow through low visibility, clear all 15 polar bases, and defeat Frost-Omega.',
     briefing: 'The final theater. Low visibility and relentless boss sorties guard the ice-shelf fortress.',
+    victoryReport:
+      'Frost-Omega is down and the Glacier Citadel has surrendered. All seven continents fly under peaceful skies—Skyline Wing prevails.',
   },
 };
 
@@ -161,43 +215,78 @@ export const ENDLESS_BOSS_ACES: Record<ContinentId, BossAceProfile> = {
     callsign: 'APEX-9',
     title: 'Horizon Reaper',
     squad: 'Obsidian Wave Wing',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Skyline Perimeter',
+    storyHook: 'Hold the North American airport perimeter against escalating waves.',
+    intelObjective: 'Eliminate every incoming wave and intercept Apex-9 every 5th wave.',
     briefing: 'Apex-9 leads the Endless Wave air assaults over North America every 5th wave.',
+    victoryReport: 'Perimeter held against Apex-9.',
   },
   south_america: {
     callsign: 'STORM-4',
     title: 'Tempest Talon',
     squad: 'Jaguar Intercept Wing',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Canopy Hold',
+    storyHook: 'Defend southern airfields through dense storm waves.',
+    intelObjective: 'Clear incoming wave forces and defeat Storm-4.',
     briefing: 'Storm-4 dominates high-altitude Endless sorties across South America.',
+    victoryReport: 'Southern airspace secured.',
   },
   europe: {
     callsign: 'KRAKEN-2',
     title: 'Baltic Phantom',
     squad: 'Iron Valkyrie Wing',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Fjord Watch',
+    storyHook: 'Protect Europe’s runways from mixed air and armor waves.',
+    intelObjective: 'Hold every airport base and stop Kraken-2.',
     briefing: 'Kraken-2 commands heavy mixed Endless waves across Europe.',
+    victoryReport: 'European runways defended.',
   },
   africa: {
     callsign: 'SIROCCO-7',
     title: 'Dune Fang',
     squad: 'Red Mirage Squadron',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Desert Shield',
+    storyHook: 'Withstand relentless desert air raids across coastal strips.',
+    intelObjective: 'Clear each wave and neutralize Sirocco-7.',
     briefing: 'Sirocco-7 sweeps desert and coastal airport bases during Endless waves.',
+    victoryReport: 'Desert corridor held.',
   },
   asia: {
     callsign: 'RONIN-X',
     title: 'Crimson Tempest',
     squad: 'Night Lotus Wing',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Bay Bastion',
+    storyHook: 'Intercept high-speed eastern sorties over the harbor network.',
+    intelObjective: 'Repel the wave assault and defeat Ronin-X.',
     briefing: 'Ronin-X leads relentless high-speed Endless air raids across Asia.',
+    victoryReport: 'Eastern harbor perimeter secured.',
   },
   oceania: {
     callsign: 'CYCLONE-5',
     title: 'Reef Raider',
     squad: 'Southern Gale Wing',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Atoll Guard',
+    storyHook: 'Guard isolated island runways against open-ocean waves.',
+    intelObjective: 'Keep the strips clear and shoot down Cyclone-5.',
     briefing: 'Cyclone-5 strikes across open ocean airport bases in Oceania.',
+    victoryReport: 'Island perimeter secured.',
   },
   antarctica: {
     callsign: 'ZERO-OMEGA',
     title: 'Polar Sovereign',
     squad: 'Whiteout Directorate',
+    chapterLabel: 'Endless Defense',
+    operationName: 'Polar Last Stand',
+    storyHook: 'Face the hardest Directorate wave formations on Earth.',
+    intelObjective: 'Survive each wave and bring down Zero-Omega.',
     briefing: 'Zero-Omega commands the hardest Endless wave assaults on Earth.',
+    victoryReport: 'Polar last stand victorious.',
   },
 };
 

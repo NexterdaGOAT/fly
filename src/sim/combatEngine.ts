@@ -311,6 +311,24 @@ export class CombatEngine {
 
   // Shared geometries & materials for projectiles/explosions
   private readonly tracerGeo = new THREE.CylinderGeometry(0.18, 0.18, 7.5, 5);
+  private readonly objectiveBeaconGroup = new THREE.Group();
+  private readonly objectiveBeamGeo = new THREE.CylinderGeometry(5, 11, 560, 12, 1, true);
+  private readonly objectiveRingGeo = new THREE.TorusGeometry(62, 3.2, 8, 32).rotateX(Math.PI / 2);
+  private readonly objectiveBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  private readonly objectiveRingMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.85,
+  });
+  private readonly objectiveBeam: THREE.Mesh;
+  private readonly objectiveRing: THREE.Mesh;
   private readonly bulletGeo = new THREE.SphereGeometry(0.32, 6, 6);
   private readonly missileGeo = new THREE.ConeGeometry(0.45, 3.8, 7);
   private readonly allyTracerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
@@ -567,6 +585,15 @@ export class CombatEngine {
 
     // Spawn 1 high-value Enemy Boss Ace fighter guarding outer fortresses
     this.spawnAIUnit('enemy', 'jet', 0, true);
+
+    // Golden sky beacon marking the active required campaign target (next base or Boss Ace)
+    this.objectiveBeam = new THREE.Mesh(this.objectiveBeamGeo, this.objectiveBeamMat);
+    this.objectiveBeam.position.y = 280;
+    this.objectiveRing = new THREE.Mesh(this.objectiveRingGeo, this.objectiveRingMat);
+    this.objectiveRing.position.y = 20;
+    this.objectiveBeaconGroup.add(this.objectiveBeam, this.objectiveRing);
+    this.objectiveBeaconGroup.visible = false;
+    this.group.add(this.objectiveBeaconGroup);
 
     this.resetGroundPositionsNear(BATTLE_SECTORS[0].x, BATTLE_SECTORS[0].z + 58, 0);
   }
@@ -2122,12 +2149,13 @@ export class CombatEngine {
     }
   }
 
-  private resetParkedAndChuteState(): void {
+  public resetParkedAndChuteState(): void {
     this.isParachuting = false;
     this.parachuteRig.visible = false;
     this.parachuteCanopy.rotation.set(0, 0, 0);
     this.hasParkedPlane = false;
     this.hasParkedCar = false;
+    this.hasLastAirPos = false;
     this.syncParkedColliders();
   }
 
@@ -2339,8 +2367,9 @@ export class CombatEngine {
         }
         const v = this.eqPlane.visualId;
         const isHeavy = v === 'horizon_737' || v === 'a350_turkish' || v === 'ac130_spectre';
+        const isB2 = v === 'b2_spirit';
         const fwdOff = isHeavy ? 12.5 : 0;
-        const sideOff = isHeavy ? 13.5 : 17;
+        const sideOff = isHeavy ? 26 : isB2 ? 20 : 18;
         this.mode = 'car';
         this.syncParkedColliders();
         this.resetGroundPositionsNear(
@@ -3760,11 +3789,17 @@ export class CombatEngine {
     }
 
     // 3b. Mutual Collision Explosions (if something hits something else, both explode!)
-    if (active && !this.exploreMode) {
+    if (!active || this.exploreMode) {
+      this.hasLastAirPos = false;
+    } else {
       let playerAirSpeed = 0;
       if (this.mode === 'air') {
         if (this.hasLastAirPos && clampedDt > 0.001) {
-          playerAirSpeed = this.lastAirPos.distanceTo(playerPos) / clampedDt;
+          const jumpDist = this.lastAirPos.distanceTo(playerPos);
+          // Ignore single-frame teleports / spawns / mode switches when estimating collision speed
+          if (jumpDist <= 180 * clampedDt) {
+            playerAirSpeed = jumpDist / clampedDt;
+          }
         }
         this.lastAirPos.copy(playerPos);
         this.hasLastAirPos = true;
@@ -4288,9 +4323,11 @@ export class CombatEngine {
     }
 
     let activeBoss: { name: string; hpPct: number; distM: number } | null = null;
+    let bossUnitRef: AIUnit | null = null;
     if (!this.exploreMode) {
       const bossUnit = this.units.find((u) => u.isBoss && u.alive && u.faction === 'enemy');
       if (bossUnit) {
+        bossUnitRef = bossUnit;
         const ace = this.getActiveAceProfile();
         activeBoss = {
           name: `${ace.callsign} · ${ace.title}`,
@@ -4298,6 +4335,93 @@ export class CombatEngine {
           distM: Math.round(bossUnit.position.distanceTo(playerPos)),
         };
       }
+    }
+
+    // Unified 3D objective beacon & screen-space waypoint marker for the next required campaign target
+    let campaignObjective: CombatTelemetry['campaignObjective'] = null;
+    if (!this.exploreMode && !this.endlessMode && this.battleResult === null) {
+      let targetPos: THREE.Vector3 | null = null;
+      let kind: 'base' | 'boss' = 'base';
+      let code = '';
+      let name = '';
+      let actionHint = '';
+      let distM = 0;
+      let bearingDeg = 0;
+      let hpPct: number | undefined;
+      let garrisonAlive: number | undefined;
+
+      if (nextTargetBase) {
+        const targetSm = this.sectorMeshes.find((sm) => sm.state.code === nextTargetBase!.code);
+        if (targetSm) {
+          const gy = Math.max(WATER_LEVEL, getSurfaceHeight(targetSm.state.x, targetSm.state.z));
+          targetPos = this._tmpVec.set(targetSm.state.x, gy + 48, targetSm.state.z);
+          this.objectiveBeaconGroup.position.set(targetSm.state.x, gy, targetSm.state.z);
+          const pulse = 1 + Math.sin(elapsed * 3.4) * 0.14;
+          this.objectiveRing.scale.set(pulse, pulse, 1);
+          this.objectiveBeam.visible = true;
+          this.objectiveBeaconGroup.visible = true;
+          kind = 'base';
+          code = nextTargetBase.code;
+          name = nextTargetBase.name;
+          garrisonAlive = nextTargetBase.garrisonAlive;
+          actionHint =
+            nextTargetBase.garrisonAlive > 0
+              ? `Clear ${nextTargetBase.garrisonAlive} defenders & capture`
+              : 'Hold inside zone to secure';
+          distM = nextTargetBase.distM;
+          bearingDeg = nextTargetBase.bearingDeg;
+        }
+      } else if (bossUnitRef) {
+        const ace = this.getActiveAceProfile();
+        targetPos = this._tmpVec.copy(bossUnitRef.position);
+        targetPos.y += 14;
+        this.objectiveBeaconGroup.position.set(bossUnitRef.position.x, bossUnitRef.position.y - 24, bossUnitRef.position.z);
+        const pulse = 0.72 + Math.sin(elapsed * 4.2) * 0.12;
+        this.objectiveRing.scale.set(pulse, pulse, 1);
+        this.objectiveBeam.visible = true;
+        this.objectiveBeaconGroup.visible = true;
+        kind = 'boss';
+        code = 'ACE';
+        name = ace.callsign;
+        hpPct = activeBoss?.hpPct;
+        actionHint = `Shoot down ${ace.callsign}`;
+        distM = Math.round(bossUnitRef.position.distanceTo(playerPos));
+        bearingDeg =
+          (Math.round(THREE.MathUtils.radToDeg(Math.atan2(bossUnitRef.position.x - playerPos.x, -(bossUnitRef.position.z - playerPos.z)))) +
+            360) %
+          360;
+      } else {
+        this.objectiveBeaconGroup.visible = false;
+      }
+
+      if (targetPos) {
+        this._tmpVec2.copy(targetPos).project(camera);
+        const behind = this._tmpVec2.z > 1;
+        let sx = (this._tmpVec2.x + 1) * 0.5;
+        let sy = (-this._tmpVec2.y + 1) * 0.5;
+        if (behind) {
+          sx = 1 - sx;
+          sy = sy < 0.5 ? 0.92 : 0.08;
+        }
+        const onScreen = !behind && sx >= 0.04 && sx <= 0.96 && sy >= 0.06 && sy <= 0.92;
+        const clampedX = Math.max(0.06, Math.min(0.94, sx));
+        const clampedY = Math.max(0.14, Math.min(0.86, sy));
+        campaignObjective = {
+          kind,
+          code,
+          name,
+          actionHint,
+          distM,
+          bearingDeg,
+          screenX: onScreen ? sx : clampedX,
+          screenY: onScreen ? sy : clampedY,
+          onScreen,
+          hpPct,
+          garrisonAlive,
+        };
+      }
+    } else {
+      this.objectiveBeaconGroup.visible = false;
     }
 
     return {
@@ -4339,6 +4463,7 @@ export class CombatEngine {
         totalBases: this.onlineBattleMode ? ENEMY_BASE_COUNT : TOTAL_BASES,
         enemyBasesRemaining,
         nextTargetBase,
+        campaignObjective,
         activeBase,
         streakCount: this.streakCount,
         streakTimer: this.streakTimer,
@@ -4427,5 +4552,9 @@ export class CombatEngine {
     this.crateJackpotPillarMat.dispose();
     this.flareGeo.dispose();
     this.flareMat.dispose();
+    this.objectiveBeamGeo.dispose();
+    this.objectiveRingGeo.dispose();
+    this.objectiveBeamMat.dispose();
+    this.objectiveRingMat.dispose();
   }
 }

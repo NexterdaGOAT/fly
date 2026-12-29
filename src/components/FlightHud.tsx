@@ -202,7 +202,7 @@ export function FlightHud({
       {/* Tactical Radio Comms Caption */}
       {radioMessage && (
         <div className="fixed left-3 sm:left-5 bottom-36 sm:bottom-40 max-w-[290px] sm:max-w-xs pointer-events-none">
-          <div className="px-3.5 py-2 rounded-lg border border-white/15 bg-slate-950/82 backdrop-blur-sm shadow-lg">
+          <div className="px-3.5 py-2 rounded-lg border border-white/15 bg-slate-950/88 shadow-lg">
             <div
               className={`text-[10px] font-mono-num font-bold tracking-wider ${
                 radioMessage.priority === 'critical'
@@ -267,6 +267,45 @@ export function FlightHud({
           </div>
         </div>
       ))}
+
+      {/* 3D / Edge-Clamped Campaign Objective Waypoint Marker */}
+      {!c.exploreMode && c.campaignObjective && !c.activeBase && (() => {
+        const obj = c.campaignObjective;
+        const isBoss = obj.kind === 'boss';
+        const distLabel = obj.distM >= 1000 ? `${(obj.distM / 1000).toFixed(1)}km` : `${obj.distM}m`;
+        const dx = obj.screenX - 0.5;
+        const dy = obj.screenY - 0.5;
+        const arrowDeg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        return (
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 flex flex-col items-center gap-0.5"
+            style={{ left: `${obj.screenX * 100}%`, top: `${obj.screenY * 100}%` }}
+          >
+            {obj.onScreen ? (
+              <div
+                className={`w-4 h-4 rotate-45 border-2 shadow-lg ${
+                  isBoss
+                    ? 'border-amber-200 bg-red-500/80'
+                    : 'border-amber-200 bg-amber-400/75'
+                }`}
+              />
+            ) : (
+              <div
+                className={`w-0 h-0 border-l-[7px] border-r-[7px] border-b-[12px] border-l-transparent border-r-transparent ${
+                  isBoss ? 'border-b-red-400' : 'border-b-amber-300'
+                }`}
+                style={{ transform: `rotate(${arrowDeg}deg)` }}
+              />
+            )}
+            <div
+              className="px-1.5 py-0.5 rounded border border-amber-300/60 font-mono-num text-[9px] sm:text-[10px] font-bold text-amber-100 whitespace-nowrap shadow-md"
+              style={{ background: 'rgba(10, 18, 28, 0.86)' }}
+            >
+              {isBoss ? `${obj.name}` : `${obj.code} · ${obj.name}`} · {distLabel}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Top-Center Nation Battle Score / Commercial 3-Airport Route + Compass */}
       <div
@@ -423,13 +462,18 @@ export function FlightHud({
             <div className="w-20 sm:w-32 h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden">
               <div className="h-full bg-sky-400 transition-all duration-300" style={{ width: `${conquestPct}%` }} />
             </div>
-            {c.nextTargetBase ? (
-              <div className="hidden sm:flex items-center gap-1.5 font-mono-num text-[10px] text-amber-200 whitespace-nowrap">
-                <span className="font-semibold text-red-300">{c.nextTargetBase.code}</span>
+            {c.campaignObjective ? (
+              <div className="flex items-center gap-1.5 font-mono-num text-[10px] text-amber-200 whitespace-nowrap">
+                <span className={`font-bold ${c.campaignObjective.kind === 'boss' ? 'text-amber-300' : 'text-red-300'}`}>
+                  {c.campaignObjective.kind === 'boss' ? c.campaignObjective.name : c.campaignObjective.code}
+                </span>
                 <span className="text-slate-400">·</span>
-                <span>{c.nextTargetBase.tierLabel}</span>
-                <span className="text-slate-400">·</span>
-                <span>{c.nextTargetBase.distM}m</span>
+                <span className="tabular-nums">
+                  {c.campaignObjective.distM >= 1000
+                    ? `${(c.campaignObjective.distM / 1000).toFixed(1)}km`
+                    : `${c.campaignObjective.distM}m`}
+                </span>
+                <span className="hidden md:inline text-slate-400">· {c.campaignObjective.actionHint}</span>
               </div>
             ) : c.bossDefeated ? (
               <span className="font-mono-num text-[10px] text-emerald-300 font-semibold">ALL SECURED</span>
@@ -449,6 +493,21 @@ export function FlightHud({
           style={{ background: 'rgba(10, 18, 28, 0.68)' }}
         >
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-sky-400/90 -translate-x-1/2 z-10" />
+          {!c.exploreMode && c.campaignObjective && (() => {
+            const rawDiff = ((c.campaignObjective.bearingDeg - headingDeg + 540) % 360) - 180;
+            const clampedDiff = Math.max(-45, Math.min(45, rawDiff));
+            const leftPct = 50 + (clampedDiff / 45) * 46;
+            const isBoss = c.campaignObjective.kind === 'boss';
+            return (
+              <div
+                className={`absolute top-1 z-20 -translate-x-1/2 w-2.5 h-2.5 rotate-45 border ${
+                  isBoss ? 'bg-red-500 border-amber-200' : 'bg-amber-400 border-amber-100'
+                }`}
+                style={{ left: `${leftPct}%` }}
+                title={`${c.campaignObjective.name} (${c.campaignObjective.bearingDeg}°)`}
+              />
+            );
+          })()}
           {ticks.map((tk) => (
             <div
               key={tk.deg}

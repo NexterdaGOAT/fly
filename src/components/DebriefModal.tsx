@@ -22,6 +22,9 @@ export interface DebriefSummary {
   hasNextTheater: boolean;
   bestTimeSec?: number | null;
   isNewBestTime?: boolean;
+  chapterLabel?: string;
+  operationName?: string;
+  victoryReport?: string;
 }
 
 interface DebriefModalProps {
@@ -55,7 +58,8 @@ export function DebriefModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(2, 6, 23, 0.84)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Sortie Debrief"
@@ -67,7 +71,9 @@ export function DebriefModal({
           }`}
         >
           <div className="text-xs font-medium text-slate-300">
-            After-Action Debrief · {summary.continentName}
+            {summary.chapterLabel ? `${summary.chapterLabel} · ` : ''}
+            {summary.operationName ? `${summary.operationName} · ` : 'After-Action Debrief · '}
+            {summary.continentName}
           </div>
           <div className="flex items-center justify-between gap-4 mt-1">
             <h2
@@ -91,6 +97,11 @@ export function DebriefModal({
         </div>
 
         <div className="p-6 flex flex-col gap-5 overflow-y-auto">
+          {isVictory && summary.victoryReport && (
+            <p className="text-sm text-emerald-100/95 leading-relaxed pb-3 border-b border-white/10">
+              {summary.victoryReport}
+            </p>
+          )}
           {/* Core metrics strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
             <div className="p-3 rounded-lg bg-white/5">

@@ -2560,8 +2560,6 @@ export default function App() {
         ...prev,
         aircraft: planeDef.airframe,
         playMode: 'air',
-        weather: nextDef.weather,
-        timeOfDay: nextDef.timeOfDay,
         paused: false,
       }));
       actionsRef.current?.loadContinent(nextId, mergedProgress[nextId] || null);
@@ -2598,6 +2596,7 @@ export default function App() {
   }, []);
 
   const handleModeSwitch = useCallback((mode: PlayMode) => {
+    if (phaseRef.current === 'crashed') return;
     if (commercialModeRef.current && mode !== 'air') {
       showCareerBanner('Commercial Mode is plane-only!');
       return;
@@ -2881,7 +2880,12 @@ export default function App() {
     setPhase('flying');
     radioManagerRef.current.clear();
     const ace = getBossAceProfile(def.id);
-    handleRadioEvent('COMMAND', `Cleared hot over ${def.name}. Priority ace: ${ace.callsign}.`, 'high', 'sortie_start');
+    handleRadioEvent(
+      'COMMAND',
+      `${ace.chapterLabel} · ${ace.operationName}: Follow the amber waypoint arrow to clear enemy bases, then down ${ace.callsign}.`,
+      'high',
+      'sortie_start'
+    );
   }, [simState.playMode, handleRadioEvent, restoreCareerLoadout]);
 
   const handleStart = useCallback(() => {
@@ -2938,6 +2942,11 @@ export default function App() {
         setOnlineBattleMode(false);
         restoreCareerLoadout();
       }
+      if (coopBattleModeRef.current) {
+        coopBattleModeRef.current = false;
+        setCoopBattleMode(false);
+        actionsRef.current?.stopCoopBattle();
+      }
       setCommercialMode(true);
       setExploreMode(false);
       setEndlessMode(false);
@@ -2987,17 +2996,28 @@ export default function App() {
       setOnlineBattleMode(false);
       restoreCareerLoadout();
     }
+    if (coopBattleModeRef.current) {
+      coopBattleModeRef.current = false;
+      setCoopBattleMode(false);
+      actionsRef.current?.stopCoopBattle();
+    }
     setEndlessMode(false);
     setWave30Open(false);
     actionsRef.current?.setCommercialMode(false);
     actionsRef.current?.setExploreMode(true);
     actionsRef.current?.loadContinent(def.id, savedCont);
-    if (
-      savedCampaign.playerSnapshot &&
-      savedCampaign.playerSnapshot.continentId === def.id &&
-      savedCampaign.playerSnapshot.mode === simState.playMode
-    ) {
-      actionsRef.current?.restorePlayerSnapshot(savedCampaign.playerSnapshot);
+    const rawExploreSnap =
+      savedCampaign.playerSnapshot && savedCampaign.playerSnapshot.continentId === def.id
+        ? savedCampaign.playerSnapshot
+        : null;
+    const isStaleApproach = Boolean(
+      rawExploreSnap &&
+        rawExploreSnap.mode === 'air' &&
+        Math.hypot(rawExploreSnap.x - 0, rawExploreSnap.z - 4200) < 280 &&
+        Math.abs(rawExploreSnap.y - 260) < 60
+    );
+    if (rawExploreSnap && !isStaleApproach && rawExploreSnap.mode === simState.playMode) {
+      actionsRef.current?.restorePlayerSnapshot(rawExploreSnap);
     } else {
       actionsRef.current?.respawnPlayer(simState.playMode);
     }
@@ -3655,6 +3675,9 @@ export default function App() {
                 hasNextTheater: Boolean(nextUnconquered || worldDominated),
                 bestTimeSec: bestTimesSec[activeDef.id] ?? null,
                 isNewBestTime: sortieIsNewBest,
+                chapterLabel: getBossAceProfile(activeDef.id).chapterLabel,
+                operationName: getBossAceProfile(activeDef.id).operationName,
+                victoryReport: getBossAceProfile(activeDef.id).victoryReport,
               }}
               rank={getRankInfo(career.xp)}
               onNextTheater={() => {
@@ -3752,6 +3775,7 @@ export default function App() {
               }}
               onRestartSortie={handleResetBattle}
               onQuitToMenu={() => {
+                saveProgressNow(true);
                 setPhotoMode(false);
                 setSimState((prev) => ({ ...prev, paused: false }));
                 setPhase('menu');

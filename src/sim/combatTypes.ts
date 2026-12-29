@@ -423,6 +423,19 @@ export interface CombatTelemetry {
   totalBases: number; // 16
   enemyBasesRemaining: number; // 15..0
   nextTargetBase: { code: string; name: string; tier: number; tierLabel: string; distM: number; bearingDeg: number; garrisonAlive: number } | null;
+  campaignObjective: {
+    kind: 'base' | 'boss';
+    code: string;
+    name: string;
+    actionHint: string;
+    distM: number;
+    bearingDeg: number;
+    screenX: number;
+    screenY: number;
+    onScreen: boolean;
+    hpPct?: number;
+    garrisonAlive?: number;
+  } | null;
   activeBase: ActiveBaseCapture | null;
   streakCount: number;
   streakTimer: number;
@@ -520,6 +533,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   totalBases: TOTAL_BASES,
   enemyBasesRemaining: ENEMY_BASE_COUNT,
   nextTargetBase: null,
+  campaignObjective: null,
   activeBase: null,
   streakCount: 0,
   streakTimer: 0,

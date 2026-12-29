@@ -518,7 +518,8 @@ export function FlightViewport({
       });
 
       // Mutual parked-vehicle explosion if the player crashes into their own parked tank or plane
-      if (kind !== 'vehicle' && combat.hasParkedCar && pos.distanceTo(combat.carPos) < 20) {
+      const parkedCarRadius = activeAircraftId === 'horizon' ? 28 : 20;
+      if (kind !== 'vehicle' && combat.hasParkedCar && pos.distanceTo(combat.carPos) < parkedCarRadius) {
         const tankPos = combat.carPos.clone();
         combat.clearParkedCar();
         enemyCrashPool.trigger({
@@ -721,17 +722,40 @@ export function FlightViewport({
             const srcX = prevMode === 'car' ? combat.carPos.x : combat.footPos.x;
             const srcZ = prevMode === 'car' ? combat.carPos.z : combat.footPos.z;
             const pyaw = prevMode === 'car' ? combat.carYaw : combat.footYaw;
-            // Place the plane cleanly beside the parked tank/soldier so it never spawns inside the tank collider
+            // Probe side/front/back offsets to pick dry, obstacle-free ground beside the parked tank/soldier
             const sideOff = activeAircraftId === 'horizon' ? 34 : 24;
-            const px = srcX + Math.cos(pyaw) * sideOff;
-            const pz = srcZ - Math.sin(pyaw) * sideOff;
-            const gy = Math.max(WATER_LEVEL, getSurfaceHeight(px, pz));
+            const fwdOff = activeAircraftId === 'horizon' ? 36 : 26;
+            const cosY = Math.cos(pyaw);
+            const sinY = Math.sin(pyaw);
+            const candidates: Array<[number, number]> = [
+              [srcX + cosY * sideOff, srcZ - sinY * sideOff],
+              [srcX - cosY * sideOff, srcZ + sinY * sideOff],
+              [srcX - sinY * fwdOff, srcZ - cosY * fwdOff],
+              [srcX + sinY * fwdOff, srcZ + cosY * fwdOff],
+            ];
+            let px = candidates[0][0];
+            let pz = candidates[0][1];
+            let gy = Math.max(WATER_LEVEL, getSurfaceHeight(px, pz));
+            const probeR = activeAircraftId === 'horizon' ? 12 : 7;
+            for (const [cx, cz] of candidates) {
+              const rawH = getSurfaceHeight(cx, cz);
+              if (rawH < WATER_LEVEL + 0.5) continue;
+              const hit = sweepSphereVsWorld(cx, rawH + spec.gearHeight + 1.5, cz, cx, rawH + spec.gearHeight + 1.5, cz, probeR, exploreModeActive);
+              if (!hit.hit) {
+                px = cx;
+                pz = cz;
+                gy = rawH;
+                break;
+              }
+            }
             physics.position.set(px, gy + spec.gearHeight, pz);
             physics.quaternion.setFromEuler(new THREE.Euler(0, pyaw, 0, 'YXZ'));
             physics.velocity.set(0, 0, 0);
             physics.airspeedMps = 0;
             physics.throttle = 0;
             physics.actualThrust = 0;
+            physics.flaps = 0;
+            physics.autopilot = false;
             physics.gearDown = true;
             physics.onGround = true;
             physics.crashed = false;
@@ -751,22 +775,17 @@ export function FlightViewport({
       respawnPlayer: (mode: PlayMode) => {
         audio.unlock();
         clearCrashState();
-        physics.crashed = false;
-        physics.crashReason = null;
-        if (mode === 'air') {
-          physics.resetToSpawn('kslv_runway', activeAircraftId);
-        } else {
-          physics.resetToSpawn('kslv_runway', activeAircraftId);
-        }
+        combat.resetParkedAndChuteState();
+        physics.resetToSpawn('kslv_runway', activeAircraftId);
+        combat.resetGroundPositionsNear(0, 820, 0);
         combat.setMode(mode, physics.position, physics.quaternion);
         combat.playerHp = combat.playerMaxHp;
         combat.ammo = combat.maxAmmo;
         combat.planeFuel = 100;
         combat.tankFuel = 100;
-        if (mode === 'car' || mode === 'foot') {
-          combat.resetGroundPositionsNear(0, 820, 0);
-        }
         aircraftRig.root.visible = mode === 'air';
+        combat.carRig.root.visible = mode === 'car';
+        combat.footRig.root.visible = mode === 'foot';
       },
       loadContinent: (id: ContinentId, saved?: SavedContinentProgress | null) => {
         audio.unlock();
@@ -892,17 +911,21 @@ export function FlightViewport({
           const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(physics.quaternion);
           if (airborne) {
             physics.velocity.copy(fwd).multiplyScalar(82);
+            physics.airspeedMps = 82;
             physics.throttle = 0.68;
             physics.actualThrust = 0.68;
             physics.gearDown = false;
             physics.onGround = false;
           } else {
             physics.velocity.set(0, 0, 0);
+            physics.airspeedMps = 0;
             physics.throttle = 0;
             physics.actualThrust = 0;
             physics.gearDown = true;
             physics.onGround = true;
           }
+          physics.flaps = 0;
+          physics.autopilot = false;
           physics.crashed = false;
           physics.crashReason = null;
           combat.setMode('air', physics.position, physics.quaternion);
@@ -1060,10 +1083,16 @@ export function FlightViewport({
       teleportTo: (x: number, z: number) => {
         if (simRef.current.playMode === 'air') {
           physics.position.set(x, Math.max(WATER_LEVEL, getSurfaceHeight(x, z)) + 190, z + 340);
+          physics.quaternion.identity();
+          physics.velocity.set(0, 0, -82);
           physics.airspeedMps = 82;
           physics.throttle = 0.72;
+          physics.actualThrust = 0.72;
+          physics.gearDown = false;
+          physics.autopilot = false;
           physics.onGround = false;
           physics.crashed = false;
+          physics.crashReason = null;
         } else {
           combat.resetGroundPositionsNear(x, z, 0);
         }
@@ -1085,6 +1114,7 @@ export function FlightViewport({
       landOrTakeoff: () => {
         audio.unlock();
         const curMode = simRef.current.playMode;
+        const spec = AIRCRAFT_SPECS[activeAircraftId];
         if (curMode !== 'air') {
           // Respect War Mode aircraft access rules before launching
           modeSwitchRef.current('air');
@@ -1093,9 +1123,12 @@ export function FlightViewport({
           const gy = Math.max(WATER_LEVEL, getSurfaceHeight(p.x, p.z));
           physics.position.set(p.x, gy + 140, p.z + 180);
           physics.quaternion.identity();
+          physics.velocity.set(0, 0, -85);
           physics.airspeedMps = 85;
           physics.throttle = 0.78;
+          physics.actualThrust = 0.78;
           physics.gearDown = false;
+          physics.autopilot = false;
           physics.onGround = false;
           physics.crashed = false;
           physics.crashReason = null;
@@ -1106,9 +1139,12 @@ export function FlightViewport({
           const gy = Math.max(WATER_LEVEL, getSurfaceHeight(physics.position.x, physics.position.z));
           physics.position.y = gy + 130;
           physics.quaternion.identity();
+          physics.velocity.set(0, 0, -86);
           physics.airspeedMps = 86;
           physics.throttle = 0.8;
+          physics.actualThrust = 0.8;
           physics.gearDown = false;
+          physics.autopilot = false;
           physics.onGround = false;
           physics.crashed = false;
           physics.crashReason = null;
@@ -1132,10 +1168,14 @@ export function FlightViewport({
           lz = 820;
         }
         const gy = Math.max(WATER_LEVEL, getSurfaceHeight(lx, lz));
-        physics.position.set(lx, gy + 2.2, lz);
+        physics.position.set(lx, gy + spec.gearHeight, lz);
         physics.quaternion.identity();
+        physics.velocity.set(0, 0, 0);
         physics.airspeedMps = 0;
         physics.throttle = 0;
+        physics.actualThrust = 0;
+        physics.flaps = 0;
+        physics.autopilot = false;
         physics.gearDown = true;
         physics.onGround = true;
         physics.crashed = false;
@@ -1151,10 +1191,15 @@ export function FlightViewport({
         if (simRef.current.playMode === 'air') {
           physics.position.set(target.x + 40, gy + 155, target.z + 340);
           physics.quaternion.identity();
+          physics.velocity.set(0, 0, -78);
           physics.airspeedMps = 78;
           physics.throttle = 0.68;
+          physics.actualThrust = 0.68;
+          physics.gearDown = false;
+          physics.autopilot = false;
           physics.onGround = false;
           physics.crashed = false;
+          physics.crashReason = null;
         } else {
           combat.resetGroundPositionsNear(target.x + 65, target.z + 75, 0);
         }
@@ -1177,7 +1222,14 @@ export function FlightViewport({
     let adsToggled = false;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
       const code = e.code;
       keys.add(code);
       audio.unlock();
@@ -1186,42 +1238,36 @@ export function FlightViewport({
         e.preventDefault();
       }
       if (e.repeat) return;
-      if (code === 'Digit1') modeSwitchRef.current('air');
-      if (code === 'Digit2') modeSwitchRef.current('car');
-      if (code === 'Digit3') modeSwitchRef.current('foot');
-      if (code === 'KeyC') camCycleRef.current();
-      if (code === 'KeyG' && simRef.current.playMode === 'air') {
-        physics.toggleGear();
-        audio.playGearClick();
+      const playingNow = phaseRef.current === 'flying' && !simRef.current.paused;
+      const allowModeKeys = phaseRef.current === 'menu' || playingNow;
+      if (allowModeKeys && code === 'Digit1') modeSwitchRef.current('air');
+      if (allowModeKeys && code === 'Digit2') modeSwitchRef.current('car');
+      if (allowModeKeys && code === 'Digit3') modeSwitchRef.current('foot');
+      if (playingNow) {
+        if (code === 'KeyC') camCycleRef.current();
+        if (code === 'KeyG' && simRef.current.playMode === 'air') {
+          physics.toggleGear();
+          audio.playGearClick();
+        }
+        if ((code === 'BracketLeft' || code === 'KeyZ') && simRef.current.playMode === 'air') {
+          physics.cycleFlaps(-1);
+          audio.playGearClick();
+        }
+        if (code === 'BracketRight' && simRef.current.playMode === 'air') {
+          physics.cycleFlaps(1);
+          audio.playGearClick();
+        }
+        if (code === 'KeyX') actions.deployFlares();
+        if (code === 'Digit4') actions.setWingmanOrder('follow');
+        if (code === 'Digit5') actions.setWingmanOrder('attack');
+        if (code === 'Digit6') actions.setWingmanOrder('defend');
+        if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
+        if (code === 'KeyL') actions.landOrTakeoff();
+        if (code === 'KeyN') actions.flyToNextLandmark();
+        if (code === 'KeyR' && simRef.current.playMode === 'foot') combat.triggerReload();
+        if (code === 'KeyB') bandageCbRef.current?.();
       }
-      if ((code === 'BracketLeft' || code === 'KeyZ') && simRef.current.playMode === 'air') {
-        physics.cycleFlaps(-1);
-        audio.playGearClick();
-      }
-      if (code === 'BracketRight' && simRef.current.playMode === 'air') {
-        physics.cycleFlaps(1);
-        audio.playGearClick();
-      }
-      if (code === 'KeyX' && phaseRef.current === 'flying' && !simRef.current.paused) {
-        actions.deployFlares();
-      }
-      if (code === 'Digit1' && phaseRef.current === 'flying' && !simRef.current.paused) {
-        actions.setWingmanOrder('follow');
-      }
-      if (code === 'Digit2' && phaseRef.current === 'flying' && !simRef.current.paused) {
-        actions.setWingmanOrder('attack');
-      }
-      if (code === 'Digit3' && phaseRef.current === 'flying' && !simRef.current.paused) {
-        actions.setWingmanOrder('defend');
-      }
-      if (code === 'KeyP' && simRef.current.playMode === 'air') physics.toggleAutopilot();
-      if (code === 'KeyL') actions.landOrTakeoff();
-      if (code === 'KeyN') actions.flyToNextLandmark();
-      if (code === 'KeyR' && simRef.current.playMode === 'foot') combat.triggerReload();
-      if (code === 'KeyB' && phaseRef.current === 'flying' && !simRef.current.paused) {
-        bandageCbRef.current?.();
-      }
-      if (code === 'KeyH') hudRef.current();
+      if (code === 'KeyH' && phaseRef.current === 'flying') hudRef.current();
       if (code === 'KeyM') muteRef.current();
       if (code === 'Escape') {
         if (document.pointerLockElement) document.exitPointerLock?.();
@@ -1231,8 +1277,17 @@ export function FlightViewport({
     const onKeyUp = (e: KeyboardEvent) => {
       keys.delete(e.code);
     };
+    const onWindowBlur = () => {
+      keys.clear();
+      pointerPrimaryDown = false;
+      pointerSecondaryDown = false;
+      activeDragPointerId = null;
+      isDragging = false;
+      hasLastPtr = false;
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     // Pointer aim / orbit / weapon fire (NO-DRAG 1st-person mouselook + multi-touch safe pointerId tracking)
     let isDragging = false;
@@ -1443,8 +1498,12 @@ export function FlightViewport({
         lastObservedCombatMode = combat.mode;
       }
       if (curPhase === 'menu' && prevLoopPhase !== 'menu') {
+        clearCrashState(true);
+        combat.resetParkedAndChuteState();
         physics.resetToSpawn('kslv_runway', activeAircraftId);
         combat.resetGroundPositionsNear(0, 820, 0);
+        combat.carRig.root.rotation.y = combat.carYaw;
+        combat.footRig.root.rotation.y = combat.footYaw;
         aircraftRig.root.visible = sim.playMode === 'air';
         combat.carRig.root.visible = sim.playMode === 'car';
         combat.footRig.root.visible = sim.playMode === 'foot';
@@ -2448,6 +2507,7 @@ export function FlightViewport({
       clearTimeout(frameId);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);

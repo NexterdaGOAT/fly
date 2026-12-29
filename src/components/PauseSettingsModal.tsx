@@ -373,10 +373,11 @@ export function PauseSettingsModal({
                 {[
                   ['Flight / Move', 'W A S D'],
                   ['Roll / Strafe', 'Q / E or Mouse'],
-                  ['Primary Fire', 'Space / Left Click'],
-                  ['Missile / ADS', 'Shift / Right Click'],
+                  ['Primary Fire', 'F / Left Click'],
+                  ['Missile / ADS', 'V / Right Click'],
                   ['Deploy Flares', 'X'],
-                  ['Wingman Orders', '1 Follow · 2 Attack · 3 Defend'],
+                  ['Switch Unit', '1 Air · 2 Tank · 3 Foot'],
+                  ['Wingman Orders', '4 Follow · 5 Attack · 6 Defend'],
                   ['Use Bandage', 'B'],
                   ['Camera / Pause', 'C / Esc'],
                 ].map(([action, key]) => (

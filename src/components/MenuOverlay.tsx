@@ -446,7 +446,7 @@ export function MenuOverlay({
           <span>
             {gamepadConnected
               ? `Controller ready${gamepadLabel ? ` · ${gamepadLabel.slice(0, 32)}` : ''}`
-              : 'F Fire · V Missile · X Flares · 1–3 Wingman · Esc Pause'}
+              : 'F Fire · V Missile · X Flares · 4–6 Wingman · Esc Pause'}
           </span>
           <span className="text-slate-400/80">War Tier {warTier}</span>
         </div>
