@@ -458,33 +458,38 @@ export function OnlineBattleModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-3">
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl bg-slate-950/95 border border-sky-400/40 shadow-2xl overflow-hidden text-white">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-3"
+      style={{ background: 'rgba(2, 6, 23, 0.84)' }}
+    >
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl bg-slate-950 border border-sky-400/40 shadow-2xl overflow-hidden text-white">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-gradient-to-r from-sky-950/55 via-slate-900/65 to-slate-950">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/45 flex items-center justify-center">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 sm:py-3 border-b border-white/10 bg-gradient-to-r from-sky-950/55 via-slate-900/65 to-slate-950">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-sky-500/20 border border-sky-400/45 flex items-center justify-center shrink-0">
               {tab === 'coop' ? (
                 <HeartHandshake className="w-4 h-4 text-emerald-300" />
               ) : (
                 <Swords className="w-4 h-4 text-sky-300" />
               )}
             </div>
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-sky-100">
+            <div className="min-w-0">
+              <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-sky-100 leading-tight">
                 Online Lobbies
               </h2>
-              <p className="text-[11px] text-slate-300">
+              <p className="text-[10px] sm:text-[11px] text-slate-300 truncate">
                 {tab === 'coop'
-                  ? 'Team Co-op Battle · Use your own gear · Gold Crates drop Revive Kits'
-                  : 'Base Race (PvP) · Vote on continent · Starter Gear locked'}
+                  ? 'Team Co-op · Your gear · Revive Kits'
+                  : tab === 'friends'
+                    ? 'Add friends & join their servers'
+                    : 'Base Race (PvP) · Starter Gear locked'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 cursor-pointer shrink-0"
             aria-label="Close Online lobbies"
           >
             <X className="w-4 h-4" />
@@ -492,20 +497,22 @@ export function OnlineBattleModal({
         </div>
 
         {/* Mode Tabs */}
-        <div className="flex items-center gap-1 px-4 pt-2.5 border-b border-white/10 bg-slate-900/40">
+        <div className="flex items-center gap-0.5 sm:gap-1 px-2 sm:px-4 pt-2 border-b border-white/10 bg-slate-900/40">
           <button
             type="button"
             onClick={() => {
               setTab('coop');
               setErrorMsg(null);
             }}
-            className={`px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
+            className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1 sm:gap-1.5 whitespace-nowrap ${
               tab === 'coop'
                 ? 'border-emerald-400 text-emerald-200'
                 : 'border-transparent text-slate-400 hover:text-white'
             }`}
           >
-            <HeartHandshake className="w-3.5 h-3.5" /> Team Co-op
+            <HeartHandshake className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">Co-op</span>
+            <span className="hidden sm:inline">Team Co-op</span>
           </button>
           <button
             type="button"
@@ -513,13 +520,15 @@ export function OnlineBattleModal({
               setTab('race');
               setErrorMsg(null);
             }}
-            className={`px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
+            className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1 sm:gap-1.5 whitespace-nowrap ${
               tab === 'race'
                 ? 'border-sky-400 text-sky-200'
                 : 'border-transparent text-slate-400 hover:text-white'
             }`}
           >
-            <Swords className="w-3.5 h-3.5" /> Base Race (PvP)
+            <Swords className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">PvP Race</span>
+            <span className="hidden sm:inline">Base Race (PvP)</span>
           </button>
           <button
             type="button"
@@ -527,13 +536,14 @@ export function OnlineBattleModal({
               setTab('friends');
               setErrorMsg(null);
             }}
-            className={`px-3.5 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
+            className={`flex-1 sm:flex-initial justify-center px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider border-b-2 transition cursor-pointer flex items-center gap-1 sm:gap-1.5 whitespace-nowrap ${
               tab === 'friends'
                 ? 'border-amber-400 text-amber-200'
                 : 'border-transparent text-slate-400 hover:text-white'
             }`}
           >
-            <Users className="w-3.5 h-3.5" /> Friends
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span>Friends</span>
             {friendsState.incoming.length > 0 && (
               <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black leading-4">
                 {friendsState.incoming.length}
@@ -542,7 +552,7 @@ export function OnlineBattleModal({
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto flex-1 space-y-4">
+        <div className="p-3 sm:p-4 overflow-y-auto flex-1 space-y-3 sm:space-y-4">
           {firebaseUser && cloudSaveStatus && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/90 border border-sky-400/20 text-[11px]">
               <div className="flex items-center gap-2 min-w-0">
