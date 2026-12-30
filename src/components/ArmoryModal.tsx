@@ -69,16 +69,6 @@ const VEHICLE_CLASS_ROLE: Record<string, string> = {
   Artillery: 'Long-Range Siege',
 };
 
-const WEAPON_CLASS_ROLE: Record<string, string> = {
-  Rifle: 'Balanced Range',
-  SMG: 'Rapid Close-Quarters',
-  Shotgun: 'Breaching Spread',
-  LMG: 'Sustained Suppression',
-  Marksman: 'Precision Long-Range',
-  Launcher: 'Splash Explosive',
-  Rail: 'Hyper-Velocity',
-};
-
 export function ArmoryModal({
   career,
   initialTab = 'planes',
@@ -533,11 +523,14 @@ export function ArmoryModal({
                         ) : null}
                       </div>
                       <div className="font-display font-semibold text-sm text-white leading-tight">{w.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {w.category} · {WEAPON_CLASS_ROLE[w.category] ?? 'Weapon'}
+                      <div className="text-[11px] text-sky-300/90 font-medium">
+                        {w.behaviorTag}
                       </div>
                       <div className="font-mono-num text-[10px] text-slate-300 tabular-nums">
-                        DMG {w.damage} · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
+                        {w.pellets > 1
+                          ? `DMG ${w.damage} (${w.pellets}×${Math.round((w.damage / w.pellets) * 10) / 10})`
+                          : `DMG ${w.damage}`}{' '}
+                        · MAG {w.magSize} · {Math.round(1 / w.fireInterval)} RPS
                       </div>
                       <div
                         className={`font-mono-num text-[10px] mt-auto pt-1 font-semibold tabular-nums ${

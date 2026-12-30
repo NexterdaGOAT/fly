@@ -2245,7 +2245,7 @@ export function FlightViewport({
         isActive
       );
 
-      if (combatStep.events.firedGun) audio.playGunShot(sim.playMode);
+      if (combatStep.events.firedGun) audio.playGunShot(sim.playMode, combatStep.events.weaponSound);
       if (combatStep.events.firedMissile) audio.playMissileLaunch();
       if (combatStep.events.destroyedUnits.length > 0) {
         for (const du of combatStep.events.destroyedUnits) {

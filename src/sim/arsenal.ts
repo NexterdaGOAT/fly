@@ -45,17 +45,37 @@ export type PlaneVisualId =
   | 'ac130_spectre'
   | 'b2_spirit';
 
+export type WeaponProjectileKind =
+  | 'fmj'
+  | 'pellet'
+  | 'heavy_ap'
+  | 'grenade'
+  | 'rail_cyan'
+  | 'rail_gold';
+
 export interface WeaponDef {
   id: string;
   name: string;
   category: 'Rifle' | 'SMG' | 'Shotgun' | 'LMG' | 'Marksman' | 'Launcher' | 'Rail';
   modelStyle: WeaponModelStyle;
-  damage: number;
+  damage: number; // total damage per trigger pull (split across pellets for shotguns)
   fireInterval: number; // seconds between shots
   magSize: number;
   reloadSec: number;
   recoil: number;
   spread: number;
+  pellets: number; // projectiles fired per shot
+  muzzleSpeed: number; // m/s
+  gravity: number; // m/s^2 downward drop
+  pierce: number; // extra enemies pierced after first hit (0 = stops on first)
+  blastRadius: number; // AoE blast radius in meters (0 = no explosion)
+  proxRadius: number; // proximity airburst fuse radius (0 = impact only)
+  tracerEvery: number; // 1 = every round glowing tracer, 3 = real belt 1-in-3 tracer
+  armorMult: number; // damage multiplier vs vehicles & jets
+  falloffStart: number; // distance (m) where damage falloff begins
+  falloffEnd: number; // distance (m) where min damage is reached
+  projectileKind: WeaponProjectileKind;
+  behaviorTag: string;
   cost: number;
   rankReq: number;
   bodyHex: number;
@@ -115,22 +135,22 @@ export interface DutyDef {
 }
 
 export const WEAPON_CATALOG: WeaponDef[] = [
-  { id: 'w_m4', name: 'M4A1 Tactical', category: 'Rifle', modelStyle: 'rifle', damage: 18, fireInterval: 0.095, magSize: 32, reloadSec: 1.35, recoil: 0.012, spread: 0.008, cost: 0, rankReq: 1, bodyHex: 0x2c3440, accentHex: 0x38bdf8, swatch: '#38bdf8' },
-  { id: 'w_mp7', name: 'MP7 Vector', category: 'SMG', modelStyle: 'smg', damage: 14, fireInterval: 0.068, magSize: 40, reloadSec: 1.15, recoil: 0.009, spread: 0.015, cost: 600, rankReq: 1, bodyHex: 0x1e293b, accentHex: 0x22d3ee, swatch: '#22d3ee' },
-  { id: 'w_ak74', name: 'AK-74M Spec', category: 'Rifle', modelStyle: 'rifle', damage: 24, fireInterval: 0.115, magSize: 30, reloadSec: 1.45, recoil: 0.018, spread: 0.01, cost: 960, rankReq: 1, bodyHex: 0x5c3d28, accentHex: 0xf59e0b, swatch: '#f59e0b' },
-  { id: 'w_m870', name: 'M870 Breacher', category: 'Shotgun', modelStyle: 'shotgun', damage: 46, fireInterval: 0.42, magSize: 10, reloadSec: 1.6, recoil: 0.042, spread: 0.04, cost: 1240, rankReq: 1, bodyHex: 0x2b2d30, accentHex: 0xef4444, swatch: '#ef4444' },
-  { id: 'w_scar', name: 'SCAR-H Heavy', category: 'Rifle', modelStyle: 'rifle', damage: 29, fireInterval: 0.125, magSize: 28, reloadSec: 1.45, recoil: 0.019, spread: 0.006, cost: 1620, rankReq: 1, bodyHex: 0x9c8662, accentHex: 0xfde68a, swatch: '#d6b77f' },
-  { id: 'w_p90', name: 'P90 Horizon', category: 'SMG', modelStyle: 'p90', damage: 16, fireInterval: 0.062, magSize: 52, reloadSec: 1.35, recoil: 0.008, spread: 0.014, cost: 1890, rankReq: 1, bodyHex: 0x334155, accentHex: 0x818cf8, swatch: '#818cf8' },
-  { id: 'w_m249', name: 'M249 SAW', category: 'LMG', modelStyle: 'lmg', damage: 23, fireInterval: 0.088, magSize: 80, reloadSec: 2.0, recoil: 0.016, spread: 0.014, cost: 2350, rankReq: 1, bodyHex: 0x3f4f3c, accentHex: 0x84cc16, swatch: '#84cc16' },
-  { id: 'w_mk14', name: 'MK14 EBR', category: 'Marksman', modelStyle: 'marksman', damage: 48, fireInterval: 0.28, magSize: 18, reloadSec: 1.45, recoil: 0.025, spread: 0.002, cost: 2700, rankReq: 1, bodyHex: 0x475569, accentHex: 0x38bdf8, swatch: '#64748b' },
-  { id: 'w_aa12', name: 'AA-12 Auto', category: 'Shotgun', modelStyle: 'auto_shotgun', damage: 38, fireInterval: 0.24, magSize: 20, reloadSec: 1.6, recoil: 0.028, spread: 0.036, cost: 3250, rankReq: 1, bodyHex: 0x1e293b, accentHex: 0xf97316, swatch: '#f97316' },
-  { id: 'w_acr', name: 'ACR MW-Spec', category: 'Rifle', modelStyle: 'rifle', damage: 30, fireInterval: 0.086, magSize: 38, reloadSec: 1.2, recoil: 0.009, spread: 0.005, cost: 3850, rankReq: 1, bodyHex: 0x4f5a69, accentHex: 0x60a5fa, swatch: '#60a5fa' },
-  { id: 'w_mg3', name: 'MG3 Viper', category: 'LMG', modelStyle: 'lmg', damage: 28, fireInterval: 0.072, magSize: 95, reloadSec: 1.9, recoil: 0.017, spread: 0.012, cost: 4450, rankReq: 1, bodyHex: 0x262a2e, accentHex: 0x10b981, swatch: '#10b981' },
-  { id: 'w_m82', name: 'M82 Barrett', category: 'Marksman', modelStyle: 'sniper', damage: 92, fireInterval: 0.56, magSize: 10, reloadSec: 1.75, recoil: 0.048, spread: 0.001, cost: 5100, rankReq: 1, bodyHex: 0x3f434a, accentHex: 0xfacc15, swatch: '#facc15' },
-  { id: 'w_sig', name: 'MCX Spear', category: 'Rifle', modelStyle: 'rifle', damage: 36, fireInterval: 0.09, magSize: 36, reloadSec: 1.2, recoil: 0.011, spread: 0.004, cost: 5850, rankReq: 1, bodyHex: 0x877559, accentHex: 0x38bdf8, swatch: '#a89578' },
-  { id: 'w_xm25', name: 'XM25 Airburst', category: 'Launcher', modelStyle: 'launcher', damage: 78, fireInterval: 0.48, magSize: 12, reloadSec: 1.7, recoil: 0.032, spread: 0.012, cost: 6650, rankReq: 1, bodyHex: 0x252f3d, accentHex: 0xf43f5e, swatch: '#f43f5e' },
-  { id: 'w_pulse', name: 'MK-IX Gauss', category: 'Rail', modelStyle: 'rail', damage: 58, fireInterval: 0.14, magSize: 30, reloadSec: 1.15, recoil: 0.01, spread: 0.002, cost: 7850, rankReq: 1, bodyHex: 0x0f172a, accentHex: 0x38bdf8, swatch: '#0ea5e9' },
-  { id: 'w_apex', name: 'Apex Railgun', category: 'Rail', modelStyle: 'rail', damage: 115, fireInterval: 0.34, magSize: 18, reloadSec: 1.1, recoil: 0.02, spread: 0.001, cost: 9800, rankReq: 1, bodyHex: 0x161b26, accentHex: 0xfde047, swatch: '#fde047' },
+  { id: 'w_m4', name: 'M4A1 Tactical', category: 'Rifle', modelStyle: 'rifle', damage: 19, fireInterval: 0.095, magSize: 32, reloadSec: 1.35, recoil: 0.012, spread: 0.012, pellets: 1, muzzleSpeed: 330, gravity: 1.8, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 0.9, falloffStart: 85, falloffEnd: 220, projectileKind: 'fmj', behaviorTag: 'Balanced 5.56 Auto', cost: 0, rankReq: 1, bodyHex: 0x2c3440, accentHex: 0x38bdf8, swatch: '#38bdf8' },
+  { id: 'w_mp7', name: 'MP7 Vector', category: 'SMG', modelStyle: 'smg', damage: 15, fireInterval: 0.068, magSize: 40, reloadSec: 1.15, recoil: 0.009, spread: 0.028, pellets: 1, muzzleSpeed: 265, gravity: 2.2, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 0.78, falloffStart: 38, falloffEnd: 115, projectileKind: 'fmj', behaviorTag: 'High-ROF CQB', cost: 600, rankReq: 1, bodyHex: 0x1e293b, accentHex: 0x22d3ee, swatch: '#22d3ee' },
+  { id: 'w_ak74', name: 'AK-74M Spec', category: 'Rifle', modelStyle: 'rifle', damage: 25, fireInterval: 0.115, magSize: 30, reloadSec: 1.45, recoil: 0.018, spread: 0.018, pellets: 1, muzzleSpeed: 315, gravity: 2.0, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 1.0, falloffStart: 95, falloffEnd: 240, projectileKind: 'fmj', behaviorTag: 'Hard-Hitting 5.45', cost: 960, rankReq: 1, bodyHex: 0x5c3d28, accentHex: 0xf59e0b, swatch: '#f59e0b' },
+  { id: 'w_m870', name: 'M870 Breacher', category: 'Shotgun', modelStyle: 'shotgun', damage: 64, fireInterval: 0.44, magSize: 10, reloadSec: 1.6, recoil: 0.044, spread: 0.095, pellets: 9, muzzleSpeed: 235, gravity: 3.5, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 1, armorMult: 0.75, falloffStart: 18, falloffEnd: 58, projectileKind: 'pellet', behaviorTag: '9× Buckshot Spread', cost: 1240, rankReq: 1, bodyHex: 0x2b2d30, accentHex: 0xef4444, swatch: '#ef4444' },
+  { id: 'w_scar', name: 'SCAR-H Heavy', category: 'Rifle', modelStyle: 'rifle', damage: 31, fireInterval: 0.125, magSize: 28, reloadSec: 1.45, recoil: 0.019, spread: 0.01, pellets: 1, muzzleSpeed: 350, gravity: 1.6, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 1.12, falloffStart: 115, falloffEnd: 280, projectileKind: 'heavy_ap', behaviorTag: '7.62 Heavy Rifle', cost: 1620, rankReq: 1, bodyHex: 0x9c8662, accentHex: 0xfde68a, swatch: '#d6b77f' },
+  { id: 'w_p90', name: 'P90 Horizon', category: 'SMG', modelStyle: 'p90', damage: 17, fireInterval: 0.062, magSize: 52, reloadSec: 1.35, recoil: 0.008, spread: 0.025, pellets: 1, muzzleSpeed: 280, gravity: 2.0, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 0.85, falloffStart: 42, falloffEnd: 125, projectileKind: 'fmj', behaviorTag: '52-Rd Spray PDW', cost: 1890, rankReq: 1, bodyHex: 0x334155, accentHex: 0x818cf8, swatch: '#818cf8' },
+  { id: 'w_m249', name: 'M249 SAW', category: 'LMG', modelStyle: 'lmg', damage: 24, fireInterval: 0.088, magSize: 80, reloadSec: 2.0, recoil: 0.016, spread: 0.024, pellets: 1, muzzleSpeed: 330, gravity: 1.9, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 3, armorMult: 1.05, falloffStart: 105, falloffEnd: 260, projectileKind: 'fmj', behaviorTag: 'Belt-Fed · 1:3 Tracer', cost: 2350, rankReq: 1, bodyHex: 0x3f4f3c, accentHex: 0x84cc16, swatch: '#84cc16' },
+  { id: 'w_mk14', name: 'MK14 EBR', category: 'Marksman', modelStyle: 'marksman', damage: 52, fireInterval: 0.28, magSize: 18, reloadSec: 1.45, recoil: 0.025, spread: 0.003, pellets: 1, muzzleSpeed: 445, gravity: 1.1, pierce: 1, blastRadius: 0, proxRadius: 0, tracerEvery: 1, armorMult: 1.25, falloffStart: 180, falloffEnd: 420, projectileKind: 'heavy_ap', behaviorTag: 'Precision · Pierces 1', cost: 2700, rankReq: 1, bodyHex: 0x475569, accentHex: 0x38bdf8, swatch: '#64748b' },
+  { id: 'w_aa12', name: 'AA-12 Auto', category: 'Shotgun', modelStyle: 'auto_shotgun', damage: 52, fireInterval: 0.25, magSize: 20, reloadSec: 1.6, recoil: 0.03, spread: 0.082, pellets: 7, muzzleSpeed: 225, gravity: 3.6, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 1, armorMult: 0.78, falloffStart: 16, falloffEnd: 52, projectileKind: 'pellet', behaviorTag: '7× Auto Buckshot', cost: 3250, rankReq: 1, bodyHex: 0x1e293b, accentHex: 0xf97316, swatch: '#f97316' },
+  { id: 'w_acr', name: 'ACR MW-Spec', category: 'Rifle', modelStyle: 'rifle', damage: 31, fireInterval: 0.086, magSize: 38, reloadSec: 1.2, recoil: 0.009, spread: 0.008, pellets: 1, muzzleSpeed: 360, gravity: 1.4, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 1.05, falloffStart: 115, falloffEnd: 275, projectileKind: 'fmj', behaviorTag: 'Low-Recoil Laser', cost: 3850, rankReq: 1, bodyHex: 0x4f5a69, accentHex: 0x60a5fa, swatch: '#60a5fa' },
+  { id: 'w_mg3', name: 'MG3 Viper', category: 'LMG', modelStyle: 'lmg', damage: 29, fireInterval: 0.072, magSize: 95, reloadSec: 1.9, recoil: 0.017, spread: 0.022, pellets: 1, muzzleSpeed: 345, gravity: 1.8, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 3, armorMult: 1.12, falloffStart: 115, falloffEnd: 280, projectileKind: 'heavy_ap', behaviorTag: 'Rapid Belt · 1:3 Tracer', cost: 4450, rankReq: 1, bodyHex: 0x262a2e, accentHex: 0x10b981, swatch: '#10b981' },
+  { id: 'w_m82', name: 'M82 Barrett', category: 'Marksman', modelStyle: 'sniper', damage: 98, fireInterval: 0.56, magSize: 10, reloadSec: 1.75, recoil: 0.05, spread: 0.001, pellets: 1, muzzleSpeed: 580, gravity: 0.7, pierce: 2, blastRadius: 0, proxRadius: 0, tracerEvery: 1, armorMult: 1.5, falloffStart: 300, falloffEnd: 650, projectileKind: 'heavy_ap', behaviorTag: '.50 AP · Pierces 2', cost: 5100, rankReq: 1, bodyHex: 0x3f434a, accentHex: 0xfacc15, swatch: '#facc15' },
+  { id: 'w_sig', name: 'MCX Spear', category: 'Rifle', modelStyle: 'rifle', damage: 38, fireInterval: 0.09, magSize: 36, reloadSec: 1.2, recoil: 0.011, spread: 0.007, pellets: 1, muzzleSpeed: 385, gravity: 1.2, pierce: 0, blastRadius: 0, proxRadius: 0, tracerEvery: 2, armorMult: 1.2, falloffStart: 135, falloffEnd: 310, projectileKind: 'heavy_ap', behaviorTag: 'High-Vel 6.8mm', cost: 5850, rankReq: 1, bodyHex: 0x877559, accentHex: 0x38bdf8, swatch: '#a89578' },
+  { id: 'w_xm25', name: 'XM25 Airburst', category: 'Launcher', modelStyle: 'launcher', damage: 84, fireInterval: 0.5, magSize: 12, reloadSec: 1.7, recoil: 0.035, spread: 0.012, pellets: 1, muzzleSpeed: 135, gravity: 16.5, pierce: 0, blastRadius: 22, proxRadius: 8.5, tracerEvery: 1, armorMult: 1.2, falloffStart: 999, falloffEnd: 1200, projectileKind: 'grenade', behaviorTag: 'Airburst AoE Grenade', cost: 6650, rankReq: 1, bodyHex: 0x252f3d, accentHex: 0xf43f5e, swatch: '#f43f5e' },
+  { id: 'w_pulse', name: 'MK-IX Gauss', category: 'Rail', modelStyle: 'rail', damage: 60, fireInterval: 0.14, magSize: 30, reloadSec: 1.15, recoil: 0.011, spread: 0.002, pellets: 1, muzzleSpeed: 620, gravity: 0, pierce: 2, blastRadius: 0, proxRadius: 0, tracerEvery: 1, armorMult: 1.3, falloffStart: 350, falloffEnd: 700, projectileKind: 'rail_cyan', behaviorTag: 'Hyper-Vel · Pierces 2', cost: 7850, rankReq: 1, bodyHex: 0x0f172a, accentHex: 0x38bdf8, swatch: '#0ea5e9' },
+  { id: 'w_apex', name: 'Apex Railgun', category: 'Rail', modelStyle: 'rail', damage: 122, fireInterval: 0.34, magSize: 18, reloadSec: 1.1, recoil: 0.022, spread: 0.001, pellets: 1, muzzleSpeed: 780, gravity: 0, pierce: 3, blastRadius: 6, proxRadius: 0, tracerEvery: 1, armorMult: 1.48, falloffStart: 420, falloffEnd: 850, projectileKind: 'rail_gold', behaviorTag: 'Rail Slug · Pierces 3', cost: 9800, rankReq: 1, bodyHex: 0x161b26, accentHex: 0xfde047, swatch: '#fde047' },
 ];
 
 export const VEHICLE_CATALOG: VehicleDef[] = [

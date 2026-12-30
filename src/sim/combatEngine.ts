@@ -104,16 +104,42 @@ interface AIUnit {
   isOnlineBonusAlly?: boolean;
 }
 
+type ProjectileVisualKind =
+  | 'fmj'
+  | 'fmj_tracer'
+  | 'pellet'
+  | 'heavy_ap'
+  | 'heavy_tracer'
+  | 'grenade'
+  | 'rail_cyan'
+  | 'rail_gold'
+  | 'flak'
+  | 'missile'
+  | 'shell'
+  | 'enemy_tracer'
+  | 'enemy_bullet';
+
 interface Projectile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   faction: Faction;
   fromPlayer: boolean;
   isMissile: boolean;
+  visualKind: ProjectileVisualKind;
+  origin: THREE.Vector3;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   damage: number;
   life: number;
   targetId: number | null;
+  gravity: number;
+  pierceLeft: number;
+  hitIds: number[] | null;
+  blastRadius: number;
+  proxRadius: number;
+  armorMult: number;
+  falloffStart: number;
+  falloffEnd: number;
+  trailTimer: number;
 }
 
 interface ExplosionFX {
@@ -123,6 +149,7 @@ interface ExplosionFX {
   life: number;
   maxLife: number;
   scaleBase: number;
+  kind: 'explosion' | 'spark' | 'muzzle' | 'smoke';
 }
 
 export interface DestroyedUnitEvent {
@@ -143,6 +170,7 @@ export interface DestroyedUnitEvent {
 export interface CombatEvents {
   firedGun: boolean;
   firedMissile: boolean;
+  weaponSound?: string;
   explosion: boolean;
   explosionNear: boolean;
   hitConfirmed: boolean;
@@ -337,9 +365,114 @@ export class CombatEngine {
   public shotsHit = 0;
   private reloadTimer = 0;
   private currentLockId: number | null = null;
+  private playerShotSeq = 0;
 
-  // Shared geometries & materials for projectiles/explosions
+  // Shared realistic projectile geometries & PBR materials (zero per-shot allocation)
   private readonly tracerGeo = new THREE.CylinderGeometry(0.18, 0.18, 7.5, 5);
+  private readonly bulletOgiveGeo: THREE.LatheGeometry;
+  private readonly heavyOgiveGeo: THREE.LatheGeometry;
+  private readonly tracerTailGeo = new THREE.ConeGeometry(0.085, 3.6, 6);
+  private readonly heavyTailGeo = new THREE.ConeGeometry(0.13, 6.2, 6);
+  private readonly pelletGeo = new THREE.SphereGeometry(0.095, 6, 5);
+  private readonly pelletTailGeo = new THREE.ConeGeometry(0.05, 1.5, 5);
+  private readonly railCoreGeo = new THREE.CylinderGeometry(0.075, 0.045, 7.2, 6);
+  private readonly railSleeveGeo = new THREE.CylinderGeometry(0.22, 0.11, 8.6, 7);
+  private readonly grenadeBodyGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.55, 8);
+  private readonly grenadeTipGeo = new THREE.SphereGeometry(0.19, 8, 6);
+  private readonly finGeo = new THREE.BoxGeometry(0.04, 0.42, 0.36);
+  private readonly missileBodyGeo = new THREE.CylinderGeometry(0.22, 0.24, 2.7, 8);
+  private readonly missileNoseGeo = new THREE.ConeGeometry(0.22, 0.95, 8);
+  private readonly missileFinGeo = new THREE.BoxGeometry(0.05, 0.92, 0.58);
+  private readonly missilePlumeGeo = new THREE.ConeGeometry(0.24, 2.6, 7);
+  private readonly sparkCoreGeo = new THREE.OctahedronGeometry(0.42, 0);
+  private readonly smokePuffGeo = new THREE.SphereGeometry(0.65, 6, 5);
+
+  private readonly copperJacketMat = new THREE.MeshStandardMaterial({
+    color: 0xe09145,
+    metalness: 0.92,
+    roughness: 0.18,
+    emissive: 0x3b1a06,
+    emissiveIntensity: 0.35,
+  });
+  private readonly brassApMat = new THREE.MeshStandardMaterial({
+    color: 0xf1c763,
+    metalness: 0.94,
+    roughness: 0.16,
+    emissive: 0x5c3a04,
+    emissiveIntensity: 0.45,
+  });
+  private readonly leadPelletMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4048,
+    metalness: 0.72,
+    roughness: 0.42,
+  });
+  private readonly grenadeBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5c42,
+    metalness: 0.35,
+    roughness: 0.58,
+  });
+  private readonly grenadeTipMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    metalness: 0.3,
+    roughness: 0.35,
+    emissive: 0x9a3412,
+    emissiveIntensity: 0.55,
+  });
+  private readonly missileBodyMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.35,
+    roughness: 0.38,
+  });
+  private readonly missileNoseMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.6,
+    roughness: 0.32,
+  });
+  private readonly tracerHotMat = new THREE.MeshBasicMaterial({
+    color: 0xfff5d1,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly tracerAmberMat = new THREE.MeshBasicMaterial({
+    color: 0xffa733,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly tracerPelletMat = new THREE.MeshBasicMaterial({
+    color: 0xffb85c,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly railCyanCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f7ff });
+  private readonly railCyanGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.58,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly railGoldCoreMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
+  private readonly railGoldGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly missilePlumeMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
   private readonly objectiveBeaconGroup = new THREE.Group();
   private readonly objectiveBeamGeo = new THREE.CylinderGeometry(5, 11, 560, 12, 1, true);
   private readonly objectiveRingGeo = new THREE.TorusGeometry(62, 3.2, 8, 32).rotateX(Math.PI / 2);
@@ -361,7 +494,13 @@ export class CombatEngine {
   private readonly bulletGeo = new THREE.SphereGeometry(0.32, 6, 6);
   private readonly missileGeo = new THREE.ConeGeometry(0.45, 3.8, 7);
   private readonly allyTracerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  private readonly enemyTracerMat = new THREE.MeshBasicMaterial({ color: 0xff5a4f });
+  private readonly enemyTracerMat = new THREE.MeshBasicMaterial({
+    color: 0xff5a4f,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   private readonly missileMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   private readonly expSphereGeo = new THREE.SphereGeometry(1, 10, 8);
   private readonly expRingGeo = new THREE.RingGeometry(0.7, 1.0, 18);
@@ -382,16 +521,51 @@ export class CombatEngine {
   private readonly crateJackpotPillarMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
   private readonly goldCrateChance = 0.12;
 
-  // Reusable math helpers
+  // Reusable math helpers (zero GC in render loop)
   private readonly _tmpVec = new THREE.Vector3();
   private readonly _tmpVec2 = new THREE.Vector3();
   private readonly _tmpVec3 = new THREE.Vector3();
   private readonly _tmpDir = new THREE.Vector3();
+  private readonly _tmpRight = new THREE.Vector3();
+  private readonly _tmpUp = new THREE.Vector3();
+  private readonly _worldUp = new THREE.Vector3(0, 1, 0);
   private readonly _mat4 = new THREE.Matrix4();
 
   constructor(isSoftwareGl: boolean) {
+    // True spitzer/ogive bullet profile rotated so +Z points forward along velocity
+    const fmjProfile = [
+      new THREE.Vector2(0.0, -0.34),
+      new THREE.Vector2(0.078, -0.34),
+      new THREE.Vector2(0.095, -0.18),
+      new THREE.Vector2(0.095, 0.08),
+      new THREE.Vector2(0.075, 0.22),
+      new THREE.Vector2(0.036, 0.34),
+      new THREE.Vector2(0.0, 0.41),
+    ];
+    this.bulletOgiveGeo = new THREE.LatheGeometry(fmjProfile, 8).rotateX(Math.PI / 2);
+
+    const heavyProfile = [
+      new THREE.Vector2(0.0, -0.58),
+      new THREE.Vector2(0.115, -0.58),
+      new THREE.Vector2(0.145, -0.32),
+      new THREE.Vector2(0.145, 0.14),
+      new THREE.Vector2(0.11, 0.38),
+      new THREE.Vector2(0.052, 0.56),
+      new THREE.Vector2(0.0, 0.68),
+    ];
+    this.heavyOgiveGeo = new THREE.LatheGeometry(heavyProfile, 9).rotateX(Math.PI / 2);
+
     this.tracerGeo.rotateX(Math.PI / 2);
-    this.missileGeo.rotateX(-Math.PI / 2);
+    this.tracerTailGeo.rotateX(-Math.PI / 2);
+    this.heavyTailGeo.rotateX(-Math.PI / 2);
+    this.pelletTailGeo.rotateX(-Math.PI / 2);
+    this.railCoreGeo.rotateX(Math.PI / 2);
+    this.railSleeveGeo.rotateX(Math.PI / 2);
+    this.grenadeBodyGeo.rotateX(Math.PI / 2);
+    this.missileBodyGeo.rotateX(Math.PI / 2);
+    this.missileNoseGeo.rotateX(Math.PI / 2);
+    this.missilePlumeGeo.rotateX(-Math.PI / 2);
+    this.missileGeo.rotateX(Math.PI / 2);
     this.expRingGeo.rotateX(-Math.PI / 2);
     this.crateRingGeo.rotateX(-Math.PI / 2);
 
@@ -2560,6 +2734,115 @@ export class CombatEngine {
     return aircraftPos;
   }
 
+  private buildProjectileVisual(visualKind: ProjectileVisualKind): THREE.Object3D {
+    const g = new THREE.Group();
+    if (visualKind === 'missile') {
+      const body = new THREE.Mesh(this.missileBodyGeo, this.missileBodyMat);
+      const nose = new THREE.Mesh(this.missileNoseGeo, this.missileNoseMat);
+      nose.position.z = 1.82;
+      const finV = new THREE.Mesh(this.missileFinGeo, this.missileNoseMat);
+      finV.position.z = -1.05;
+      const finH = new THREE.Mesh(this.missileFinGeo, this.missileNoseMat);
+      finH.rotation.z = Math.PI / 2;
+      finH.position.z = -1.05;
+      const plume = new THREE.Mesh(this.missilePlumeGeo, this.missilePlumeMat);
+      plume.position.z = -2.6;
+      g.add(body, nose, finV, finH, plume);
+      return g;
+    }
+    if (visualKind === 'grenade' || visualKind === 'shell') {
+      const scale = visualKind === 'shell' ? 1.55 : 1.0;
+      const body = new THREE.Mesh(this.grenadeBodyGeo, this.grenadeBodyMat);
+      const tip = new THREE.Mesh(this.grenadeTipGeo, this.grenadeTipMat);
+      tip.position.z = 0.28;
+      const finV = new THREE.Mesh(this.finGeo, this.brassApMat);
+      finV.position.z = -0.28;
+      const finH = new THREE.Mesh(this.finGeo, this.brassApMat);
+      finH.rotation.z = Math.PI / 2;
+      finH.position.z = -0.28;
+      const ember = new THREE.Mesh(this.pelletTailGeo, this.tracerAmberMat);
+      ember.position.z = -1.05;
+      g.add(body, tip, finV, finH, ember);
+      g.scale.setScalar(scale);
+      return g;
+    }
+    if (visualKind === 'rail_cyan' || visualKind === 'rail_gold') {
+      const coreMat = visualKind === 'rail_gold' ? this.railGoldCoreMat : this.railCyanCoreMat;
+      const glowMat = visualKind === 'rail_gold' ? this.railGoldGlowMat : this.railCyanGlowMat;
+      const core = new THREE.Mesh(this.railCoreGeo, coreMat);
+      const sleeve = new THREE.Mesh(this.railSleeveGeo, glowMat);
+      sleeve.position.z = -0.6;
+      const tip = new THREE.Mesh(this.heavyOgiveGeo, coreMat);
+      tip.scale.setScalar(0.9);
+      tip.position.z = 3.5;
+      g.add(core, sleeve, tip);
+      return g;
+    }
+    if (visualKind === 'pellet') {
+      const lead = new THREE.Mesh(this.pelletGeo, this.leadPelletMat);
+      const spark = new THREE.Mesh(this.pelletTailGeo, this.tracerPelletMat);
+      spark.position.z = -0.78;
+      g.add(lead, spark);
+      return g;
+    }
+    if (visualKind === 'flak') {
+      const slug = new THREE.Mesh(this.heavyOgiveGeo, this.brassApMat);
+      const tail = new THREE.Mesh(this.heavyTailGeo, this.tracerAmberMat);
+      tail.position.z = -3.35;
+      g.add(slug, tail);
+      g.scale.setScalar(1.35);
+      return g;
+    }
+    if (visualKind === 'heavy_ap' || visualKind === 'heavy_tracer') {
+      const slug = new THREE.Mesh(this.heavyOgiveGeo, this.brassApMat);
+      g.add(slug);
+      if (visualKind === 'heavy_tracer') {
+        const tail = new THREE.Mesh(this.heavyTailGeo, this.tracerAmberMat);
+        tail.position.z = -3.4;
+        const core = new THREE.Mesh(this.tracerTailGeo, this.tracerHotMat);
+        core.scale.set(0.85, 0.85, 0.72);
+        core.position.z = -1.7;
+        g.add(tail, core);
+      } else {
+        const glint = new THREE.Mesh(this.pelletTailGeo, this.tracerPelletMat);
+        glint.position.z = -1.2;
+        g.add(glint);
+      }
+      return g;
+    }
+    if (visualKind === 'enemy_tracer' || visualKind === 'enemy_bullet') {
+      const slug = new THREE.Mesh(
+        visualKind === 'enemy_tracer' ? this.heavyOgiveGeo : this.bulletOgiveGeo,
+        this.copperJacketMat
+      );
+      g.add(slug);
+      const tail = new THREE.Mesh(
+        visualKind === 'enemy_tracer' ? this.heavyTailGeo : this.tracerTailGeo,
+        this.enemyTracerMat
+      );
+      tail.position.z = visualKind === 'enemy_tracer' ? -3.2 : -1.95;
+      g.add(tail);
+      return g;
+    }
+    // Standard copper-jacketed FMJ bullet (+ optional blazing tracer tail)
+    const slug = new THREE.Mesh(this.bulletOgiveGeo, this.copperJacketMat);
+    g.add(slug);
+    if (visualKind === 'fmj_tracer') {
+      const tail = new THREE.Mesh(this.tracerTailGeo, this.tracerAmberMat);
+      tail.position.z = -2.0;
+      const core = new THREE.Mesh(this.pelletTailGeo, this.tracerHotMat);
+      core.scale.set(0.8, 0.8, 0.9);
+      core.position.z = -0.9;
+      g.add(tail, core);
+    } else {
+      const glint = new THREE.Mesh(this.pelletTailGeo, this.tracerPelletMat);
+      glint.scale.set(0.6, 0.6, 0.65);
+      glint.position.z = -0.78;
+      g.add(glint);
+    }
+    return g;
+  }
+
   private fireProjectile(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
@@ -2568,12 +2851,32 @@ export class CombatEngine {
     fromPlayer: boolean,
     isMissile: boolean,
     damage: number,
-    targetId: number | null = null
+    targetId: number | null = null,
+    opts?: {
+      visualKind?: ProjectileVisualKind;
+      gravity?: number;
+      pierce?: number;
+      blastRadius?: number;
+      proxRadius?: number;
+      armorMult?: number;
+      falloffStart?: number;
+      falloffEnd?: number;
+      life?: number;
+      countShot?: boolean;
+    }
   ): void {
-    const mesh = new THREE.Mesh(
-      isMissile ? this.missileGeo : fromPlayer || speed > 140 ? this.tracerGeo : this.bulletGeo,
-      isMissile ? this.missileMat : faction === 'ally' ? this.allyTracerMat : this.enemyTracerMat
-    );
+    const visualKind: ProjectileVisualKind =
+      opts?.visualKind ??
+      (isMissile
+        ? 'missile'
+        : faction === 'enemy'
+          ? speed > 165
+            ? 'enemy_tracer'
+            : 'enemy_bullet'
+          : speed > 280
+            ? 'heavy_tracer'
+            : 'fmj_tracer');
+    const mesh = this.buildProjectileVisual(visualKind);
     mesh.position.copy(origin);
     this._tmpVec.copy(origin).add(direction);
     mesh.lookAt(this._tmpVec);
@@ -2584,13 +2887,24 @@ export class CombatEngine {
       faction,
       fromPlayer,
       isMissile,
+      visualKind,
+      origin: origin.clone(),
       position: origin.clone(),
       velocity: direction.clone().normalize().multiplyScalar(speed),
       damage,
-      life: isMissile ? 6.5 : 2.3,
+      life: opts?.life ?? (isMissile ? 6.5 : visualKind === 'pellet' ? 0.55 : visualKind === 'grenade' ? 3.8 : 2.3),
       targetId,
+      gravity: opts?.gravity ?? (isMissile ? 0 : 1.5),
+      pierceLeft: opts?.pierce ?? 0,
+      hitIds: opts?.pierce && opts.pierce > 0 ? [] : null,
+      blastRadius: opts?.blastRadius ?? 0,
+      proxRadius: opts?.proxRadius ?? 0,
+      armorMult: opts?.armorMult ?? 1.0,
+      falloffStart: opts?.falloffStart ?? 999,
+      falloffEnd: opts?.falloffEnd ?? 1200,
+      trailTimer: 0,
     });
-    if (fromPlayer) {
+    if (fromPlayer && opts?.countShot !== false) {
       this.shotsFired++;
     }
   }
@@ -2674,6 +2988,119 @@ export class CombatEngine {
       life: 0,
       maxLife: 0.72,
       scaleBase: scale,
+      kind: 'explosion',
+    });
+  }
+
+  private spawnImpactSpark(pos: THREE.Vector3, scale = 1.0, colorHex = 0xfde047): void {
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    const flash = new THREE.Mesh(
+      this.sparkCoreGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring = new THREE.Mesh(
+      this.expRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffa838,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    g.add(flash, ring);
+    this.group.add(g);
+
+    this.explosions.push({
+      group: g,
+      flash,
+      ring,
+      life: 0,
+      maxLife: 0.19,
+      scaleBase: scale,
+      kind: 'spark',
+    });
+  }
+
+  private spawnMuzzleFlash(pos: THREE.Vector3, scale = 1.0, colorHex = 0xffcf70): void {
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    const flash = new THREE.Mesh(
+      this.sparkCoreGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring = new THREE.Mesh(
+      this.expRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xfff5d1,
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    g.add(flash, ring);
+    this.group.add(g);
+
+    this.explosions.push({
+      group: g,
+      flash,
+      ring,
+      life: 0,
+      maxLife: 0.065,
+      scaleBase: scale,
+      kind: 'muzzle',
+    });
+  }
+
+  private spawnSmokePuff(pos: THREE.Vector3, scale = 0.65, colorHex = 0xcbd5e1): void {
+    if (this.explosions.length > 90) return;
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    const flash = new THREE.Mesh(
+      this.smokePuffGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      })
+    );
+    const ring = new THREE.Mesh(
+      this.expRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.visible = false;
+    g.add(flash, ring);
+    this.group.add(g);
+
+    this.explosions.push({
+      group: g,
+      flash,
+      ring,
+      life: 0,
+      maxLife: 0.42,
+      scaleBase: scale,
+      kind: 'smoke',
     });
   }
 
@@ -3216,28 +3643,79 @@ export class CombatEngine {
       this.carRig.turretPivot.rotation.y = groundInput.aimYaw - this.carYaw;
 
       if (!this.exploreMode && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
-        this.primaryCooldown = 0.1 / rateMult;
+        const isAA = this.eqVehicle.category === 'AA';
+        const isHeavyTank = this.eqVehicle.category === 'Tank' || this.eqVehicle.category === 'Artillery';
+        this.primaryCooldown = (isAA ? 0.075 : 0.1) / rateMult;
         this.ammo--;
+        this.playerShotSeq++;
         this._tmpDir.set(
           -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch),
           Math.sin(groundInput.aimPitch),
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
-        this._tmpVec.set(this.carPos.x, this.carPos.y + 3.1, this.carPos.z).addScaledVector(this._tmpDir, 2.8);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 210, 'ally', true, false, 18 * dmgMult * this.eqVehicle.gunDmgMult);
+        this._tmpRight.crossVectors(this._tmpDir, this._worldUp).normalize();
+        const barrelSide = isAA ? (this.playerShotSeq % 2 === 0 ? -0.9 : 0.9) : 0;
+        this._tmpVec
+          .set(this.carPos.x, this.carPos.y + 3.1, this.carPos.z)
+          .addScaledVector(this._tmpDir, 3.1)
+          .addScaledVector(this._tmpRight, barrelSide);
+        const isTracer = this.playerShotSeq % 2 === 0 || isAA || isHeavyTank;
+        this.fireProjectile(
+          this._tmpVec,
+          this._tmpDir,
+          isAA ? 340 : isHeavyTank ? 255 : 230,
+          'ally',
+          true,
+          false,
+          (isAA ? 17 : 18) * dmgMult * this.eqVehicle.gunDmgMult,
+          null,
+          {
+            visualKind: isAA ? 'flak' : isHeavyTank ? 'heavy_tracer' : isTracer ? 'fmj_tracer' : 'fmj',
+            gravity: isAA ? 1.0 : 2.2,
+            blastRadius: isAA ? 18 : 0,
+            proxRadius: isAA ? 14 : 0,
+            armorMult: isHeavyTank ? 1.3 : isAA ? 1.35 : 1.0,
+          }
+        );
+        this.spawnMuzzleFlash(this._tmpVec, isAA ? 1.15 : 0.95);
         events.firedGun = true;
+        events.weaponSound = isAA ? 'flak' : 'car';
       }
       if (!this.exploreMode && groundInput.fireSecondary && this.missileCooldown <= 0) {
-        this.missileCooldown = effectiveMissileCd * 0.85;
+        const isRocketTruck = this.eqVehicle.chassisStyle === 'rocket';
+        const isArtillery = this.eqVehicle.category === 'Artillery' && !isRocketTruck;
+        this.missileCooldown = effectiveMissileCd * (isRocketTruck ? 0.78 : 0.85);
         this._tmpDir.set(
           -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch),
-          Math.sin(groundInput.aimPitch) + 0.04,
+          Math.sin(groundInput.aimPitch) + (isArtillery ? 0.08 : 0.04),
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
-        this._tmpVec.set(this.carPos.x, this.carPos.y + 3.2, this.carPos.z).addScaledVector(this._tmpDir, 3.2);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 155, 'ally', true, true, 65 * dmgMult * this.eqVehicle.shellDmgMult, this.currentLockId);
+        this._tmpRight.crossVectors(this._tmpDir, this._worldUp).normalize();
+        const salvo = isRocketTruck ? 2 : 1;
+        for (let r = 0; r < salvo; r++) {
+          const offset = salvo > 1 ? (r === 0 ? -0.95 : 0.95) : 0;
+          this._tmpVec
+            .set(this.carPos.x, this.carPos.y + 3.25, this.carPos.z)
+            .addScaledVector(this._tmpDir, 3.4)
+            .addScaledVector(this._tmpRight, offset);
+          this.fireProjectile(
+            this._tmpVec,
+            this._tmpDir,
+            isRocketTruck ? 175 : 160,
+            'ally',
+            true,
+            true,
+            (isArtillery ? 84 : isRocketTruck ? 58 : 65) * dmgMult * this.eqVehicle.shellDmgMult,
+            this.currentLockId,
+            {
+              visualKind: isRocketTruck || this.currentLockId !== null ? 'missile' : 'shell',
+              gravity: isRocketTruck || this.currentLockId !== null ? 0 : isArtillery ? 11.5 : 5.5,
+              blastRadius: isArtillery ? 44 : 34,
+            }
+          );
+        }
         events.firedMissile = true;
-        events.shakeImpulse = Math.max(events.shakeImpulse, 0.35);
+        events.shakeImpulse = Math.max(events.shakeImpulse, isArtillery ? 0.48 : 0.35);
       }
     } else if (active && this.mode === 'foot') {
       const moveSpd = this.isParachuting
@@ -3320,20 +3798,117 @@ export class CombatEngine {
       }
 
       if (!this.exploreMode && !this.isParachuting && groundInput.firePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
-        this.primaryCooldown = this.eqWeapon.fireInterval / rateMult;
+        const w = this.eqWeapon;
+        this.primaryCooldown = w.fireInterval / rateMult;
         this.ammo--;
-        const spreadX = (Math.random() - 0.5) * this.eqWeapon.spread;
-        const spreadY = (Math.random() - 0.5) * this.eqWeapon.spread;
-        this._tmpDir.set(
-          -Math.sin(groundInput.aimYaw + spreadX) * Math.cos(groundInput.aimPitch + spreadY),
-          Math.sin(groundInput.aimPitch + spreadY),
-          -Math.cos(groundInput.aimYaw + spreadX) * Math.cos(groundInput.aimPitch + spreadY)
-        ).normalize();
-        this._tmpVec.set(this.footPos.x, this.footPos.y + 1.62, this.footPos.z).addScaledVector(this._tmpDir, 1.1);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 260, 'ally', true, false, this.eqWeapon.damage * dmgMult);
+        this.playerShotSeq++;
+
+        // Aim basis for authentic cone spread (horizontal + vertical)
+        const baseForwardX = -Math.sin(groundInput.aimYaw) * Math.cos(groundInput.aimPitch);
+        const baseForwardY = Math.sin(groundInput.aimPitch);
+        const baseForwardZ = -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch);
+        this._tmpDir.set(baseForwardX, baseForwardY, baseForwardZ).normalize();
+        this._tmpRight.crossVectors(this._tmpDir, this._worldUp);
+        if (this._tmpRight.lengthSq() < 0.001) this._tmpRight.set(1, 0, 0);
+        else this._tmpRight.normalize();
+        this._tmpUp.crossVectors(this._tmpRight, this._tmpDir).normalize();
+        this._tmpVec.set(this.footPos.x, this.footPos.y + 1.62, this.footPos.z).addScaledVector(this._tmpDir, 1.15);
+
+        const isTracer = this.playerShotSeq % Math.max(1, w.tracerEvery) === 0;
+        const visualKind: ProjectileVisualKind =
+          w.projectileKind === 'pellet'
+            ? 'pellet'
+            : w.projectileKind === 'grenade'
+              ? 'grenade'
+              : w.projectileKind === 'rail_cyan'
+                ? 'rail_cyan'
+                : w.projectileKind === 'rail_gold'
+                  ? 'rail_gold'
+                  : w.projectileKind === 'heavy_ap'
+                    ? isTracer
+                      ? 'heavy_tracer'
+                      : 'heavy_ap'
+                    : isTracer
+                      ? 'fmj_tracer'
+                      : 'fmj';
+
+        const pelletCount = Math.max(1, w.pellets);
+        const perPelletDmg = (w.damage * dmgMult) / pelletCount;
+
+        for (let pIdx = 0; pIdx < pelletCount; pIdx++) {
+          let sx = 0;
+          let sy = 0;
+          if (pelletCount > 1) {
+            if (pIdx === 0) {
+              // One reliable center buckshot pellet with minimal jitter
+              sx = (Math.random() - 0.5) * w.spread * 0.22;
+              sy = (Math.random() - 0.5) * w.spread * 0.22;
+            } else {
+              // Evenly distributed circular buckshot cone + natural scatter
+              const ringFrac = (pIdx - 1) / (pelletCount - 1);
+              const ang = ringFrac * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+              const radius = w.spread * (0.48 + (pIdx % 2) * 0.42 + (Math.random() - 0.5) * 0.24);
+              sx = Math.cos(ang) * radius;
+              sy = Math.sin(ang) * radius;
+            }
+          } else {
+            sx = (Math.random() - 0.5) * w.spread;
+            sy = (Math.random() - 0.5) * w.spread;
+          }
+          this._tmpVec2
+            .set(baseForwardX, baseForwardY, baseForwardZ)
+            .addScaledVector(this._tmpRight, sx)
+            .addScaledVector(this._tmpUp, sy)
+            .normalize();
+          this.fireProjectile(
+            this._tmpVec,
+            this._tmpVec2,
+            w.muzzleSpeed * (pelletCount > 1 ? 0.94 + Math.random() * 0.12 : 1.0),
+            'ally',
+            true,
+            false,
+            perPelletDmg,
+            null,
+            {
+              visualKind,
+              gravity: w.gravity,
+              pierce: w.pierce,
+              blastRadius: w.blastRadius,
+              proxRadius: w.proxRadius,
+              armorMult: w.armorMult,
+              falloffStart: w.falloffStart,
+              falloffEnd: w.falloffEnd,
+              // Count 1 shot per trigger pull for fair accuracy tracking
+              countShot: pIdx === 0,
+            }
+          );
+        }
+
+        const flashColor =
+          w.projectileKind === 'rail_cyan'
+            ? 0x7dd3fc
+            : w.projectileKind === 'rail_gold'
+              ? 0xfde047
+              : 0xffcf70;
+        this.spawnMuzzleFlash(this._tmpVec, w.category === 'Shotgun' ? 1.35 : w.category === 'Launcher' ? 1.1 : 0.72, flashColor);
+
         events.firedGun = true;
-        events.fpsRecoilImpulse = Math.max(events.fpsRecoilImpulse, this.eqWeapon.recoil * 3.0);
-        events.shakeImpulse = Math.max(events.shakeImpulse, this.eqWeapon.recoil * 2.5);
+        events.weaponSound =
+          w.category === 'Shotgun'
+            ? 'shotgun'
+            : w.category === 'Marksman'
+              ? 'sniper'
+              : w.category === 'Launcher'
+                ? 'launcher'
+                : w.category === 'Rail'
+                  ? 'rail'
+                  : w.category === 'SMG'
+                    ? 'smg'
+                    : w.category === 'LMG'
+                      ? 'lmg'
+                      : 'rifle';
+        events.fpsRecoilImpulse = Math.max(events.fpsRecoilImpulse, w.recoil * 3.0);
+        events.shakeImpulse = Math.max(events.shakeImpulse, w.recoil * 2.5);
       }
       if (!this.exploreMode && groundInput.fireSecondary && this.missileCooldown <= 0) {
         this.missileCooldown = effectiveMissileCd;
@@ -3343,14 +3918,19 @@ export class CombatEngine {
           -Math.cos(groundInput.aimYaw) * Math.cos(groundInput.aimPitch)
         ).normalize();
         this._tmpVec.set(this.footPos.x, this.footPos.y + 1.65, this.footPos.z).addScaledVector(this._tmpDir, 1.5);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 145, 'ally', true, true, 82 * dmgMult, this.currentLockId);
+        this.fireProjectile(this._tmpVec, this._tmpDir, 150, 'ally', true, true, 82 * dmgMult, this.currentLockId, {
+          visualKind: 'missile',
+          blastRadius: 34,
+        });
         events.firedMissile = true;
         events.shakeImpulse = Math.max(events.shakeImpulse, 0.34);
       }
     } else if (active && this.mode === 'air' && !this.exploreMode) {
       if (airFirePrimary && this.primaryCooldown <= 0 && this.ammo > 0 && !this.reloading) {
-        this.primaryCooldown = 0.075 / rateMult;
+        const isGunship = this.eqPlane.visualId === 'a10_warthog' || this.eqPlane.visualId === 'ac130_spectre';
+        this.primaryCooldown = (isGunship ? 0.055 : 0.075) / rateMult;
         this.ammo--;
+        this.playerShotSeq++;
         this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat).normalize();
         if (this.currentLockId !== null) {
           const tgt = this.units.find((u) => u.id === this.currentLockId && u.alive);
@@ -3361,18 +3941,53 @@ export class CombatEngine {
             }
           }
         }
-        const wingX = this.ammo % 2 === 0 ? -2.2 : 2.2;
-        this._tmpVec.set(wingX, 0, -3.5).applyQuaternion(aircraftQuat).add(aircraftPos);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 380, 'ally', true, false, 24 * dmgMult * this.eqPlane.gunDmgMult);
+        const wingX = isGunship ? (this.ammo % 2 === 0 ? -0.45 : 0.45) : this.ammo % 2 === 0 ? -2.2 : 2.2;
+        this._tmpVec.set(wingX, isGunship ? -0.6 : 0, -3.5).applyQuaternion(aircraftQuat).add(aircraftPos);
+        const isTracer = this.playerShotSeq % 2 === 0 || isGunship;
+        this.fireProjectile(
+          this._tmpVec,
+          this._tmpDir,
+          isGunship ? 470 : 420,
+          'ally',
+          true,
+          false,
+          (isGunship ? 26 : 24) * dmgMult * this.eqPlane.gunDmgMult,
+          null,
+          {
+            visualKind: isGunship ? 'heavy_tracer' : isTracer ? 'heavy_tracer' : 'heavy_ap',
+            gravity: 0.6,
+            armorMult: isGunship ? 1.4 : 1.15,
+          }
+        );
         events.firedGun = true;
+        events.weaponSound = 'air';
       }
       if (airFireSecondary && this.missileCooldown <= 0) {
+        const isBomber = this.eqPlane.category === 'Bomber';
         this.missileCooldown = effectiveMissileCd;
         this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat).normalize();
-        this._tmpVec.set(0, -1.2, -3.8).applyQuaternion(aircraftQuat).add(aircraftPos);
-        this.fireProjectile(this._tmpVec, this._tmpDir, 220, 'ally', true, true, 88 * dmgMult * this.eqPlane.missileDmgMult, this.currentLockId);
+        const salvo = isBomber ? 2 : 1;
+        for (let m = 0; m < salvo; m++) {
+          const mx = salvo > 1 ? (m === 0 ? -2.4 : 2.4) : 0;
+          this._tmpVec.set(mx, -1.2, -3.8).applyQuaternion(aircraftQuat).add(aircraftPos);
+          this.fireProjectile(
+            this._tmpVec,
+            this._tmpDir,
+            isBomber ? 185 : 230,
+            'ally',
+            true,
+            true,
+            (isBomber ? 96 : 88) * dmgMult * this.eqPlane.missileDmgMult,
+            this.currentLockId,
+            {
+              visualKind: isBomber && this.currentLockId === null ? 'shell' : 'missile',
+              gravity: isBomber && this.currentLockId === null ? 9.5 : 0,
+              blastRadius: isBomber ? 48 : 34,
+            }
+          );
+        }
         events.firedMissile = true;
-        events.shakeImpulse = Math.max(events.shakeImpulse, 0.28);
+        events.shakeImpulse = Math.max(events.shakeImpulse, isBomber ? 0.36 : 0.28);
       }
     }
 
@@ -3737,28 +4352,53 @@ export class CombatEngine {
       const prevX = p.position.x;
       const prevY = p.position.y;
       const prevZ = p.position.z;
+      if (p.gravity > 0) {
+        p.velocity.y -= p.gravity * clampedDt;
+      }
       p.position.addScaledVector(p.velocity, clampedDt);
       p.mesh.position.copy(p.position);
       this._tmpVec.copy(p.position).add(p.velocity);
       p.mesh.lookAt(this._tmpVec);
 
-      let remove = p.life <= 0 || p.position.y < Math.max(WATER_LEVEL, getSurfaceHeight(p.position.x, p.position.z));
+      // Subtle trailing exhaust smoke behind flying missiles, grenades & shells
+      if (p.isMissile || p.visualKind === 'grenade' || p.visualKind === 'shell') {
+        p.trailTimer -= clampedDt;
+        if (p.trailTimer <= 0 && p.position.distanceTo(playerPos) < 480) {
+          p.trailTimer = p.isMissile ? 0.045 : 0.075;
+          this.spawnSmokePuff(
+            p.position,
+            p.isMissile ? 0.72 : 0.42,
+            p.isMissile ? 0xe2e8f0 : 0x94a3b8
+          );
+        }
+      }
+
+      const groundYAtProj = Math.max(WATER_LEVEL, getSurfaceHeight(p.position.x, p.position.z));
+      let remove = p.life <= 0 || p.position.y < groundYAtProj;
       let blastTriggered = false;
+      const isExplosive = p.isMissile || p.blastRadius > 0;
+
+      // Ground splash spark for regular bullets hitting dirt/water
+      if (remove && p.position.y < groundYAtProj && !isExplosive && p.fromPlayer && p.position.distanceTo(playerPos) < 280) {
+        this._tmpVec3.set(p.position.x, groundYAtProj + 0.15, p.position.z);
+        this.spawnImpactSpark(this._tmpVec3, p.visualKind === 'pellet' ? 0.35 : 0.55, 0xfde047);
+      }
 
       // Check solid building/bunker/mountain cover impact
       if (!remove) {
         const coverHit = sweepSphereVsWorld(prevX, prevY, prevZ, p.position.x, p.position.y, p.position.z, 0.5, this.exploreMode);
         if (coverHit.hit) {
           remove = true;
-          if (p.isMissile) {
+          this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
+          if (isExplosive) {
             blastTriggered = true;
-            this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
-            this.spawnExplosion(this._tmpVec3, 0.95);
+            const bRad = p.blastRadius > 0 ? p.blastRadius : 34;
+            this.spawnExplosion(this._tmpVec3, Math.max(0.55, bRad / 36));
             events.explosion = true;
             this.applyBlastDamage(
               this._tmpVec3,
-              34,
-              Math.max(55, p.damage * 0.85),
+              bRad,
+              Math.max(38, p.damage * 0.9),
               p.faction,
               Boolean(p.fromPlayer),
               playerPos,
@@ -3768,28 +4408,96 @@ export class CombatEngine {
               active
             );
           } else if (p.fromPlayer && p.position.distanceTo(playerPos) < 420) {
-            this._tmpVec3.set(coverHit.hx, coverHit.hy, coverHit.hz);
-            this.spawnExplosion(this._tmpVec3, 0.28);
+            this.spawnImpactSpark(this._tmpVec3, p.visualKind === 'rail_gold' ? 0.95 : p.visualKind === 'rail_cyan' ? 0.72 : 0.5, p.visualKind === 'rail_cyan' ? 0x38bdf8 : 0xfde047);
           }
         }
       }
 
-      // Check hits on AI units
+      // Check swept segment hits on AI units (so hyper-velocity .50 BMG / Rail slugs never tunnel!)
       if (!remove) {
+        const segX = p.position.x - prevX;
+        const segY = p.position.y - prevY;
+        const segZ = p.position.z - prevZ;
+        const segLenSq = segX * segX + segY * segY + segZ * segZ;
+
         for (let j = 0; j < this.units.length; j++) {
           const u = this.units[j];
           if (!u.alive || u.faction === p.faction) continue;
-          const hitRad = u.kind === 'jet' ? (p.isMissile ? 19 : 13) : u.kind === 'car' ? (p.isMissile ? 12 : 7.5) : p.isMissile ? 9 : 4.2;
-          if (p.position.distanceTo(u.position) < hitRad) {
-            u.hp -= p.damage;
+          if (p.hitIds && p.hitIds.includes(u.id)) continue;
+
+          // Closest point on projectile travel segment [prev -> current] to unit center
+          let t = 1;
+          if (segLenSq > 0.0001) {
+            t =
+              ((u.position.x - prevX) * segX +
+                (u.position.y - prevY) * segY +
+                (u.position.z - prevZ) * segZ) /
+              segLenSq;
+            if (t < 0) t = 0;
+            else if (t > 1) t = 1;
+          }
+          const cx = prevX + segX * t;
+          const cy = prevY + segY * t;
+          const cz = prevZ + segZ * t;
+          const distToUnit = Math.hypot(cx - u.position.x, cy - u.position.y, cz - u.position.z);
+
+          // Proximity airburst fuse (XM25 grenade & AA flak)
+          if (p.proxRadius > 0 && distToUnit < p.proxRadius) {
             remove = true;
+            blastTriggered = true;
+            this._tmpVec3.set(cx, cy, cz);
+            const bRad = Math.max(16, p.blastRadius);
+            this.spawnExplosion(this._tmpVec3, Math.max(0.55, bRad / 32));
+            events.explosion = true;
+            this.applyBlastDamage(
+              this._tmpVec3,
+              bRad,
+              Math.max(24, p.damage * 0.95),
+              p.faction,
+              Boolean(p.fromPlayer),
+              playerPos,
+              aircraftQuat,
+              events,
+              undefined,
+              active
+            );
+            break;
+          }
+
+          const hitRad = u.kind === 'jet' ? (p.isMissile ? 19 : 13) : u.kind === 'car' ? (p.isMissile ? 12 : 7.5) : p.isMissile ? 9 : 4.2;
+          if (distToUnit < hitRad) {
+            // Realistic distance falloff (shotgun scatter strong close, softens at range)
+            let dmgMultDist = 1.0;
+            if (p.falloffEnd > p.falloffStart) {
+              const travel = p.position.distanceTo(p.origin);
+              if (travel > p.falloffStart) {
+                const frac = Math.min(1, (travel - p.falloffStart) / (p.falloffEnd - p.falloffStart));
+                dmgMultDist = 1.0 - frac * 0.68;
+              }
+            }
+            const armorFactor = u.kind === 'soldier' ? 1.0 : p.armorMult;
+            const dealtDmg = p.damage * dmgMultDist * armorFactor;
+            u.hp -= dealtDmg;
+
             if (p.fromPlayer) {
               this.hitMarkerTimer = 0.22;
               this.shotsHit++;
               events.hitConfirmed = true;
+              this._tmpVec3.set(cx, cy, cz);
+              const spColor =
+                p.visualKind === 'rail_cyan'
+                  ? 0x38bdf8
+                  : p.visualKind === 'rail_gold'
+                    ? 0xfde047
+                    : 0xffa838;
+              this.spawnImpactSpark(this._tmpVec3, p.visualKind === 'pellet' ? 0.38 : 0.68, spColor);
               if (u.hp > 0) {
-                const isCrit = p.isMissile || u.hp < u.maxHp * 0.4;
-                this.hitCallout = isCrit ? 'CRITICAL HIT · MODULE DAMAGED' : 'HIT · ARMOR PENETRATED';
+                const isCrit = p.isMissile || p.pierceLeft > 0 || u.hp < u.maxHp * 0.4;
+                this.hitCallout = isCrit
+                  ? p.pierceLeft > 0
+                    ? 'ARMOR PIERCED · THROUGH-SHOT'
+                    : 'CRITICAL HIT · MODULE DAMAGED'
+                  : 'HIT · ARMOR PENETRATED';
                 this.hitCalloutTimer = 1.4;
               }
             }
@@ -3812,14 +4520,15 @@ export class CombatEngine {
                   active
                 );
               }
-            } else if (p.isMissile) {
+            } else if (isExplosive) {
               blastTriggered = true;
-              this.spawnExplosion(p.position, 0.9);
+              const bRad = p.blastRadius > 0 ? p.blastRadius : 30;
+              this.spawnExplosion(p.position, Math.max(0.5, bRad / 32));
               events.explosion = true;
               this.applyBlastDamage(
                 p.position,
-                30,
-                Math.max(48, p.damage * 0.65),
+                bRad,
+                Math.max(24, p.damage * 0.7),
                 p.faction,
                 Boolean(p.fromPlayer),
                 playerPos,
@@ -3829,6 +4538,14 @@ export class CombatEngine {
                 active
               );
             }
+
+            if (!isExplosive && p.pierceLeft > 0 && p.hitIds) {
+              p.pierceLeft--;
+              p.hitIds.push(u.id);
+              // Keep flying straight through to pierce the next enemy in line!
+              continue;
+            }
+            remove = true;
             break;
           }
         }
@@ -3859,13 +4576,14 @@ export class CombatEngine {
       }
 
       if (remove) {
-        if (p.isMissile && !blastTriggered) {
-          this.spawnExplosion(p.position, 1.1);
+        if (isExplosive && !blastTriggered && (p.isMissile || p.life > 0 || p.position.y <= groundYAtProj)) {
+          const bRad = p.blastRadius > 0 ? p.blastRadius : 34;
+          this.spawnExplosion(p.position, Math.max(0.55, bRad / 32));
           events.explosion = true;
           this.applyBlastDamage(
             p.position,
-            34,
-            Math.max(55, p.damage * 0.85),
+            bRad,
+            Math.max(28, p.damage * 0.85),
             p.faction,
             Boolean(p.fromPlayer),
             playerPos,
@@ -3987,11 +4705,29 @@ export class CombatEngine {
         this.explosions.splice(i, 1);
         continue;
       }
-      const s = fx.scaleBase * (1 + t * 18);
-      fx.flash.scale.setScalar(s * 0.65);
-      (fx.flash.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.95;
-      fx.ring.scale.setScalar(s * 1.15);
-      (fx.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.72;
+      if (fx.kind === 'smoke') {
+        fx.flash.scale.setScalar(fx.scaleBase * (1 + t * 2.8));
+        (fx.flash.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.42;
+      } else if (fx.kind === 'muzzle') {
+        const s = fx.scaleBase * (0.7 + (1 - t) * 1.4);
+        fx.flash.scale.setScalar(s);
+        fx.flash.rotation.z = t * 5;
+        (fx.flash.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.92;
+        fx.ring.scale.setScalar(s * 0.85);
+        (fx.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.48;
+      } else if (fx.kind === 'spark') {
+        const s = fx.scaleBase * (1 + t * 3.8);
+        fx.flash.scale.setScalar(s);
+        (fx.flash.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.95;
+        fx.ring.scale.setScalar(s * 1.35);
+        (fx.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.65;
+      } else {
+        const s = fx.scaleBase * (1 + t * 18);
+        fx.flash.scale.setScalar(s * 0.65);
+        (fx.flash.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.95;
+        fx.ring.scale.setScalar(s * 1.15);
+        (fx.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.72;
+      }
     }
 
     // 5. 16-Base Conquest Loop (1 Allied HQ vs 15 Progressive Enemy Bases — Permanent Capture!)
@@ -4660,6 +5396,38 @@ export class CombatEngine {
     this.tracerGeo.dispose();
     this.bulletGeo.dispose();
     this.missileGeo.dispose();
+    this.bulletOgiveGeo.dispose();
+    this.heavyOgiveGeo.dispose();
+    this.tracerTailGeo.dispose();
+    this.heavyTailGeo.dispose();
+    this.pelletGeo.dispose();
+    this.pelletTailGeo.dispose();
+    this.railCoreGeo.dispose();
+    this.railSleeveGeo.dispose();
+    this.grenadeBodyGeo.dispose();
+    this.grenadeTipGeo.dispose();
+    this.finGeo.dispose();
+    this.missileBodyGeo.dispose();
+    this.missileNoseGeo.dispose();
+    this.missileFinGeo.dispose();
+    this.missilePlumeGeo.dispose();
+    this.sparkCoreGeo.dispose();
+    this.smokePuffGeo.dispose();
+    this.copperJacketMat.dispose();
+    this.brassApMat.dispose();
+    this.leadPelletMat.dispose();
+    this.grenadeBodyMat.dispose();
+    this.grenadeTipMat.dispose();
+    this.missileBodyMat.dispose();
+    this.missileNoseMat.dispose();
+    this.tracerHotMat.dispose();
+    this.tracerAmberMat.dispose();
+    this.tracerPelletMat.dispose();
+    this.railCyanCoreMat.dispose();
+    this.railCyanGlowMat.dispose();
+    this.railGoldCoreMat.dispose();
+    this.railGoldGlowMat.dispose();
+    this.missilePlumeMat.dispose();
     this.allyTracerMat.dispose();
     this.enemyTracerMat.dispose();
     this.missileMat.dispose();

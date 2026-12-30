@@ -220,10 +220,126 @@ export class FlightAudioEngine {
     this.playBeep(190, 0.08, 0.14, 'square');
   }
 
-  public playGunShot(mode: 'air' | 'car' | 'foot'): void {
+  public playGunShot(mode: 'air' | 'car' | 'foot', weaponSound?: string): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
-    const freq = mode === 'air' ? 145 : mode === 'car' ? 110 : 210;
-    this.playBeep(freq + Math.random() * 25, 0.055, mode === 'foot' ? 0.14 : 0.18, 'sawtooth');
+    const now = this.ctx.currentTime;
+    const out = this.sfxBusGain || this.masterGain;
+
+    // Noise burst helper for crisp realistic gunpowder crack
+    const fireNoise = (freq: number, q: number, dur: number, vol: number, type: BiquadFilterType = 'bandpass') => {
+      if (!this.ctx || !this.noiseBuf) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = type;
+      flt.frequency.setValueAtTime(freq, now);
+      flt.Q.value = q;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(out);
+      src.start(now, Math.random() * 0.8, dur + 0.02);
+    };
+
+    const s = weaponSound || mode;
+    if (s === 'shotgun') {
+      // Heavy chesty buckshot boom + crisp scatter hiss
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+      g.gain.setValueAtTime(0.42, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.2);
+      fireNoise(1200, 0.7, 0.22, 0.38, 'lowpass');
+      fireNoise(3200, 1.2, 0.07, 0.22, 'highpass');
+      return;
+    }
+    if (s === 'sniper') {
+      // Thunderous .50 BMG rifle crack + supersonic whip
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+      g.gain.setValueAtTime(0.36, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.28);
+      fireNoise(1650, 0.9, 0.28, 0.36, 'lowpass');
+      fireNoise(4200, 1.8, 0.09, 0.26, 'bandpass');
+      return;
+    }
+    if (s === 'launcher') {
+      // Hollow airburst grenade *THOOMP*
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(185, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.18);
+      g.gain.setValueAtTime(0.45, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.22);
+      fireNoise(520, 1.1, 0.12, 0.24, 'bandpass');
+      return;
+    }
+    if (s === 'rail') {
+      // Magnetic railgun hyper-crack + high electric discharge
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.18);
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.22);
+      fireNoise(3600, 2.2, 0.16, 0.25, 'bandpass');
+      return;
+    }
+    if (s === 'smg') {
+      fireNoise(2100 + Math.random() * 400, 1.4, 0.055, 0.18, 'bandpass');
+      this.playBeep(260 + Math.random() * 35, 0.035, 0.11, 'square');
+      return;
+    }
+    if (s === 'lmg') {
+      fireNoise(1500 + Math.random() * 250, 1.0, 0.085, 0.24, 'bandpass');
+      this.playBeep(175 + Math.random() * 20, 0.05, 0.16, 'sawtooth');
+      return;
+    }
+    if (s === 'flak') {
+      fireNoise(900, 0.9, 0.1, 0.26, 'bandpass');
+      this.playBeep(125 + Math.random() * 20, 0.06, 0.2, 'sawtooth');
+      return;
+    }
+    if (mode === 'air') {
+      // Rapid 20/30mm aircraft autocannon punch
+      fireNoise(1150 + Math.random() * 200, 1.0, 0.065, 0.22, 'lowpass');
+      this.playBeep(135 + Math.random() * 22, 0.048, 0.16, 'sawtooth');
+      return;
+    }
+    if (mode === 'car') {
+      // Heavy vehicle coaxial cannon
+      fireNoise(980 + Math.random() * 160, 0.9, 0.095, 0.25, 'lowpass');
+      this.playBeep(108 + Math.random() * 18, 0.06, 0.18, 'sawtooth');
+      return;
+    }
+    // Crisp tactical rifle snap
+    fireNoise(1950 + Math.random() * 260, 1.2, 0.075, 0.22, 'bandpass');
+    this.playBeep(205 + Math.random() * 25, 0.048, 0.13, 'sawtooth');
   }
 
   public playMissileLaunch(): void {
