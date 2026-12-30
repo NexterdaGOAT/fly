@@ -138,7 +138,7 @@ export function MobileControls({
         {!commercialMode && (
           <div
             className="flex items-center gap-0.5 rounded-xl border border-white/15 p-0.5"
-            style={{ background: 'rgba(10, 18, 28, 0.76)' }}
+            style={{ background: 'rgba(10, 18, 28, 0.78)' }}
           >
             {(
               [
@@ -154,11 +154,11 @@ export function MobileControls({
                   key={item.id}
                   type="button"
                   onPointerDown={tapStop(() => onModeSwitch(item.id))}
-                  className={`flex items-center gap-1 px-2 max-[400px]:px-1.5 min-h-[38px] rounded-lg text-[11px] max-[400px]:text-[10px] font-semibold cursor-pointer touch-none whitespace-nowrap ${
+                  className={`flex items-center gap-1 px-2 max-[420px]:px-1.5 min-h-[36px] max-[420px]:min-h-[34px] rounded-lg text-[11px] max-[420px]:text-[10px] font-semibold cursor-pointer touch-none whitespace-nowrap ${
                     active ? 'bg-sky-500 text-slate-950' : 'text-slate-200 active:bg-white/10'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 max-[400px]:w-3 max-[400px]:h-3 shrink-0" />
+                  <Icon className="w-3.5 h-3.5 max-[420px]:w-3 max-[420px]:h-3 shrink-0" />
                   {item.label}
                 </button>
               );
@@ -189,12 +189,12 @@ export function MobileControls({
             e.stopPropagation();
             resetStick();
           }}
-          className="relative w-24 h-24 sm:w-28 sm:h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full border-2 border-white/25 touch-none flex items-center justify-center"
+          className="relative w-[84px] h-[84px] min-[421px]:w-24 min-[421px]:h-24 sm:w-28 sm:h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full border-2 border-white/25 touch-none flex items-center justify-center"
           style={{ background: 'rgba(10, 18, 28, 0.44)' }}
         >
-          <div className="absolute w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-white/15" />
+          <div className="absolute w-8 h-8 min-[421px]:w-9 min-[421px]:h-9 sm:w-10 sm:h-10 rounded-full border border-white/15" />
           <div
-            className="w-10 h-10 sm:w-12 sm:h-12 [@media(max-height:520px)]:w-10 [@media(max-height:520px)]:h-10 rounded-full border-2 border-sky-300 shadow-lg"
+            className="w-9 h-9 min-[421px]:w-10 min-[421px]:h-10 sm:w-12 sm:h-12 [@media(max-height:520px)]:w-10 [@media(max-height:520px)]:h-10 rounded-full border-2 border-sky-300 shadow-lg"
             style={{
               background: 'rgba(56, 189, 248, 0.48)',
               transform: `translate(${knob.x}px, ${knob.y}px)`,
@@ -204,9 +204,9 @@ export function MobileControls({
       </div>
 
       {/* Right Touch Action Cluster */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
+      <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 touch-none max-w-[calc(100vw-114px)] [@media(max-height:520px)]:max-w-none">
         {/* Top Row: Throttle / Boost / Jump / ADS / Reload / Camera */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-1.5">
           {mode === 'air' ? (
             <>
               {!exploreMode && !commercialMode && onDeployFlares && (
@@ -324,12 +324,12 @@ export function MobileControls({
 
         {/* Bottom Row: Heal + Secondary (Missile/Shell/RPG) + Primary FIRE */}
         {!exploreMode && !commercialMode && (
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 min-[421px]:gap-1.5 sm:gap-2">
             {onUseBandage && (
               <button
                 type="button"
                 onPointerDown={tapStop(onUseBandage)}
-                className={`w-11 h-11 sm:w-12 sm:h-12 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-full border-2 flex flex-col items-center justify-center font-mono-num text-[10px] font-bold touch-none active:scale-95 ${
+                className={`w-10 h-10 min-[421px]:w-11 min-[421px]:h-11 sm:w-12 sm:h-12 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-full border-2 flex flex-col items-center justify-center font-mono-num text-[10px] font-bold touch-none active:scale-95 ${
                   canHeal
                     ? 'border-emerald-400 text-emerald-100 bg-emerald-600/50'
                     : 'border-white/20 text-slate-300 opacity-65 bg-slate-900/55'
@@ -344,21 +344,21 @@ export function MobileControls({
             <button
               type="button"
               {...holdButtonProps('fireSecondary')}
-              className={`w-12 h-12 sm:w-14 sm:h-14 [@media(max-height:520px)]:w-12 [@media(max-height:520px)]:h-12 rounded-full border-2 flex flex-col items-center justify-center font-display font-bold text-[10px] touch-none active:scale-95 ${
+              className={`w-11 h-11 min-[421px]:w-12 min-[421px]:h-12 sm:w-14 sm:h-14 [@media(max-height:520px)]:w-12 [@media(max-height:520px)]:h-12 rounded-full border-2 flex flex-col items-center justify-center font-display font-bold text-[9px] min-[421px]:text-[10px] touch-none active:scale-95 ${
                 missileReady
                   ? 'border-amber-300 text-amber-100 active:bg-amber-400/45'
                   : 'border-white/20 text-slate-400 opacity-65'
               }`}
               style={{ background: missileReady ? 'rgba(180, 83, 9, 0.6)' : 'rgba(10, 18, 28, 0.6)' }}
             >
-              <Rocket className="w-4 h-4 mb-0.5" />
+              <Rocket className="w-3.5 h-3.5 min-[421px]:w-4 min-[421px]:h-4 mb-0.5" />
               {mode === 'air' ? 'MSL' : mode === 'car' ? 'SHL' : 'RPG'}
             </button>
 
             <button
               type="button"
               {...holdButtonProps('firePrimary')}
-              className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] [@media(max-height:520px)]:w-16 [@media(max-height:520px)]:h-16 rounded-full border-2 border-sky-300 text-white flex flex-col items-center justify-center font-display font-bold text-[11px] sm:text-xs shadow-xl active:scale-95 active:bg-sky-400/60 touch-none"
+              className="w-[62px] h-[62px] min-[421px]:w-[68px] min-[421px]:h-[68px] sm:w-[78px] sm:h-[78px] [@media(max-height:520px)]:w-16 [@media(max-height:520px)]:h-16 rounded-full border-2 border-sky-300 text-white flex flex-col items-center justify-center font-display font-bold text-[10px] min-[421px]:text-[11px] sm:text-xs shadow-xl active:scale-95 active:bg-sky-400/60 touch-none"
               style={{ background: 'rgba(14, 165, 233, 0.54)' }}
             >
               <Crosshair className="w-5 h-5 sm:w-6 sm:h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5 mb-0.5" />

@@ -430,7 +430,7 @@ export function WorldMapModal({
         ) : (
           <div className="flex flex-col flex-1 overflow-hidden p-4 gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-white/15 bg-white/5">
+              <div className="flex items-center gap-2 flex-1 min-w-0 sm:min-w-[200px] px-3 py-1.5 rounded-lg border border-white/15 bg-white/5">
                 <Search className="w-3.5 h-3.5 text-slate-400" />
                 <input
                   type="text"

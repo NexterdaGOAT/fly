@@ -19,7 +19,7 @@ export const FirstSortieGuide: React.FC<FirstSortieGuideProps> = ({
 
   return (
     <div
-      className="pointer-events-auto absolute top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-20 left-1/2 -translate-x-1/2 z-30 w-[340px] max-w-[92vw] rounded-xl border border-sky-400/50 px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-xl"
+      className="pointer-events-auto absolute top-[calc(max(10px,env(safe-area-inset-top))+106px)] sm:top-20 max-sm:left-[max(10px,env(safe-area-inset-left))] max-sm:translate-x-0 max-sm:w-[calc(100vw-110px)] sm:left-1/2 sm:-translate-x-1/2 sm:w-[340px] max-w-[92vw] z-30 rounded-xl border border-sky-400/50 px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-xl"
       style={{ backgroundColor: 'rgba(10, 18, 30, 0.92)' }}
     >
       <div className="flex items-start justify-between gap-2">

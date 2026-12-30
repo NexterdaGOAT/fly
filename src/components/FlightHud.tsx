@@ -193,7 +193,7 @@ export function FlightHud({
         <div
           className={`fixed left-1/2 -translate-x-1/2 pointer-events-none max-w-[92vw] ${
             isTouch
-              ? 'bottom-[calc(max(14px,env(safe-area-inset-bottom))+212px)] [@media(max-height:520px)]:bottom-[calc(max(14px,env(safe-area-inset-bottom))+46px)]'
+              ? 'bottom-[calc(max(14px,env(safe-area-inset-bottom))+214px)] [@media(max-height:520px)]:bottom-[calc(max(12px,env(safe-area-inset-bottom))+48px)]'
               : 'bottom-28 sm:bottom-32'
           }`}
         >
@@ -208,9 +208,9 @@ export function FlightHud({
       {/* Tactical Radio Comms Caption */}
       {radioMessage && (
         <div
-          className={`fixed pointer-events-none max-w-[calc(100vw-24px)] sm:max-w-xs ${
+          className={`fixed pointer-events-none max-w-[calc(100vw-20px)] sm:max-w-xs ${
             isTouch
-              ? 'left-2.5 bottom-[calc(max(14px,env(safe-area-inset-bottom))+244px)] [@media(max-height:520px)]:bottom-auto [@media(max-height:520px)]:top-[calc(max(10px,env(safe-area-inset-top))+92px)] [@media(max-height:520px)]:max-w-[240px]'
+              ? 'left-2.5 bottom-[calc(max(14px,env(safe-area-inset-bottom))+256px)] [@media(max-height:520px)]:bottom-auto [@media(max-height:520px)]:top-[calc(max(10px,env(safe-area-inset-top))+102px)] [@media(max-height:520px)]:max-w-[220px]'
               : 'left-3 sm:left-5 bottom-36 sm:bottom-40 max-w-[290px]'
           }`}
         >
@@ -353,12 +353,10 @@ export function FlightHud({
 
       {/* Top-Center Nation Battle Score / Commercial 3-Airport Route + Compass */}
       <div
-        className={`absolute flex flex-col gap-1 max-w-[calc(100vw-20px)] ${
-          isTouch && commercial
-            ? 'max-sm:left-2.5 max-sm:right-[98px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
-            : isTouch
-              ? 'max-sm:left-2.5 max-sm:right-[96px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
-              : 'left-1/2 -translate-x-1/2 items-center top-[max(10px,env(safe-area-inset-top))]'
+        className={`absolute flex flex-col gap-1 ${
+          isTouch
+            ? 'left-[max(10px,env(safe-area-inset-left))] right-[max(102px,calc(env(safe-area-inset-right)+92px))] top-[calc(max(10px,env(safe-area-inset-top))+46px)] items-start sm:items-center [@media(min-height:521px)]:sm:left-1/2 [@media(min-height:521px)]:sm:right-auto [@media(min-height:521px)]:sm:-translate-x-1/2 [@media(min-height:521px)]:sm:top-[max(10px,env(safe-area-inset-top))] [@media(min-height:521px)]:sm:max-w-[calc(100vw-260px)]'
+            : 'left-1/2 -translate-x-1/2 items-center top-[max(10px,env(safe-area-inset-top))] max-w-[calc(100vw-20px)]'
         }`}
       >
         {/* Allies vs Enemy Nation Tickets, Commercial Continent Airport Circuit, or Explore Mode header */}
@@ -531,7 +529,7 @@ export function FlightHud({
         <div
           className={`relative h-5 sm:h-7 overflow-hidden rounded border border-white/10 ${
             isTouch
-              ? 'max-sm:w-full sm:w-[min(360px,54vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
+              ? 'w-full max-w-[360px] [@media(max-height:520px)]:max-w-[300px]'
               : 'w-[min(360px,76vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
           }`}
           style={{ background: 'rgba(10, 18, 28, 0.68)' }}
@@ -669,15 +667,15 @@ export function FlightHud({
 
       {/* Live Battle Event / Stall Toasts & Active Military Base Capture Bar */}
       <div
-        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[90vw] ${
+        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 ${
           isTouch
-            ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+96px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+64px)] [@media(max-height:520px)]:top-[calc(max(10px,env(safe-area-inset-top))+58px)]'
-            : 'top-24'
+            ? 'top-[calc(max(10px,env(safe-area-inset-top))+102px)] [@media(min-height:521px)]:sm:top-[calc(max(10px,env(safe-area-inset-top))+68px)] max-w-[calc(100vw-180px)] sm:max-w-[320px] max-sm:left-[max(10px,env(safe-area-inset-left))] max-sm:right-[max(96px,calc(env(safe-area-inset-right)+86px))] max-sm:translate-x-0 max-sm:max-w-none max-sm:items-start'
+            : 'top-24 max-w-[90vw]'
         }`}
       >
         {!c.exploreMode && c.activeBase && (
           <div
-            className="w-56 sm:w-72 max-w-[84vw] rounded-lg border border-white/20 px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-xl"
+            className="w-full max-w-[260px] sm:w-72 sm:max-w-[84vw] rounded-lg border border-white/20 px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-xl"
             style={{ background: 'rgba(10, 18, 28, 0.88)' }}
           >
             <div className="flex items-center justify-between text-[11px] font-medium gap-2">
@@ -816,9 +814,9 @@ export function FlightHud({
       {/* Explore Mode Activities Card OR Compact Active Contract Tracker (top-left beneath nav bar) */}
       {c.exploreMode && !commercial ? (
         <div
-          className={`pointer-events-auto absolute rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-44 sm:w-56 shadow-lg ${
+          className={`pointer-events-auto absolute rounded-lg border border-emerald-400/35 px-2.5 sm:px-3 py-2 text-[11px] w-44 max-w-[calc(100vw-112px)] sm:w-56 shadow-lg ${
             isTouch
-              ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+106px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)]'
+              ? 'top-[calc(max(10px,env(safe-area-inset-top))+104px)] [@media(min-height:521px)]:sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)]'
               : 'top-14 sm:top-12'
           }`}
           style={{
@@ -892,10 +890,10 @@ export function FlightHud({
       {/* Top-Right Tactical Battlefield Radar Map */}
       {mapVisible && (
         <div
-          className="absolute w-20 h-20 [@media(max-height:520px)]:w-20 [@media(max-height:520px)]:h-20 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-lg border border-white/15 overflow-hidden p-1 sm:p-1.5"
+          className="absolute w-[76px] h-[76px] [@media(max-height:520px)]:w-[74px] [@media(max-height:520px)]:h-[74px] sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-lg border border-white/15 overflow-hidden p-1 sm:p-1.5"
           style={{
             background: 'rgba(10, 18, 28, 0.8)',
-            top: isTouch ? 'max(52px, calc(env(safe-area-inset-top) + 42px))' : 'max(10px, env(safe-area-inset-top))',
+            top: isTouch ? 'calc(max(10px, env(safe-area-inset-top)) + 44px)' : 'max(10px, env(safe-area-inset-top))',
             right: 'max(10px, env(safe-area-inset-right))',
           }}
         >
@@ -1203,7 +1201,7 @@ export function FlightHud({
       {/* Touch-only Compact Bottom-Center Telemetry Pill (keeps iPhone 17 landscape & portrait 100% clear of thumbsticks) */}
       {isTouch ? (
         <div
-          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(12px,env(safe-area-inset-bottom))] bottom-[calc(max(14px,env(safe-area-inset-bottom))+156px)] max-w-[calc(100vw-20px)] rounded-xl border border-white/15 px-2.5 sm:px-3 py-1 sm:py-1.5 flex flex-wrap justify-center items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg"
+          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(12px,env(safe-area-inset-bottom))] [@media(max-height:520px)]:max-w-[calc(100vw-308px)] [@media(max-height:520px)]:flex-nowrap [@media(max-height:520px)]:overflow-x-auto bottom-[calc(max(14px,env(safe-area-inset-bottom))+168px)] max-w-[calc(100vw-20px)] rounded-xl border border-white/15 px-2.5 sm:px-3 py-1 sm:py-1.5 flex flex-wrap justify-center items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg"
           style={{ background: 'rgba(10, 18, 28, 0.82)' }}
         >
           <span className="font-semibold text-white">

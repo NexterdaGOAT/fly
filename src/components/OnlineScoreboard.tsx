@@ -50,7 +50,7 @@ export function OnlineScoreboard({
       {/* Live Match Feed (always subtle top-left under header when events happen) */}
       {feed.length > 0 && (
         <div
-          className="pointer-events-none fixed left-2.5 sm:left-3 top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-24 z-30 flex flex-col gap-1 sm:gap-1.5 max-w-[calc(100vw-110px)] sm:max-w-[290px]"
+          className="pointer-events-none fixed left-2.5 sm:left-3 top-[calc(max(10px,env(safe-area-inset-top))+150px)] sm:top-24 z-30 flex flex-col gap-1 sm:gap-1.5 max-w-[210px] sm:max-w-[290px]"
         >
           {feed.slice(-4).map((item) => (
             <div

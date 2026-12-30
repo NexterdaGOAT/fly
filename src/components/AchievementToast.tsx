@@ -43,12 +43,12 @@ export function AchievementToast({ item }: AchievementToastProps) {
 
   return (
     <div
-      className="fixed left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 top-[calc(max(10px,env(safe-area-inset-top))+96px)] sm:top-auto sm:bottom-20 z-50 pointer-events-none w-[calc(100vw-24px)] max-w-[300px] sm:max-w-xs"
+      className="fixed left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 top-[calc(max(10px,env(safe-area-inset-top))+148px)] sm:top-auto sm:bottom-20 z-50 pointer-events-none w-[calc(100vw-24px)] max-w-[270px] sm:max-w-xs"
       role="status"
       aria-live="polite"
     >
       <div
-        className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${borderCls} shadow-2xl transition-all duration-300`}
+        className={`flex items-center gap-2.5 sm:gap-3 px-3 py-2 sm:px-4 sm:py-3 rounded-xl border ${borderCls} shadow-2xl transition-all duration-300`}
         style={{ background: 'rgba(9, 17, 28, 0.94)' }}
       >
         <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${iconWrapCls}`}>

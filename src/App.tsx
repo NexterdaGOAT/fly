@@ -3481,7 +3481,7 @@ export default function App() {
 
           {/* Top-Left Navigation: single crisp row on iPhone 17, full labels on desktop */}
           <div
-            className="fixed z-20 flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto max-w-[calc(100vw-92px)] sm:max-w-none"
+            className="fixed z-20 flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto max-w-[calc(100vw-104px)] sm:max-w-none"
             style={{
               top: 'max(10px, env(safe-area-inset-top))',
               left: 'max(10px, env(safe-area-inset-left))',
@@ -3524,7 +3524,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleCameraCycle}
-                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-1 px-2 sm:px-2.5 min-h-[36px] sm:min-h-0 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
                   simState.camera !== 'cockpit'
                     ? 'border-sky-400/70 text-sky-200 hover:text-white'
                     : 'border-amber-400/60 text-amber-200 hover:text-white'
@@ -3535,7 +3535,7 @@ export default function App() {
                 title="Switch between 3rd-Person and 1st-Person view (C)"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>{simState.camera !== 'cockpit' ? '3P View' : '1P View'}</span>
+                <span>{isTouchDevice ? (simState.camera !== 'cockpit' ? '3P' : '1P') : simState.camera !== 'cockpit' ? '3P View' : '1P View'}</span>
               </button>
             )}
             <button

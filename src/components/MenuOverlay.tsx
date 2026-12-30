@@ -193,10 +193,10 @@ export function MenuOverlay({
       </div>
 
       {/* Bottom Controls + CTAs */}
-      <div className="pointer-events-auto flex flex-col gap-1.5">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2 sm:gap-4">
+      <div className="pointer-events-auto flex flex-col gap-1.5 [@media(max-height:520px)]:gap-1">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2 sm:gap-4 [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-end [@media(max-height:520px)]:gap-2">
           <div
-            className="rounded-xl border border-white/15 p-2 sm:p-4 flex flex-col gap-1.5 sm:gap-3 max-w-4xl"
+            className="rounded-xl border border-white/15 p-2 sm:p-4 [@media(max-height:520px)]:p-1.5 flex flex-col gap-1.5 sm:gap-3 [@media(max-height:520px)]:gap-1 max-w-4xl [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:min-w-0"
             style={{ background: 'rgba(9, 16, 26, 0.88)' }}
           >
             {/* Deployment Role Selector */}
@@ -213,7 +213,7 @@ export function MenuOverlay({
                     key={role.id}
                     type="button"
                     onClick={() => onSelectMode(role.id)}
-                    className={`text-left px-2 sm:px-3 py-1.5 sm:py-2.5 rounded-lg border cursor-pointer transition-colors sm:min-w-[165px] sm:flex-1 ${
+                    className={`text-left px-2 sm:px-3 py-1.5 sm:py-2.5 [@media(max-height:520px)]:py-1.5 rounded-lg border cursor-pointer transition-colors sm:min-w-[165px] [@media(max-height:520px)]:min-w-0 sm:flex-1 ${
                       active
                         ? 'border-sky-400 bg-sky-500/20 text-white'
                         : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
@@ -434,7 +434,7 @@ export function MenuOverlay({
                 setOpenSolo(false);
                 onStart();
               }}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-sm sm:text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 sm:py-4 [@media(max-height:520px)]:py-2 [@media(max-height:520px)]:px-5 rounded-xl bg-gradient-to-b from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-stone-950 font-display font-extrabold text-sm sm:text-lg tracking-wide shadow-xl cursor-pointer transition-colors whitespace-nowrap"
             >
               {playMode === 'air' ? <Plane className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" /> : playMode === 'car' ? <Car className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" /> : <User className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />}
               <span>Campaign</span>
