@@ -4639,6 +4639,31 @@ export class CombatEngine {
           // Avoid instant accidental runway collision with parked/slow allied vehicles
           if (u.faction === 'ally' && u.kind !== 'jet' && this.mode !== 'air' && pSpeed < 16) continue;
 
+          // Tank/plane hitting a foot soldier: only the foot soldier dies, never the tank or plane!
+          if (this.mode !== 'foot' && u.kind === 'soldier') {
+            this.spawnImpactSpark(u.position, 0.72, 0xfde047);
+            this.registerUnitKill(u, 'ally', u.faction === 'enemy', playerPos, events);
+            if (u.faction === 'enemy') {
+              this.hitMarkerTimer = 0.22;
+              events.hitConfirmed = true;
+            }
+            events.shakeImpulse = Math.max(events.shakeImpulse, 0.18);
+            continue;
+          }
+
+          // Foot player hit by a tank or plane: only the foot player dies, not the tank or plane!
+          if (this.mode === 'foot' && u.kind !== 'soldier') {
+            this.playerHp = 0;
+            this.spawnImpactSpark(playerPos, 0.85, 0xffa838);
+            this.streakCount = 0;
+            this.streakTimer = 0;
+            events.playerHit = true;
+            events.playerDied = true;
+            events.shakeImpulse = 0.75;
+            break;
+          }
+
+          // Vehicle/aircraft vs vehicle/aircraft mutual crash explosion
           this.spawnExplosion(u.position, u.kind === 'jet' ? 1.65 : 1.15);
           this.registerUnitKill(u, 'environment', u.faction === 'enemy', playerPos, events);
           this.playerHp = 0;
@@ -4679,6 +4704,18 @@ export class CombatEngine {
           );
           const minRel = a.kind === 'jet' || b.kind === 'jet' ? 16 : 9;
           if (relSpeed < minRel) continue;
+
+          // Tank/plane vs foot soldier: only the foot soldier dies!
+          if (a.kind === 'soldier' && b.kind !== 'soldier') {
+            this.spawnImpactSpark(a.position, 0.65, 0xffa838);
+            this.registerUnitKill(a, b.faction, false, playerPos, events);
+            break;
+          }
+          if (b.kind === 'soldier' && a.kind !== 'soldier') {
+            this.spawnImpactSpark(b.position, 0.65, 0xffa838);
+            this.registerUnitKill(b, a.faction, false, playerPos, events);
+            continue;
+          }
 
           this.spawnExplosion(a.position, a.kind === 'jet' ? 1.55 : 1.1);
           this.spawnExplosion(b.position, b.kind === 'jet' ? 1.55 : 1.1);
