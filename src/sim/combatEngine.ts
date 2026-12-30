@@ -3,7 +3,10 @@ import {
   BATTLE_SECTORS,
   ENEMY_BASE_COUNT,
   TOTAL_BASES,
+  getBaseCaptureRect,
+  isPointInBaseRect,
   type BaseCaptureEvent,
+  type BaseCaptureRect,
   type CombatTelemetry,
   type CombatUnitBlip,
   type Faction,
@@ -49,6 +52,32 @@ import {
   resolveGroundCollision,
   sweepSphereVsWorld,
 } from './collision';
+
+const BASE_CAPTURE_RECTS: BaseCaptureRect[] = BATTLE_SECTORS.map((d) => getBaseCaptureRect(d));
+
+function buildRectBorderGeometry(rect: BaseCaptureRect, borderWidth = 7.5): THREE.BufferGeometry {
+  const halfL = rect.length * 0.5;
+  const minX = rect.deckMinX;
+  const maxX = rect.deckMaxX;
+  const bw = Math.min(borderWidth, rect.width * 0.25, rect.length * 0.25);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(minX, -halfL);
+  shape.lineTo(maxX, -halfL);
+  shape.lineTo(maxX, halfL);
+  shape.lineTo(minX, halfL);
+  shape.closePath();
+
+  const hole = new THREE.Path();
+  hole.moveTo(minX + bw, -halfL + bw);
+  hole.lineTo(minX + bw, halfL - bw);
+  hole.lineTo(maxX - bw, halfL - bw);
+  hole.lineTo(maxX - bw, -halfL + bw);
+  hole.closePath();
+  shape.holes.push(hole);
+
+  return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+}
 
 interface AIUnit {
   id: number;
@@ -459,17 +488,19 @@ export class CombatEngine {
       pillar.position.set(def.x, groundY + pillarHeight * 0.5, def.z);
       this.group.add(pillar);
 
+      const captureRect = BASE_CAPTURE_RECTS[i];
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(def.radius - 7, def.radius, 32).rotateX(-Math.PI / 2),
+        buildRectBorderGeometry(captureRect, 7.5),
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.48,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
       );
       ring.position.set(def.x, groundY + 2.4, def.z);
+      ring.rotation.y = (-captureRect.headingDeg * Math.PI) / 180;
       this.group.add(ring);
 
       const baseRig = buildMilitaryBase(def.x, def.z, initialOwner, def.tier, i, {
@@ -1903,7 +1934,11 @@ export class CombatEngine {
       const groundY = Math.max(WATER_LEVEL, getSurfaceHeight(def.x, def.z));
       const pillarHeight = i === 0 ? 220 : 185 + def.tier * 46;
       sm.pillar.position.set(def.x, groundY + pillarHeight * 0.5, def.z);
+      const captureRect = BASE_CAPTURE_RECTS[i];
+      sm.ring.geometry.dispose();
+      sm.ring.geometry = buildRectBorderGeometry(captureRect, 7.5);
       sm.ring.position.set(def.x, groundY + 2.4, def.z);
+      sm.ring.rotation.y = (-captureRect.headingDeg * Math.PI) / 180;
       this.group.remove(sm.baseRig.group);
       this.group.remove(sm.baseRig.runwayGroup);
       sm.baseRig.dispose();
@@ -4038,8 +4073,9 @@ export class CombatEngine {
       const def = BATTLE_SECTORS[i];
       const dp = Math.hypot(playerPos.x - def.x, playerPos.z - def.z);
       sm.state.distanceM = Math.round(dp);
+      const insideRect = isPointInBaseRect(playerPos.x, playerPos.z, def.x, def.z, BASE_CAPTURE_RECTS[i]);
 
-      if (sm.state.owner === 'ally' && dp <= Math.max(145, def.radius) && dp < bestSecuredDist) {
+      if (sm.state.owner === 'ally' && insideRect && dp < bestSecuredDist) {
         bestSecuredDist = dp;
         inSecuredBase = true;
         securedBaseName = sm.state.code === 'HQ' ? 'HQ' : sm.state.code;
@@ -4063,7 +4099,7 @@ export class CombatEngine {
       sm.baseRig.flagMesh.rotation.y = Math.sin(elapsed * 3.1 + i) * 0.16;
 
       let playerInside = false;
-      if (active && !this.exploreMode && dp < def.radius) {
+      if (active && !this.exploreMode && insideRect) {
         playerInside = true;
         if (sm.state.owner !== 'ally') {
           if (this.onlineBattleMode && this.onlineBattleRivalBases.has(sm.state.code)) {
@@ -4610,6 +4646,10 @@ export class CombatEngine {
     this.carRig.dispose();
     this.footRig.dispose();
     for (const sm of this.sectorMeshes) {
+      sm.ring.geometry.dispose();
+      (sm.ring.material as THREE.Material).dispose();
+      sm.pillar.geometry.dispose();
+      (sm.pillar.material as THREE.Material).dispose();
       sm.baseRig.dispose();
     }
     for (const u of this.units) {

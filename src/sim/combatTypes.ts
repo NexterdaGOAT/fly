@@ -586,3 +586,61 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   onlineBattleMode: false,
   onlineBonusTroops: 0,
 };
+
+export interface BaseCaptureRect {
+  deckMinX: number;
+  deckMaxX: number;
+  width: number;
+  length: number;
+  centerX: number;
+  headingDeg: number;
+  cos: number;
+  sin: number;
+}
+
+/**
+ * Rotated rectangle matching the full military base footprint in runway-local space:
+ * west-flank trenches, compound, full concrete deck, stepped retaining skirt, and runway.
+ */
+export function getBaseCaptureRect(def: {
+  runwayHeadingDeg: number;
+  runwayLength: number;
+  runwayWidth: number;
+  runwayOffsetX: number;
+}): BaseCaptureRect {
+  const pad = 18;
+  const deckMinX = -78 - pad;
+  const deckMaxX = def.runwayOffsetX + def.runwayWidth * 0.5 + 34 + pad;
+  const width = deckMaxX - deckMinX;
+  const length = def.runwayLength + 52 + pad * 2;
+  const centerX = (deckMinX + deckMaxX) * 0.5;
+  const rad = (def.runwayHeadingDeg * Math.PI) / 180;
+  return {
+    deckMinX,
+    deckMaxX,
+    width,
+    length,
+    centerX,
+    headingDeg: def.runwayHeadingDeg,
+    cos: Math.cos(rad),
+    sin: Math.sin(rad),
+  };
+}
+
+export function isPointInBaseRect(
+  px: number,
+  pz: number,
+  bx: number,
+  bz: number,
+  rect: BaseCaptureRect
+): boolean {
+  const dx = px - bx;
+  const dz = pz - bz;
+  const localX = dx * rect.cos + dz * rect.sin;
+  const localZ = -dx * rect.sin + dz * rect.cos;
+  return (
+    Math.abs(localX - rect.centerX) <= rect.width * 0.5 &&
+    Math.abs(localZ) <= rect.length * 0.5
+  );
+}
+

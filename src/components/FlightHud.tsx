@@ -1100,6 +1100,9 @@ export function FlightHud({
                   const rwLen = Math.max(540, (s.runwayLength ?? 420) * 1.28);
                   const rwW = 86;
                   const rwOff = rad + 62;
+                  const rectX = -rad * 0.86;
+                  const rectW = rwOff + rwW * 0.5 + 90 - rectX;
+                  const rectH = Math.max(rad * 1.45, rwLen + 150);
                   return (
                     <g key={s.id} transform={`translate(${s.x}, ${s.z})`}>
                       {s.isIsland && (
@@ -1115,8 +1118,17 @@ export function FlightHud({
                           strokeDasharray="110 70"
                         />
                       )}
-                      <circle r={rad} fill={fillCol} stroke={strokeCol} strokeWidth={s.tier >= 4 ? '68' : '44'} />
                       <g transform={`rotate(${rwHdg})`}>
+                        <rect
+                          x={rectX}
+                          y={-rectH * 0.5}
+                          width={rectW}
+                          height={rectH}
+                          rx={42}
+                          fill={fillCol}
+                          stroke={strokeCol}
+                          strokeWidth={s.tier >= 4 ? '64' : '44'}
+                        />
                         <rect
                           x={rwOff - rwW * 0.5}
                           y={-rwLen * 0.5}
