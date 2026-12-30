@@ -65,14 +65,21 @@ export function buildMilitaryBase(
   const sampleWorldY = (lx: number, lz: number) =>
     getSurfaceHeight(x + lx * rwCos - lz * rwSin, z + lx * rwSin + lz * rwCos);
   const centerY = getSurfaceHeight(x, z);
+  const deckMinSampleX = -92;
+  const deckMaxSampleX = rwCfg.offsetX + rwCfg.width * 0.5 + 34;
+  const deckHalfSampleL = rwCfg.length * 0.5 + 26;
   const maxCornerY = Math.max(
     centerY,
+    sampleWorldY(deckMinSampleX, -deckHalfSampleL),
+    sampleWorldY(deckMinSampleX, deckHalfSampleL),
+    sampleWorldY(deckMaxSampleX, -deckHalfSampleL),
+    sampleWorldY(deckMaxSampleX, deckHalfSampleL),
     sampleWorldY(rwCfg.offsetX, 0),
     sampleWorldY(rwCfg.offsetX, rwCfg.length * 0.48),
     sampleWorldY(rwCfg.offsetX, -rwCfg.length * 0.48)
   );
-  // Keep entire deck firmly grounded on the flat plateau without letting an outer slope lift it into the air
-  const groundY = Math.max(WATER_LEVEL + 0.5, Math.min(maxCornerY, centerY + 0.8)) + 0.14;
+  // Keep entire deck cleanly above every corner of the flat terrain plateau so zero grass or hills ever clip through
+  const groundY = Math.max(WATER_LEVEL + 0.5, maxCornerY) + 0.24;
   group.position.set(x, groundY, z);
   const bScale = tier >= 4 ? 1.18 : tier >= 2 ? 1.08 : 1;
   group.scale.setScalar(bScale);
@@ -315,12 +322,12 @@ export function buildMilitaryBase(
     solidInExplore: isOuterRunway,
   });
 
-  // Clean graded turf/gravel shoulder surface inside the concrete curb
+  // Clean compacted concrete/gravel apron surface inside the base curb (no grass bleeding across the deck)
   const shoulderMat = track(
     new THREE.MeshStandardMaterial({
-      color: rwCfg.isIsland ? 0x6b7c86 : 0x5d6759,
-      roughness: 0.96,
-      metalness: 0.02,
+      color: rwCfg.isIsland ? 0x6b7c86 : 0x687075,
+      roughness: 0.94,
+      metalness: 0.04,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,

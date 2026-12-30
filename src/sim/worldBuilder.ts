@@ -6,6 +6,7 @@ import {
   WORLD_SIZE,
   applyActiveContinentAirports,
   getAirportRunwayNumbers,
+  getBaseTargetElevation,
   getTerrainHeight,
   isNearAnyAirport,
   setActiveTerrainContinent,
@@ -97,6 +98,58 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       writeContinentBiomeColor(continentId, h, x, z, cTemp, cTmpA, cTmpB);
       colAttr.setXYZ(i, cTemp.r, cTemp.g, cTemp.b);
     }
+
+    // Hard guarantee: lock every terrain vertex of every triangle overlapping a base concrete/trench/runway
+    // footprint (plus 1 full grid cell margin) strictly flat so zero hills or grass triangles ever poke through!
+    const cellPad = WORLD_SIZE / segments + 48;
+    const stride = segments + 1;
+    const halfWorld = WORLD_SIZE * 0.5;
+    for (let bi = 0; bi < BATTLE_SECTORS.length; bi++) {
+      const bz = BATTLE_SECTORS[bi];
+      const targetH = getBaseTargetElevation(bz);
+      const rad = (bz.runwayHeadingDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const minLX = -96 - cellPad;
+      const maxLX = bz.runwayOffsetX + bz.runwayWidth * 0.5 + 52 + cellPad;
+      const halfLZ = bz.runwayLength * 0.5 + 44 + cellPad;
+      const boundR = Math.hypot(Math.max(Math.abs(minLX), Math.abs(maxLX)), halfLZ) + 60;
+
+      const minIx = Math.max(0, Math.floor(((bz.x - boundR + halfWorld) / WORLD_SIZE) * segments));
+      const maxIx = Math.min(segments, Math.ceil(((bz.x + boundR + halfWorld) / WORLD_SIZE) * segments));
+      const minIz = Math.max(0, Math.floor(((bz.z - boundR + halfWorld) / WORLD_SIZE) * segments));
+      const maxIz = Math.min(segments, Math.ceil(((bz.z + boundR + halfWorld) / WORLD_SIZE) * segments));
+
+      for (let iz = minIz; iz <= maxIz; iz++) {
+        for (let ix = minIx; ix <= maxIx; ix++) {
+          const vi = iz * stride + ix;
+          const vx = pos.getX(vi);
+          const vz = pos.getZ(vi);
+          const dx = vx - bz.x;
+          const dz = vz - bz.z;
+          const localX = dx * cos + dz * sin;
+          const localZ = -dx * sin + dz * cos;
+          if (localX >= minLX && localX <= maxLX && Math.abs(localZ) <= halfLZ) {
+            // Keep island perimeter vertices underwater if outside inner island deck, flat inside
+            if (bz.isIsland) {
+              const innerMinX = -96 - 120;
+              const innerMaxX = bz.runwayOffsetX + bz.runwayWidth * 0.5 + 52 + 120;
+              const innerHalfZ = bz.runwayLength * 0.5 + 110;
+              if (localX >= innerMinX && localX <= innerMaxX && Math.abs(localZ) <= innerHalfZ) {
+                pos.setY(vi, targetH);
+                heightGrid[vi] = targetH;
+                colAttr.setXYZ(vi, 0.39, 0.42, 0.44);
+              }
+            } else {
+              pos.setY(vi, targetH);
+              heightGrid[vi] = targetH;
+              colAttr.setXYZ(vi, 0.39, 0.42, 0.44);
+            }
+          }
+        }
+      }
+    }
+
     pos.needsUpdate = true;
     setTerrainHeightGrid(WORLD_SIZE, segments, heightGrid);
     terrainGeo.computeVertexNormals();

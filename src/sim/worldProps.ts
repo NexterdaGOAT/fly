@@ -304,8 +304,10 @@ export function writeContinentBiomeColor(
     out.set(pal.rock).lerp(tmpA.set(pal.snow), 0.65 + t * 0.35);
   }
 
-  // Slight lush grass polish around runways for readability
-  if (isNearAnyAirport(x, z, 250) && h > 12 && continentId !== 'antarctica') {
+  // Slight lush grass polish around civilian runways, clean graded gravel/concrete around military bases
+  if (isNearAnyBaseRunway(x, z, 36) && h > 10) {
+    out.set('#62696d');
+  } else if (isNearAnyAirport(x, z, 250) && h > 12 && continentId !== 'antarctica') {
     out.lerp(tmpA.set(continentId === 'africa' ? '#c9a66b' : continentId === 'oceania' ? '#b37a4e' : '#4f6b3e'), 0.4);
   }
 }
@@ -617,7 +619,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const tx = (fx - 0.5) * 14200;
     const tz = (fz - 0.5) * 14200;
 
-    if (isNearAnyAirport(tx, tz, 190) || isInCityZone(tx, tz) || isNearBase(tx, tz, 90)) continue;
+    if (isNearAnyAirport(tx, tz, 190) || isInCityZone(tx, tz) || isNearBase(tx, tz, 135)) continue;
     const h = getSurfaceHeight(tx, tz);
     if (h < 10 || h > maxAlt) continue;
 
@@ -689,7 +691,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const fr = pseudoRand(seedBase + 2000 + i * 3 + 3);
     const cx = (fx - 0.5) * 9800;
     const cz = (fz - 0.5) * 9800;
-    if (isNearAnyAirport(cx, cz, 260) || isInCityZone(cx, cz) || isNearBase(cx, cz, 120)) continue;
+    if (isNearAnyAirport(cx, cz, 260) || isInCityZone(cx, cz) || isNearBase(cx, cz, 155)) continue;
     const h = getSurfaceHeight(cx, cz);
     if (h < 12 || h > 420) continue;
     const hx = getSurfaceHeight(cx + 8, cz);
@@ -756,7 +758,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const dist = 24 + pseudoRand(seedBase + 5000 + i * 2 + 1) * 290;
     const hx = vc.x + Math.cos(ang) * dist;
     const hz = vc.z + Math.sin(ang) * dist;
-    if (isNearAnyAirport(hx, hz, 280) || isInCityZone(hx, hz) || isNearBase(hx, hz, 125)) continue;
+    if (isNearAnyAirport(hx, hz, 280) || isInCityZone(hx, hz) || isNearBase(hx, hz, 160)) continue;
     const h = getSurfaceHeight(hx, hz);
     if (h < 10 || h > 280) continue;
 
@@ -804,7 +806,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const fz = pseudoRand(seedBase + 7000 + i * 3 + 1);
     const bx = (fx - 0.5) * 9200;
     const bz = (fz - 0.5) * 9200;
-    if (isNearAnyAirport(bx, bz, 360) || isInCityZone(bx, bz) || isNearBase(bx, bz, 160)) continue;
+    if (isNearAnyAirport(bx, bz, 360) || isInCityZone(bx, bz) || isNearBase(bx, bz, 200)) continue;
     const h = getSurfaceHeight(bx, bz);
     if (h < 12 || h > 210) continue;
 
@@ -848,7 +850,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     const fr = pseudoRand(seedBase + 9000 + i * 3 + 2);
     const rx = (fx - 0.5) * 14500;
     const rz = (fz - 0.5) * 14500;
-    if (isNearAnyAirport(rx, rz, 280) || isInCityZone(rx, rz) || isNearBase(rx, rz, 120)) continue;
+    if (isNearAnyAirport(rx, rz, 280) || isInCityZone(rx, rz) || isNearBase(rx, rz, 155)) continue;
     const h = getSurfaceHeight(rx, rz);
     if (h < 6) continue;
     const sc = 0.75 + fr * 2.1;
@@ -878,7 +880,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
       const vc = villageCenters[i % villageCenters.length];
       const wx = vc.x + (pseudoRand(seedBase + 11000 + i * 2) - 0.5) * 900;
       const wz = vc.z + (pseudoRand(seedBase + 11000 + i * 2 + 1) - 0.5) * 900;
-      if (isNearAnyAirport(wx, wz, 420) || isInCityZone(wx, wz) || isNearBase(wx, wz, 180)) continue;
+      if (isNearAnyAirport(wx, wz, 420) || isInCityZone(wx, wz) || isNearBase(wx, wz, 210)) continue;
       const h = getSurfaceHeight(wx, wz);
       if (h < 16 || h > 360) continue;
 
@@ -912,7 +914,7 @@ export function buildContinentProps(continentId: ContinentId, isSoftwareGl: bool
     for (let i = 0; i < domeCap * 10 && dPlaced < domeCap; i++) {
       const dx = (pseudoRand(seedBase + 13000 + i * 2) - 0.5) * 7600;
       const dz = (pseudoRand(seedBase + 13000 + i * 2 + 1) - 0.5) * 7600;
-      if (isNearAnyAirport(dx, dz, 320) || isNearBase(dx, dz, 140)) continue;
+      if (isNearAnyAirport(dx, dz, 320) || isNearBase(dx, dz, 175)) continue;
       const h = getSurfaceHeight(dx, dz);
       if (h < 18 || h > 220) continue;
       const sc = 0.85 + pseudoRand(seedBase + 13500 + i) * 0.55;

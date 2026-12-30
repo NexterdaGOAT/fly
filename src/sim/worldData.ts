@@ -61,6 +61,24 @@ export function getBuildingCrateSpots(): BuildingCrateSpot[] {
   return [...buildingSpotGroups.world, ...buildingSpotGroups.city, ...buildingSpotGroups.props];
 }
 
+export function getBaseTargetElevation(bz: {
+  x: number;
+  z: number;
+  isIsland?: boolean;
+  islandElevation?: number;
+}): number {
+  if (bz.isIsland) return bz.islandElevation ?? 28;
+  let targetH = Math.round(Math.max(22, Math.min(340, getTerrainHeightRaw(bz.x, bz.z))));
+  for (let ai = 0; ai < AIRPORTS.length; ai++) {
+    const ap = AIRPORTS[ai];
+    if (Math.hypot(bz.x - ap.x, bz.z - ap.z) < ap.runwayLength * 0.72 + 450) {
+      targetH = ap.elevation;
+      break;
+    }
+  }
+  return targetH;
+}
+
 export function isNearAnyBaseRunway(x: number, z: number, margin = 85): boolean {
   for (let i = 0; i < baseFlattenZones.length; i++) {
     const bz = baseFlattenZones[i];
@@ -71,15 +89,15 @@ export function isNearAnyBaseRunway(x: number, z: number, margin = 85): boolean 
     const sin = Math.sin(rad);
     const localX = dx * cos + dz * sin;
     const localZ = -dx * sin + dz * cos;
-    // Base pad clearance
-    if (Math.hypot(localX, localZ) < Math.max(bz.radius, 125) + margin) return true;
-    // Runway + approach clearway
-    if (
-      Math.abs(localX - bz.runwayOffsetX) <= bz.runwayWidth * 0.5 + margin &&
-      Math.abs(localZ) <= bz.runwayLength * 0.5 + margin + 55
-    ) {
+    // Full rotated base footprint: west trenches (-96) through runway east curb (+offsetX + width/2 + 52)
+    const minX = -96 - margin;
+    const maxX = bz.runwayOffsetX + bz.runwayWidth * 0.5 + 52 + margin;
+    const halfL = bz.runwayLength * 0.5 + 44 + margin;
+    if (localX >= minX && localX <= maxX && Math.abs(localZ) <= halfL) {
       return true;
     }
+    // Safety circle around HQ/compound center
+    if (Math.hypot(localX, localZ) < Math.max(bz.radius, 125) + margin) return true;
   }
   return false;
 }
@@ -931,41 +949,34 @@ export function getTerrainHeight(x: number, z: number): number {
     const midX = bz.runwayOffsetX * 0.42;
 
     if (bz.isIsland) {
-      const ex = (localX - midX) / 315;
-      const ez = localZ / 425;
+      const ex = (localX - midX) / 365;
+      const ez = localZ / 495;
       const ed = Math.hypot(ex, ez);
-      if (ed < 2.32) {
+      if (ed < 2.38) {
         const targetH = bz.islandElevation ?? 28;
-        if (ed <= 0.98) {
+        if (ed <= 1.04) {
           h = targetH;
-        } else if (ed < 1.48) {
-          const drop = smoothstep(0.98, 1.48, ed);
+        } else if (ed < 1.54) {
+          const drop = smoothstep(1.04, 1.54, ed);
           h = targetH * (1 - drop) + -26 * drop;
-        } else if (ed < 1.92) {
+        } else if (ed < 1.98) {
           h = Math.min(h, -26);
         } else {
-          const outBlend = smoothstep(1.92, 2.32, ed);
+          const outBlend = smoothstep(1.98, 2.38, ed);
           h = Math.min(h, -26) * (1 - outBlend) + h * outBlend;
         }
       }
       continue;
     }
 
-    const halfW = Math.max(230, bz.runwayOffsetX * 0.5 + bz.runwayWidth * 0.5 + 165);
-    const halfL = bz.runwayLength * 0.5 + 185;
+    const halfW = Math.max(320, bz.runwayOffsetX * 0.5 + bz.runwayWidth * 0.5 + 235);
+    const halfL = bz.runwayLength * 0.5 + 290;
     const ox = Math.max(0, Math.abs(localX - midX) - halfW);
     const oz = Math.max(0, Math.abs(localZ) - halfL);
     const dist = Math.hypot(ox, oz);
-    if (dist < 310) {
-      const blend = 1 - smoothstep(0, 310, dist);
-      let targetH = Math.round(Math.max(22, Math.min(340, getTerrainHeightRaw(bz.x, bz.z))));
-      for (let ai = 0; ai < AIRPORTS.length; ai++) {
-        const ap = AIRPORTS[ai];
-        if (Math.hypot(bz.x - ap.x, bz.z - ap.z) < ap.runwayLength * 0.72 + 450) {
-          targetH = ap.elevation;
-          break;
-        }
-      }
+    if (dist < 460) {
+      const blend = 1 - smoothstep(0, 460, dist);
+      const targetH = getBaseTargetElevation(bz);
       h = h * (1 - blend) + targetH * blend;
     }
   }
