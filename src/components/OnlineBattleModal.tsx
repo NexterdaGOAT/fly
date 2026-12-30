@@ -459,8 +459,14 @@ export function OnlineBattleModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-3"
-      style={{ background: 'rgba(2, 6, 23, 0.84)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
     >
       <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl bg-slate-950 border border-sky-400/40 shadow-2xl overflow-hidden text-white">
         {/* Header */}

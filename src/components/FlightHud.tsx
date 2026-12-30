@@ -190,19 +190,31 @@ export function FlightHud({
 
       {/* RWR Incoming Missile Warning */}
       {!c.exploreMode && c.missileWarning.active && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-28 sm:bottom-32 pointer-events-none">
-          <div className="px-4 py-1.5 rounded-lg border border-red-400/80 bg-red-950/85 text-red-100 font-mono-num text-xs font-bold tracking-wider shadow-lg flex items-center gap-2">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 pointer-events-none max-w-[92vw] ${
+            isTouch
+              ? 'bottom-[calc(max(14px,env(safe-area-inset-bottom))+212px)] [@media(max-height:520px)]:bottom-[calc(max(14px,env(safe-area-inset-bottom))+46px)]'
+              : 'bottom-28 sm:bottom-32'
+          }`}
+        >
+          <div className="px-3 sm:px-4 py-1.5 rounded-lg border border-red-400/80 bg-red-950/88 text-red-100 font-mono-num text-[11px] sm:text-xs font-bold tracking-wider shadow-lg flex items-center gap-2 whitespace-nowrap">
             <span>MISSILE LOCK</span>
             <span className="text-amber-300">{c.missileWarning.distM}m</span>
-            <span className="text-white/90">FLARE [X]</span>
+            <span className="text-white/90">{isTouch ? 'TAP FLR' : 'FLARE [X]'}</span>
           </div>
         </div>
       )}
 
       {/* Tactical Radio Comms Caption */}
       {radioMessage && (
-        <div className="fixed left-3 sm:left-5 bottom-36 sm:bottom-40 max-w-[290px] sm:max-w-xs pointer-events-none">
-          <div className="px-3.5 py-2 rounded-lg border border-white/15 bg-slate-950/88 shadow-lg">
+        <div
+          className={`fixed pointer-events-none max-w-[calc(100vw-24px)] sm:max-w-xs ${
+            isTouch
+              ? 'left-2.5 bottom-[calc(max(14px,env(safe-area-inset-bottom))+244px)] [@media(max-height:520px)]:bottom-auto [@media(max-height:520px)]:top-[calc(max(10px,env(safe-area-inset-top))+92px)] [@media(max-height:520px)]:max-w-[240px]'
+              : 'left-3 sm:left-5 bottom-36 sm:bottom-40 max-w-[290px]'
+          }`}
+        >
+          <div className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-white/15 bg-slate-950/88 shadow-lg">
             <div
               className={`text-[10px] font-mono-num font-bold tracking-wider ${
                 radioMessage.priority === 'critical'
@@ -214,7 +226,7 @@ export function FlightHud({
             >
               {radioMessage.speaker}
             </div>
-            <div className="text-xs text-slate-100 leading-snug mt-0.5">{radioMessage.text}</div>
+            <div className="text-[11px] sm:text-xs text-slate-100 leading-snug mt-0.5">{radioMessage.text}</div>
           </div>
         </div>
       )}
@@ -269,7 +281,7 @@ export function FlightHud({
       ))}
 
       {/* 3D / Edge-Clamped Campaign Objective Waypoint Marker */}
-      {!c.exploreMode && c.campaignObjective && !c.activeBase && (() => {
+      {!c.exploreMode && c.campaignObjective && (!c.activeBase || c.activeBase.owner === 'ally') && (() => {
         const obj = c.campaignObjective;
         const isBoss = obj.kind === 'boss';
         const distLabel = obj.distM >= 1000 ? `${(obj.distM / 1000).toFixed(1)}km` : `${obj.distM}m`;
@@ -307,13 +319,45 @@ export function FlightHud({
         );
       })()}
 
+      {/* Dedicated Boss Ace Directional Arrow in Planes (even while bases remain) */}
+      {isAir && !c.exploreMode && c.aceObjective && c.campaignObjective?.kind !== 'boss' && (() => {
+        const ace = c.aceObjective;
+        const bossBracketOnScreen = ace.onScreen && c.targets.some((tgt) => tgt.isBoss);
+        if (bossBracketOnScreen) return null;
+        const distLabel = ace.distM >= 1000 ? `${(ace.distM / 1000).toFixed(1)}km` : `${ace.distM}m`;
+        const dx = ace.screenX - 0.5;
+        const dy = ace.screenY - 0.5;
+        const arrowDeg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        return (
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 flex flex-col items-center gap-0.5"
+            style={{ left: `${ace.screenX * 100}%`, top: `${ace.screenY * 100}%` }}
+          >
+            {ace.onScreen ? (
+              <div className="w-4 h-4 rotate-45 border-2 border-amber-200 bg-red-500/85 shadow-lg" />
+            ) : (
+              <div
+                className="w-0 h-0 border-l-[7px] border-r-[7px] border-b-[12px] border-l-transparent border-r-transparent border-b-red-400"
+                style={{ transform: `rotate(${arrowDeg}deg)` }}
+              />
+            )}
+            <div
+              className="px-1.5 py-0.5 rounded border border-red-400/70 font-mono-num text-[9px] sm:text-[10px] font-bold text-red-100 whitespace-nowrap shadow-md"
+              style={{ background: 'rgba(28, 10, 14, 0.88)' }}
+            >
+              ACE · {ace.name} · {distLabel}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Top-Center Nation Battle Score / Commercial 3-Airport Route + Compass */}
       <div
-        className={`absolute flex flex-col gap-1 ${
+        className={`absolute flex flex-col gap-1 max-w-[calc(100vw-20px)] ${
           isTouch && commercial
-            ? 'max-sm:left-2.5 max-sm:right-[98px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
+            ? 'max-sm:left-2.5 max-sm:right-[98px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
             : isTouch
-              ? 'left-1/2 -translate-x-1/2 items-center max-sm:top-[calc(max(10px,env(safe-area-inset-top))+42px)] sm:top-[max(10px,env(safe-area-inset-top))]'
+              ? 'max-sm:left-2.5 max-sm:right-[96px] max-sm:items-start max-sm:top-[calc(max(10px,env(safe-area-inset-top))+44px)] sm:left-1/2 sm:-translate-x-1/2 sm:items-center sm:top-[max(10px,env(safe-area-inset-top))]'
               : 'left-1/2 -translate-x-1/2 items-center top-[max(10px,env(safe-area-inset-top))]'
         }`}
       >
@@ -450,20 +494,20 @@ export function FlightHud({
           </div>
         ) : (
           <div
-            className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-white/15"
+            className="flex items-center gap-1.5 sm:gap-3 px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-lg border border-white/15 max-w-full overflow-hidden"
             style={{ background: 'rgba(10, 18, 28, 0.84)' }}
           >
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] text-sky-300 font-semibold uppercase tracking-wide">Bases</span>
-              <span className="font-mono-num text-xs sm:text-sm font-bold text-white">
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="hidden sm:inline text-[10px] text-sky-300 font-semibold uppercase tracking-wide">Bases</span>
+              <span className="font-mono-num text-[11px] sm:text-sm font-bold text-white">
                 {c.basesHeld}/{c.totalBases}
               </span>
             </div>
-            <div className="w-20 sm:w-32 h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden">
+            <div className="w-12 sm:w-32 h-1.5 sm:h-2 rounded-full bg-red-950/80 border border-white/10 overflow-hidden shrink-0">
               <div className="h-full bg-sky-400 transition-all duration-300" style={{ width: `${conquestPct}%` }} />
             </div>
             {c.campaignObjective ? (
-              <div className="flex items-center gap-1.5 font-mono-num text-[10px] text-amber-200 whitespace-nowrap">
+              <div className="flex items-center gap-1 sm:gap-1.5 font-mono-num text-[10px] text-amber-200 whitespace-nowrap truncate min-w-0">
                 <span className={`font-bold ${c.campaignObjective.kind === 'boss' ? 'text-amber-300' : 'text-red-300'}`}>
                   {c.campaignObjective.kind === 'boss' ? c.campaignObjective.name : c.campaignObjective.code}
                 </span>
@@ -476,17 +520,17 @@ export function FlightHud({
                 <span className="hidden md:inline text-slate-400">· {c.campaignObjective.actionHint}</span>
               </div>
             ) : c.bossDefeated ? (
-              <span className="font-mono-num text-[10px] text-emerald-300 font-semibold">ALL SECURED</span>
+              <span className="font-mono-num text-[10px] text-emerald-300 font-semibold whitespace-nowrap">ALL SECURED</span>
             ) : (
-              <span className="font-mono-num text-[10px] text-amber-300 font-semibold">DEFEAT {c.bossCallsign}</span>
+              <span className="font-mono-num text-[10px] text-amber-300 font-semibold whitespace-nowrap truncate">DEFEAT {c.bossCallsign}</span>
             )}
           </div>
         )}
 
         {/* Compact Compass Ribbon */}
         <div
-          className={`relative h-6 sm:h-7 overflow-hidden rounded border border-white/10 ${
-            isTouch && commercial
+          className={`relative h-5 sm:h-7 overflow-hidden rounded border border-white/10 ${
+            isTouch
               ? 'max-sm:w-full sm:w-[min(360px,54vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
               : 'w-[min(360px,76vw)] [@media(max-height:520px)]:w-[min(250px,42vw)]'
           }`}
@@ -505,6 +549,18 @@ export function FlightHud({
                 }`}
                 style={{ left: `${leftPct}%` }}
                 title={`${c.campaignObjective.name} (${c.campaignObjective.bearingDeg}°)`}
+              />
+            );
+          })()}
+          {isAir && !c.exploreMode && c.aceObjective && c.campaignObjective?.kind !== 'boss' && (() => {
+            const rawDiff = ((c.aceObjective.bearingDeg - headingDeg + 540) % 360) - 180;
+            const clampedDiff = Math.max(-45, Math.min(45, rawDiff));
+            const leftPct = 50 + (clampedDiff / 45) * 46;
+            return (
+              <div
+                className="absolute top-1 z-20 -translate-x-1/2 w-2.5 h-2.5 rotate-45 border bg-red-500 border-amber-200"
+                style={{ left: `${leftPct}%` }}
+                title={`ACE ${c.aceObjective.name} (${c.aceObjective.bearingDeg}°)`}
               />
             );
           })()}
@@ -615,13 +671,13 @@ export function FlightHud({
       <div
         className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 max-w-[90vw] ${
           isTouch
-            ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+64px)]'
+            ? 'max-sm:top-[calc(max(10px,env(safe-area-inset-top))+96px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+64px)] [@media(max-height:520px)]:top-[calc(max(10px,env(safe-area-inset-top))+58px)]'
             : 'top-24'
         }`}
       >
         {!c.exploreMode && c.activeBase && (
           <div
-            className="w-64 sm:w-72 max-w-[88vw] rounded-lg border border-white/20 px-3 sm:px-3.5 py-1.5 sm:py-2 shadow-xl"
+            className="w-56 sm:w-72 max-w-[84vw] rounded-lg border border-white/20 px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-xl"
             style={{ background: 'rgba(10, 18, 28, 0.88)' }}
           >
             <div className="flex items-center justify-between text-[11px] font-medium gap-2">
@@ -1147,8 +1203,8 @@ export function FlightHud({
       {/* Touch-only Compact Bottom-Center Telemetry Pill (keeps iPhone 17 landscape & portrait 100% clear of thumbsticks) */}
       {isTouch ? (
         <div
-          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(14px,env(safe-area-inset-bottom))] bottom-[calc(max(18px,env(safe-area-inset-bottom))+166px)] rounded-xl border border-white/15 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg"
-          style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+          className="absolute left-1/2 -translate-x-1/2 [@media(max-height:520px)]:bottom-[max(12px,env(safe-area-inset-bottom))] bottom-[calc(max(14px,env(safe-area-inset-bottom))+156px)] max-w-[calc(100vw-20px)] rounded-xl border border-white/15 px-2.5 sm:px-3 py-1 sm:py-1.5 flex flex-wrap justify-center items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-num whitespace-nowrap shadow-lg"
+          style={{ background: 'rgba(10, 18, 28, 0.82)' }}
         >
           <span className="font-semibold text-white">
             {isAir ? `${t.airspeedKts}kt` : c.mode === 'car' ? `${c.vehicleSpeedKph}km/h` : c.exploreMode ? `${c.discoveredCount}✓` : `${c.kills} KO`}
@@ -1214,7 +1270,7 @@ export function FlightHud({
       <>
       {/* Bottom-Left Mode Telemetry + Armor/Health Bar */}
       <div
-        className="absolute bottom-44 sm:bottom-24 left-3 sm:left-4 rounded-lg border border-white/15 px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-end gap-3 sm:gap-4"
+        className="absolute bottom-14 sm:bottom-24 left-2.5 sm:left-4 max-w-[calc(50%-14px)] sm:max-w-none rounded-lg border border-white/15 px-2 sm:px-3.5 py-1.5 sm:py-2.5 flex items-end gap-2 sm:gap-4 overflow-hidden"
         style={{ background: 'rgba(10, 18, 28, 0.8)' }}
       >
         <div>
@@ -1340,7 +1396,7 @@ export function FlightHud({
 
       {/* Bottom-Right Weapons, Ammo, Gear Rank, Missile/RPG & Altitude */}
       <div
-        className="absolute bottom-44 sm:bottom-24 right-3 sm:right-4 rounded-lg border border-white/15 px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-end gap-3 sm:gap-4"
+        className="absolute bottom-14 sm:bottom-24 right-2.5 sm:right-4 max-w-[calc(50%-14px)] sm:max-w-none rounded-lg border border-white/15 px-2 sm:px-3.5 py-1.5 sm:py-2.5 flex items-end gap-2 sm:gap-4 overflow-hidden"
         style={{ background: 'rgba(10, 18, 28, 0.8)' }}
       >
         {commercial ? (
@@ -1451,9 +1507,9 @@ export function FlightHud({
               <div className="flex items-center gap-0.5 pointer-events-auto">
                 {(
                   [
-                    { id: 'follow', label: '1 FLW' },
-                    { id: 'attack', label: '2 ATK' },
-                    { id: 'defend', label: '3 DEF' },
+                    { id: 'follow', label: '4 FLW' },
+                    { id: 'attack', label: '5 ATK' },
+                    { id: 'defend', label: '6 DEF' },
                   ] as const
                 ).map((ord) => (
                   <button

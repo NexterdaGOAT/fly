@@ -46,19 +46,26 @@ export function PauseSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Pause and Settings"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]">
+      <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-          <div className="flex items-center gap-4 min-w-0">
-            <h2 className="font-display text-xl font-bold text-slate-100 whitespace-nowrap">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 sm:py-4 border-b border-white/10">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-slate-100 whitespace-nowrap">
               Flight Paused
             </h2>
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-white/5">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-white/5 overflow-x-auto max-w-full">
               {(
                 [
                   { id: 'pause', label: 'Menu' },
@@ -70,7 +77,7 @@ export function PauseSettingsModal({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     tab === t.id
                       ? 'bg-sky-500/25 text-sky-200'
                       : 'text-slate-400 hover:text-slate-100'
@@ -84,7 +91,7 @@ export function PauseSettingsModal({
           <button
             type="button"
             onClick={onResume}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
             aria-label="Resume game"
           >
             <X className="w-5 h-5" />
@@ -92,7 +99,7 @@ export function PauseSettingsModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
           {tab === 'pause' && (
             <div className="flex flex-col gap-3">
               <button
@@ -293,7 +300,7 @@ export function PauseSettingsModal({
               </div>
 
               {/* Gameplay Comfort */}
-              <div className="pt-4 border-t border-white/10 grid grid-cols-2 gap-2.5 text-xs text-slate-200">
+              <div className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-200">
                 <label className="flex items-center justify-between px-3 py-2 rounded-lg bg-white/5 cursor-pointer">
                   <span>Screen Shake</span>
                   <input

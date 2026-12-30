@@ -93,32 +93,32 @@ export function WorldMapModal({
         style={{ background: 'rgba(10, 18, 28, 0.97)' }}
       >
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <Globe className="w-5 h-5 text-sky-400" />
-            <div>
-              <h2 className="font-display text-lg font-bold text-white leading-tight">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-white/10">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <Globe className="w-5 h-5 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-display text-base sm:text-lg font-bold text-white leading-tight truncate">
                 World Domination · {TOTAL_ATLAS_COUNT} Cities & Bases
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                 War Tier {warTier} · {worldSweeps} Sweeps · {conquered.length}/{CONTINENTS.length} ({pct}%) · {campaignGear.name} · {totalKills} KO
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="flex items-center rounded-lg border border-white/15 bg-white/5 p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setView('world')}
-                className={`px-2.5 py-1 rounded cursor-pointer ${view === 'world' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300'}`}
+                className={`px-2.5 py-1.5 sm:py-1 rounded cursor-pointer whitespace-nowrap ${view === 'world' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300'}`}
               >
                 World Map
               </button>
               <button
                 type="button"
                 onClick={() => setView('atlas')}
-                className={`px-2.5 py-1 rounded cursor-pointer ${view === 'atlas' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300'}`}
+                className={`px-2.5 py-1.5 sm:py-1 rounded cursor-pointer whitespace-nowrap ${view === 'atlas' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-300'}`}
               >
                 {activeDef.name} ({locations.length})
               </button>
@@ -134,7 +134,7 @@ export function WorldMapModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg border border-white/15 text-slate-300 hover:text-white cursor-pointer"
+                className="w-9 h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-300 hover:text-white cursor-pointer shrink-0"
                 aria-label="Close World Map"
               >
                 <X className="w-4 h-4" />

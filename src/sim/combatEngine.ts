@@ -1520,6 +1520,63 @@ export class CombatEngine {
     return healed;
   }
 
+  public applyTrafficHit(
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    dirX: number,
+    dirZ: number,
+    carSpeedMps: number,
+    aircraftQuat: THREE.Quaternion,
+    explodeCar: boolean
+  ): { died: boolean; dmg: number } {
+    if (this.playerHp <= 0 || this.battleResult !== null) {
+      return { died: false, dmg: 0 };
+    }
+    let dmg = 0;
+    if (this.mode === 'foot') {
+      dmg = Math.round(THREE.MathUtils.clamp(22 + carSpeedMps * 1.1, 24, 52));
+      this.footPos.x += dirX * 3.0;
+      this.footPos.z += dirZ * 3.0;
+      this.footVelY = Math.max(this.footVelY, 5.2);
+      this.footGrounded = false;
+    } else if (this.mode === 'car') {
+      dmg = Math.round(THREE.MathUtils.clamp(10 + (carSpeedMps + Math.abs(this.carSpeed)) * 0.42, 12, 30));
+      this.carSpeed *= 0.45;
+    } else {
+      dmg = Math.round(THREE.MathUtils.clamp(42 + carSpeedMps * 0.9, 44, 68));
+    }
+
+    this.playerHp = Math.max(0, this.playerHp - dmg);
+    const pPos = this.mode === 'air' ? this.prevPlayerPos : this.mode === 'car' ? this.carPos : this.footPos;
+    const worldAngle = Math.atan2(hitX - pPos.x, hitZ - pPos.z);
+    this._tmpDir.set(0, 0, -1).applyQuaternion(aircraftQuat);
+    const playerYaw =
+      this.mode === 'air'
+        ? Math.atan2(-this._tmpDir.x, -this._tmpDir.z)
+        : this.mode === 'car'
+          ? this.carYaw
+          : this.footYaw;
+    this.hitFromAngleDeg = ((THREE.MathUtils.radToDeg(worldAngle - playerYaw) % 360) + 360) % 360;
+    this.hitFromTimer = 1.1;
+    this.lastEvent = `Struck by city traffic! -${dmg} HP`;
+    this.lastEventTimer = 2.6;
+
+    if (explodeCar) {
+      this._tmpVec.set(hitX, hitY, hitZ);
+      this.spawnExplosion(this._tmpVec, this.mode === 'air' ? 1.25 : 0.95);
+    }
+
+    if (this.playerHp <= 0) {
+      this.streakCount = 0;
+      this.streakTimer = 0;
+      this._tmpVec.set(hitX, hitY, hitZ);
+      this.spawnExplosion(this._tmpVec, this.mode === 'air' ? 1.85 : 1.35);
+      return { died: true, dmg };
+    }
+    return { died: false, dmg };
+  }
+
   public refillAmmoPercent(pct: number): number {
     const prev = this.ammo;
     const amount = Math.max(1, Math.round(this.maxAmmo * pct));
@@ -4339,6 +4396,7 @@ export class CombatEngine {
 
     // Unified 3D objective beacon & screen-space waypoint marker for the next required campaign target
     let campaignObjective: CombatTelemetry['campaignObjective'] = null;
+    let aceObjective: CombatTelemetry['aceObjective'] = null;
     if (!this.exploreMode && !this.endlessMode && this.battleResult === null) {
       let targetPos: THREE.Vector3 | null = null;
       let kind: 'base' | 'boss' = 'base';
@@ -4354,7 +4412,7 @@ export class CombatEngine {
         const targetSm = this.sectorMeshes.find((sm) => sm.state.code === nextTargetBase!.code);
         if (targetSm) {
           const gy = Math.max(WATER_LEVEL, getSurfaceHeight(targetSm.state.x, targetSm.state.z));
-          targetPos = this._tmpVec.set(targetSm.state.x, gy + 48, targetSm.state.z);
+          targetPos = this._tmpVec.set(targetSm.state.x, gy + (this.mode === 'air' ? 48 : 16), targetSm.state.z);
           this.objectiveBeaconGroup.position.set(targetSm.state.x, gy, targetSm.state.z);
           const pulse = 1 + Math.sin(elapsed * 3.4) * 0.14;
           this.objectiveRing.scale.set(pulse, pulse, 1);
@@ -4420,6 +4478,36 @@ export class CombatEngine {
           garrisonAlive,
         };
       }
+
+      // Dedicated live Ace arrow telemetry (always available while Boss Ace is alive, e.g. for planes)
+      if (bossUnitRef) {
+        const ace = this.getActiveAceProfile();
+        this._tmpVec.copy(bossUnitRef.position);
+        this._tmpVec.y += 14;
+        this._tmpVec2.copy(this._tmpVec).project(camera);
+        const behind = this._tmpVec2.z > 1;
+        let sx = (this._tmpVec2.x + 1) * 0.5;
+        let sy = (-this._tmpVec2.y + 1) * 0.5;
+        if (behind) {
+          sx = 1 - sx;
+          sy = sy < 0.5 ? 0.92 : 0.08;
+        }
+        const onScreen = !behind && sx >= 0.04 && sx <= 0.96 && sy >= 0.06 && sy <= 0.92;
+        const clampedX = Math.max(0.06, Math.min(0.94, sx));
+        const clampedY = Math.max(0.14, Math.min(0.86, sy));
+        aceObjective = {
+          name: ace.callsign,
+          distM: Math.round(bossUnitRef.position.distanceTo(playerPos)),
+          bearingDeg:
+            (Math.round(THREE.MathUtils.radToDeg(Math.atan2(bossUnitRef.position.x - playerPos.x, -(bossUnitRef.position.z - playerPos.z)))) +
+              360) %
+            360,
+          screenX: onScreen ? sx : clampedX,
+          screenY: onScreen ? sy : clampedY,
+          onScreen,
+          hpPct: activeBoss?.hpPct ?? 100,
+        };
+      }
     } else {
       this.objectiveBeaconGroup.visible = false;
     }
@@ -4464,6 +4552,7 @@ export class CombatEngine {
         enemyBasesRemaining,
         nextTargetBase,
         campaignObjective,
+        aceObjective,
         activeBase,
         streakCount: this.streakCount,
         streakTimer: this.streakTimer,

@@ -436,6 +436,15 @@ export interface CombatTelemetry {
     hpPct?: number;
     garrisonAlive?: number;
   } | null;
+  aceObjective: {
+    name: string;
+    distM: number;
+    bearingDeg: number;
+    screenX: number;
+    screenY: number;
+    onScreen: boolean;
+    hpPct: number;
+  } | null;
   activeBase: ActiveBaseCapture | null;
   streakCount: number;
   streakTimer: number;
@@ -534,6 +543,7 @@ export const DEFAULT_COMBAT_TELEMETRY: CombatTelemetry = {
   enemyBasesRemaining: ENEMY_BASE_COUNT,
   nextTargetBase: null,
   campaignObjective: null,
+  aceObjective: null,
   activeBase: null,
   streakCount: 0,
   streakTimer: 0,

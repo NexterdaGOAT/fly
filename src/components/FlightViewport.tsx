@@ -34,7 +34,7 @@ import { buildFPSWeaponRig } from '../sim/fpsWeaponRig';
 import type { DutyDef, PlaneDef, VehicleDef, WeaponDef } from '../sim/arsenal';
 import { AIRPORTS, WATER_LEVEL } from '../sim/worldData';
 import { getSolidSurfaceHeight, getSurfaceHeight, sweepSphereVsWorld } from '../sim/collision';
-import { buildCityTraffic } from '../sim/cityTraffic';
+import { buildCityTraffic, type TrafficHitInfo } from '../sim/cityTraffic';
 import { DEFAULT_GAME_SETTINGS, type GameSettings } from '../sim/gameSettings';
 import { pollGamepad, triggerGamepadRumble, type WingmanOrder } from '../sim/gamepadInput';
 import type { OnlineSquadmate } from '../sim/endlessOnline';
@@ -1439,8 +1439,17 @@ export function FlightViewport({
     const _right = new THREE.Vector3();
     const _camCurrentPos = new THREE.Vector3(0, 42, 855);
     const _camCurrentLook = new THREE.Vector3(0, 30, 820);
+    const _camChaseOffset = new THREE.Vector3(0, 8, 24);
+    const _camChaseLookOffset = new THREE.Vector3(0, 1.4, -32);
+    const _camCurrentUp = new THREE.Vector3(0, 1, 0);
+    const _camTargetUp = new THREE.Vector3(0, 1, 0);
+    const _camWorldUp = new THREE.Vector3(0, 1, 0);
+    const _camTailDir = new THREE.Vector3();
     const _fwd = new THREE.Vector3();
     const _quatTemp = new THREE.Quaternion();
+    let chaseCamActive = false;
+    let trafficHitCooldown = 0;
+    const _trafficHit: TrafficHitInfo = { index: -1, x: 0, y: 0, z: 0, dirX: 0, dirZ: 1, speedMps: 0 };
 
     const clock = new THREE.Clock();
     let frameId = 0;
@@ -1917,7 +1926,14 @@ export function FlightViewport({
 
       // Camera positioning for Menu / Free-Orbit Wreck / Air / Car / On Foot
       const camMode: CameraMode = curPhase === 'menu' ? 'orbit' : sim.camera;
-      const damp = 1 - Math.exp(-6.8 * dt);
+      const isAirChase =
+        !(curPhase === 'crashed' && crashFx.active) &&
+        curPhase !== 'menu' &&
+        sim.playMode === 'air' &&
+        camMode === 'chase';
+      if (!isAirChase) {
+        chaseCamActive = false;
+      }
 
       if (curPhase === 'crashed' && crashFx.active) {
         const dist = wreckOrbitDist * wreckZoomScale;
@@ -2089,39 +2105,74 @@ export function FlightViewport({
           camera.updateProjectionMatrix();
         }
       } else if (camMode === 'chase') {
-        if (!isDragging && Math.abs(orbitYaw) > 0.002) {
-          orbitYaw = THREE.MathUtils.lerp(orbitYaw, 0, 1 - Math.exp(-2.2 * dt));
+        if (!isDragging) {
+          if (Math.abs(orbitYaw) > 0.002) {
+            orbitYaw = THREE.MathUtils.lerp(orbitYaw, 0, 1 - Math.exp(-3.4 * dt));
+          }
+          if (Math.abs(orbitPitch - 0.22) > 0.002) {
+            orbitPitch = THREE.MathUtils.lerp(orbitPitch, 0.22, 1 - Math.exp(-3.4 * dt));
+          }
         }
-        _fwd.set(0, 0, -1).applyQuaternion(physics.quaternion);
-        const horizLen = Math.hypot(_fwd.x, _fwd.z) || 1;
-        const baseBackX = -_fwd.x / horizLen;
-        const baseBackZ = -_fwd.z / horizLen;
-        const cosO = Math.cos(orbitYaw);
-        const sinO = Math.sin(orbitYaw);
-        const rx = baseBackX * cosO - baseBackZ * sinO;
-        const rz = baseBackX * sinO + baseBackZ * cosO;
-        const dist = spec.chaseDistance * orbitDistScale;
-        const height = spec.chaseHeight * (0.85 + orbitPitch * 1.15);
 
-        _camDesired.set(
-          physics.position.x + rx * dist,
-          physics.position.y + height - _fwd.y * 2.2,
-          physics.position.z + rz * dist
-        );
-        _camLook.set(
-          physics.position.x + _fwd.x * 16,
-          physics.position.y + _fwd.y * 6 + 0.8,
-          physics.position.z + _fwd.z * 16
-        );
-        const chaseGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
-        _camDesired.y = Math.max(_camDesired.y, chaseGround + 2.5);
-        _camCurrentPos.lerp(_camDesired, damp);
-        _camCurrentLook.lerp(_camLook, 1 - Math.exp(-10 * dt));
-        camera.position.copy(_camCurrentPos);
-        camera.up.set(0, 1, 0);
-        camera.lookAt(_camCurrentLook);
+        _fwd.set(0, 0, -1).applyQuaternion(physics.quaternion).normalize();
+        _camUp.set(0, 1, 0).applyQuaternion(physics.quaternion).normalize();
+
+        // Blend world-up with aircraft-up so banking feels alive while avoiding vertical climb flips
+        const verticalFactor = Math.abs(_fwd.y);
+        const bankWeight = 0.28 * THREE.MathUtils.clamp(1 - (verticalFactor - 0.72) / 0.26, 0, 1);
+        _camTargetUp.copy(_camWorldUp).lerp(_camUp, bankWeight).normalize();
+        if (_camTargetUp.lengthSq() < 0.001) _camTargetUp.copy(_camWorldUp);
 
         const airspeedKts = physics.airspeedMps * 1.94384;
+        const speedPullback =
+          1 +
+          THREE.MathUtils.clamp((airspeedKts - 140) / 300, 0, 0.16) +
+          (physics.actualThrust > 0.92 ? 0.06 : 0);
+        const dist = spec.chaseDistance * orbitDistScale * speedPullback;
+        const height = spec.chaseHeight * (0.68 + orbitPitch * 1.15);
+
+        // True 3D tail vector behind aircraft flight orientation
+        _camTailDir.copy(_fwd).negate();
+        if (Math.abs(orbitYaw) > 0.0005) {
+          _quatTemp.setFromAxisAngle(_camWorldUp, orbitYaw);
+          _camTailDir.applyQuaternion(_quatTemp);
+        }
+        const pitchDelta = orbitPitch - 0.22;
+        if (Math.abs(pitchDelta) > 0.0005) {
+          _right.crossVectors(_fwd, _camTargetUp);
+          if (_right.lengthSq() > 0.0001) {
+            _right.normalize();
+            _quatTemp.setFromAxisAngle(_right, -pitchDelta * 0.65);
+            _camTailDir.applyQuaternion(_quatTemp);
+          }
+        }
+        _offset.copy(_camTailDir).multiplyScalar(dist).addScaledVector(_camTargetUp, height);
+
+        // Look ahead along flight path so plane stays framed cleanly in lower-center
+        _camLook.copy(_fwd).multiplyScalar(32).addScaledVector(_camTargetUp, 1.5);
+
+        if (!chaseCamActive) {
+          _camChaseOffset.copy(_offset);
+          _camChaseLookOffset.copy(_camLook);
+          _camCurrentUp.copy(_camTargetUp);
+          chaseCamActive = true;
+        } else {
+          // Damp in relative aircraft space so high airspeed never causes lagging world-space drift
+          _camChaseOffset.lerp(_offset, 1 - Math.exp(-9.5 * dt));
+          _camChaseLookOffset.lerp(_camLook, 1 - Math.exp(-12 * dt));
+          _camCurrentUp.lerp(_camTargetUp, 1 - Math.exp(-8 * dt)).normalize();
+        }
+
+        _camDesired.copy(physics.position).add(_camChaseOffset);
+        const chaseGround = getSolidSurfaceHeight(_camDesired.x, _camDesired.z, exploreModeActive);
+        _camDesired.y = Math.max(_camDesired.y, chaseGround + 2.5);
+
+        _camCurrentPos.copy(_camDesired);
+        _camCurrentLook.copy(physics.position).add(_camChaseLookOffset);
+        camera.position.copy(_camCurrentPos);
+        camera.up.copy(_camCurrentUp);
+        camera.lookAt(_camCurrentLook);
+
         const speedBoost = THREE.MathUtils.clamp((airspeedKts - 140) / 220, 0, 1) * 11;
         const afterburnerBoost = physics.actualThrust > 0.92 ? 3.5 : 0;
         const targetFov = THREE.MathUtils.clamp(curSettings.fov + speedBoost + afterburnerBoost, 50, 92);
@@ -2233,6 +2284,33 @@ export function FlightViewport({
       if (combatStep.events.playerHit) {
         audio.playIncomingHit();
         triggerGamepadRumble(curSettings.rumbleEnabled, 0.7, 0.5, 170);
+      }
+      if (trafficHitCooldown > 0) trafficHitCooldown = Math.max(0, trafficHitCooldown - dt);
+      let trafficDied = false;
+      if (isActive && !combatStep.events.playerDied && trafficHitCooldown <= 0) {
+        const tpPos = combat.getPlayerPosition(physics.position);
+        const tpRad = sim.playMode === 'air' ? 7.5 : sim.playMode === 'car' ? 3.5 : 1.45;
+        const knockOutCar = sim.playMode !== 'foot';
+        if (cityTraffic.checkCollision(tpPos.x, tpPos.y, tpPos.z, tpRad, _trafficHit, knockOutCar)) {
+          trafficHitCooldown = 0.45;
+          const res = combat.applyTrafficHit(
+            _trafficHit.x,
+            _trafficHit.y,
+            _trafficHit.z,
+            _trafficHit.dirX,
+            _trafficHit.dirZ,
+            _trafficHit.speedMps,
+            physics.quaternion,
+            knockOutCar
+          );
+          audio.playIncomingHit();
+          if (knockOutCar) {
+            audio.playCrashImpact('ground', 0.65);
+          }
+          combatJuice.addShake(sim.playMode === 'foot' ? 0.65 : 0.9);
+          triggerGamepadRumble(curSettings.rumbleEnabled, 0.85, 0.6, 200);
+          trafficDied = res.died;
+        }
       }
       if (combatStep.events.sectorCaptured) {
         audio.playSectorCapture();
@@ -2376,7 +2454,7 @@ export function FlightViewport({
           camera.updateProjectionMatrix();
         }
       }
-      if (combatStep.events.playerDied && isActive) {
+      if ((combatStep.events.playerDied || trafficDied) && isActive) {
         const pPos = combat.getPlayerPosition(physics.position);
         const overWater = getSurfaceHeight(pPos.x, pPos.z) < WATER_LEVEL;
         const kind: CrashKind = sim.playMode === 'air' ? 'aircraft' : sim.playMode === 'car' ? 'vehicle' : 'trooper';

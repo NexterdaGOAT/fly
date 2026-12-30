@@ -58,26 +58,32 @@ export function DebriefModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(2, 6, 23, 0.84)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Sortie Debrief"
     >
-      <div className="w-full max-w-xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+      <div className="w-full max-w-xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         <div
-          className={`px-6 py-5 border-b border-white/10 ${
+          className={`px-4 sm:px-6 py-3.5 sm:py-5 border-b border-white/10 ${
             isVictory ? 'bg-emerald-950/45' : 'bg-red-950/45'
           }`}
         >
-          <div className="text-xs font-medium text-slate-300">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-300 truncate">
             {summary.chapterLabel ? `${summary.chapterLabel} · ` : ''}
             {summary.operationName ? `${summary.operationName} · ` : 'After-Action Debrief · '}
             {summary.continentName}
           </div>
-          <div className="flex items-center justify-between gap-4 mt-1">
+          <div className="flex items-center justify-between gap-3 mt-1">
             <h2
-              className={`font-display text-3xl font-bold ${
+              className={`font-display text-2xl sm:text-3xl font-bold leading-tight ${
                 isVictory ? 'text-emerald-300' : 'text-red-300'
               }`}
             >
@@ -96,7 +102,7 @@ export function DebriefModal({
           </div>
         </div>
 
-        <div className="p-6 flex flex-col gap-5 overflow-y-auto">
+        <div className="p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 overflow-y-auto">
           {isVictory && summary.victoryReport && (
             <p className="text-sm text-emerald-100/95 leading-relaxed pb-3 border-b border-white/10">
               {summary.victoryReport}

@@ -19,13 +19,21 @@ export function PhotoModeOverlay({
 }: PhotoModeOverlayProps) {
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-50 p-4 flex justify-center pointer-events-none"
-      style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
+      className="fixed inset-x-0 bottom-0 z-50 flex justify-center pointer-events-none"
+      style={{
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+      }}
     >
-      <div className="pointer-events-auto flex flex-wrap items-center gap-4 px-5 py-3 rounded-xl border border-white/15 bg-slate-950/80 backdrop-blur-md shadow-2xl">
-        <div className="text-xs text-slate-300 whitespace-nowrap">
+      <div
+        className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 sm:gap-4 px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-xl border border-white/15 shadow-2xl max-w-full"
+        style={{ background: 'rgba(9, 16, 26, 0.92)' }}
+      >
+        <div className="text-[11px] sm:text-xs text-slate-300 whitespace-nowrap">
           <span className="font-display font-bold text-slate-100 mr-2">Photo Mode</span>
-          Drag to orbit · Scroll to zoom
+          <span className="hidden sm:inline">Drag to orbit · Scroll to zoom</span>
+          <span className="sm:hidden">Drag to orbit</span>
         </div>
 
         <label className="flex items-center gap-2 text-xs text-slate-300">

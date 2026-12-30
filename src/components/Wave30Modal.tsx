@@ -28,8 +28,17 @@ export function Wave30Modal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
-      <div className="w-full max-w-md rounded-xl bg-slate-950/95 border border-amber-400/50 shadow-2xl overflow-hidden text-white">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
+    >
+      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-xl bg-slate-950 border border-amber-400/50 shadow-2xl text-white">
         <div className="px-5 py-4 bg-gradient-to-r from-amber-950/60 via-slate-900 to-slate-950 border-b border-white/10 flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-400/50 flex items-center justify-center">
             <Trophy className="w-5 h-5 text-amber-300" />

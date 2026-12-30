@@ -24,8 +24,11 @@ export function SpectateOverlay({
 
   return (
     <div
-      className="pointer-events-auto fixed top-4 left-1/2 -translate-x-1/2 z-40 rounded-xl border border-amber-400/50 px-4 py-3 shadow-2xl flex flex-wrap items-center justify-center gap-3 max-w-[94vw]"
-      style={{ background: 'rgba(9, 16, 26, 0.94)' }}
+      className="pointer-events-auto fixed left-1/2 -translate-x-1/2 z-40 rounded-xl border border-amber-400/50 px-3 sm:px-4 py-2.5 sm:py-3 shadow-2xl flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 max-w-[94vw]"
+      style={{
+        background: 'rgba(9, 16, 26, 0.94)',
+        top: 'max(12px, env(safe-area-inset-top))',
+      }}
     >
       <div className="flex items-center gap-2 min-w-0">
         <Eye className="w-4 h-4 text-amber-300 shrink-0" />

@@ -64,33 +64,40 @@ export function AchievementsModal({ career, conqueredCount, bestTimesSec, onClos
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Career and Achievements"
     >
-      <div className="w-full max-w-3xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]">
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between gap-4">
+      <div className="w-full max-w-3xl rounded-xl border border-white/15 bg-[#0b1422] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="font-display text-xl font-bold text-slate-100 flex items-center gap-2">
-              <Award className="w-5 h-5 text-amber-300" />
-              Career & Achievements
+            <h2 className="font-display text-lg sm:text-xl font-bold text-slate-100 flex items-center gap-2">
+              <Award className="w-5 h-5 text-amber-300 shrink-0" />
+              <span className="truncate">Career & Achievements</span>
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">
               Lv.{rank.level} {rank.title} · {career.medals.length}/{MEDAL_DEFS.length} Medals · {conqueredCount}/7 Continents
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
             aria-label="Close achievements"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex flex-col gap-5">
+        <div className="p-4 sm:p-6 overflow-y-auto flex flex-col gap-4 sm:gap-5">
           {/* Career Summary Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
             {[
@@ -124,8 +131,8 @@ export function AchievementsModal({ career, conqueredCount, bestTimesSec, onClos
           )}
 
           {/* Filter Tabs */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-white/5">
+          <div className="flex items-center justify-between gap-2 overflow-x-auto">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-white/5 shrink-0">
               {(
                 [
                   { id: 'all', label: `All (${MEDAL_DEFS.length})` },

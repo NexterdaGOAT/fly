@@ -157,29 +157,29 @@ export function ArmoryModal({
         style={{ background: 'rgba(10, 18, 28, 0.97)' }}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <Award className="w-5 h-5 text-amber-300" />
-            <div>
-              <h2 className="font-display text-lg font-bold text-white leading-tight">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-white/10">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <Award className="w-5 h-5 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="font-display text-base sm:text-lg font-bold text-white leading-tight truncate">
                 Command HQ & Hangar
               </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
+              <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 truncate">
                 Lv.{rank.level} {rank.title} · Credits-only unlock · War Tier {career.warTier}
                 {inCombat && securedBaseName ? ` · Docked at ${securedBaseName}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/12 font-mono-num text-sm font-semibold text-amber-200">
-              <Coins className="w-4 h-4 text-amber-300" />
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/12 font-mono-num text-xs sm:text-sm font-semibold text-amber-200 whitespace-nowrap">
+              <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
               {career.credits.toLocaleString()} CR
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg border border-white/15 text-slate-300 hover:text-white cursor-pointer"
+              className="w-9 h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-300 hover:text-white cursor-pointer shrink-0"
               aria-label="Close Command HQ"
             >
               <X className="w-4 h-4" />
@@ -188,7 +188,7 @@ export function ArmoryModal({
         </div>
 
         {/* XP Bar */}
-        <div className="px-5 py-2 border-b border-white/10 bg-[#08121f] flex items-center gap-3 text-[11px]">
+        <div className="px-3.5 sm:px-5 py-1.5 sm:py-2 border-b border-white/10 bg-[#08121f] flex items-center gap-3 text-[11px]">
           <span className="font-mono-num text-sky-300 font-semibold shrink-0">Lv.{rank.level}</span>
           <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
             <div className="h-full bg-sky-400 transition-all duration-300" style={{ width: `${rank.pct}%` }} />
@@ -199,7 +199,7 @@ export function ArmoryModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 px-4 py-2.5 border-b border-white/10 overflow-x-auto">
+        <div className="flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 border-b border-white/10 overflow-x-auto">
           {tabs.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -208,7 +208,7 @@ export function ArmoryModal({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'border-sky-400 bg-sky-500/20 text-white'
                     : 'border-white/10 text-slate-300 hover:text-white hover:border-white/25'
@@ -222,7 +222,7 @@ export function ArmoryModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+        <div className="p-3 sm:p-5 overflow-y-auto flex-1">
           {tab === 'planes' && (
             <div className="flex flex-col gap-3">
               <HangarPreview3D item={{ kind: 'plane', def: previewPlane }} liveryAccentHex={activeLivery.accentHex} />

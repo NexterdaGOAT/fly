@@ -19,7 +19,7 @@ export const FirstSortieGuide: React.FC<FirstSortieGuideProps> = ({
 
   return (
     <div
-      className="pointer-events-auto absolute top-20 left-1/2 -translate-x-1/2 z-30 w-[340px] max-w-[92vw] rounded-xl border border-sky-400/50 px-3.5 py-2.5 shadow-xl"
+      className="pointer-events-auto absolute top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-20 left-1/2 -translate-x-1/2 z-30 w-[340px] max-w-[92vw] rounded-xl border border-sky-400/50 px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-xl"
       style={{ backgroundColor: 'rgba(10, 18, 30, 0.92)' }}
     >
       <div className="flex items-start justify-between gap-2">
@@ -40,9 +40,10 @@ export const FirstSortieGuide: React.FC<FirstSortieGuideProps> = ({
           type="button"
           onClick={onDismiss}
           title="Dismiss guide"
-          className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
+          aria-label="Dismiss guide"
+          className="w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white transition-colors shrink-0"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
 

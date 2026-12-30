@@ -43,7 +43,7 @@ export function AchievementToast({ item }: AchievementToastProps) {
 
   return (
     <div
-      className="fixed right-4 bottom-20 z-50 pointer-events-none max-w-[300px] sm:max-w-xs"
+      className="fixed left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 top-[calc(max(10px,env(safe-area-inset-top))+96px)] sm:top-auto sm:bottom-20 z-50 pointer-events-none w-[calc(100vw-24px)] max-w-[300px] sm:max-w-xs"
       role="status"
       aria-live="polite"
     >

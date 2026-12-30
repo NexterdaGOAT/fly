@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSurfaceHeight } from './collision';
+import { WATER_LEVEL } from './worldData';
 
 const CITY_CX = -1250;
 const CITY_CZ = -260;
@@ -22,6 +23,8 @@ interface TrafficCar {
   yaw: number;
   colorHex: number;
   lengthScale: number;
+  respawnTimer: number;
+  hitCooldown: number;
 }
 
 const DIR_DX = [0, 1, 0, -1];
@@ -38,10 +41,28 @@ const CAR_COLORS = [
   0xfacc15, // city cab yellow
 ];
 
+export interface TrafficHitInfo {
+  index: number;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speedMps: number;
+}
+
 export interface CityTrafficHandles {
   group: THREE.Group;
   setDensity: (density: number) => void;
   update: (dt: number, isNight: boolean) => void;
+  checkCollision: (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    outHit: TrafficHitInfo,
+    knockOutCar: boolean
+  ) => boolean;
   dispose: () => void;
 }
 
@@ -98,6 +119,8 @@ export function buildCityTraffic(): CityTrafficHandles {
       yaw: 0,
       colorHex: CAR_COLORS[i % CAR_COLORS.length],
       lengthScale: 0.92 + ((i * 7) % 4) * 0.08,
+      respawnTimer: 0,
+      hitCooldown: 0,
     };
     cars.push(car);
     color.setHex(car.colorHex);
@@ -152,6 +175,19 @@ export function buildCityTraffic(): CityTrafficHandles {
 
     for (let i = 0; i < activeCount; i++) {
       const car = cars[i];
+      if (car.hitCooldown > 0) car.hitCooldown = Math.max(0, car.hitCooldown - dt);
+      if (car.respawnTimer > 0) {
+        car.respawnTimer = Math.max(0, car.respawnTimer - dt);
+        dummy.position.set(0, -1000, 0);
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        bodyMesh.setMatrixAt(i, dummy.matrix);
+        cabinMesh.setMatrixAt(i, dummy.matrix);
+        headMesh.setMatrixAt(i, dummy.matrix);
+        tailMesh.setMatrixAt(i, dummy.matrix);
+        continue;
+      }
+
       car.t += car.speed * dt;
       if (car.t >= 1) {
         car.t -= 1;
@@ -166,7 +202,7 @@ export function buildCityTraffic(): CityTrafficHandles {
 
       car.x = nodeX(car.gx) + dx * car.t * BLOCK_PITCH + px;
       car.z = nodeZ(car.gz) + dz * car.t * BLOCK_PITCH + pz;
-      car.y = getSurfaceHeight(car.x, car.z) + 0.16;
+      car.y = Math.max(WATER_LEVEL + 0.6, getSurfaceHeight(car.x, car.z)) + 0.24;
       car.yaw = Math.atan2(dx, dz);
 
       dummy.position.set(car.x, car.y + 0.54, car.z);
@@ -198,6 +234,53 @@ export function buildCityTraffic(): CityTrafficHandles {
     tailMesh.instanceMatrix.needsUpdate = true;
   };
 
+  const checkCollision = (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    outHit: TrafficHitInfo,
+    knockOutCar: boolean
+  ): boolean => {
+    if (activeCount <= 0) return false;
+    // Fast city bounding-box reject before scanning cars
+    if (px < CITY_CX - 760 || px > CITY_CX + 760 || pz < CITY_CZ - 760 || pz > CITY_CZ + 760) {
+      return false;
+    }
+    for (let i = 0; i < activeCount; i++) {
+      const car = cars[i];
+      if (car.respawnTimer > 0 || car.hitCooldown > 0) continue;
+      if (py < car.y - 1.2 || py > car.y + 2.6 + playerRadius * 0.45) continue;
+
+      const dx = px - car.x;
+      const dz = pz - car.z;
+      if (dx * dx + dz * dz > (3.2 + playerRadius) * (3.2 + playerRadius)) continue;
+
+      const dirX = DIR_DX[car.dir];
+      const dirZ = DIR_DZ[car.dir];
+      const along = Math.abs(dx * dirX + dz * dirZ);
+      const across = Math.abs(-dx * dirZ + dz * dirX);
+      const halfLen = 2.05 * car.lengthScale + playerRadius * 0.72;
+      const halfWid = 0.98 + playerRadius * 0.72;
+      if (along > halfLen || across > halfWid) continue;
+
+      outHit.index = i;
+      outHit.x = car.x;
+      outHit.y = car.y + 0.75;
+      outHit.z = car.z;
+      outHit.dirX = dirX;
+      outHit.dirZ = dirZ;
+      outHit.speedMps = car.speed * BLOCK_PITCH;
+      if (knockOutCar) {
+        car.respawnTimer = 9.5;
+      } else {
+        car.hitCooldown = 1.1;
+      }
+      return true;
+    }
+    return false;
+  };
+
   const dispose = () => {
     bodyGeo.dispose();
     cabinGeo.dispose();
@@ -208,5 +291,5 @@ export function buildCityTraffic(): CityTrafficHandles {
     tailMat.dispose();
   };
 
-  return { group, setDensity, update, dispose };
+  return { group, setDensity, update, checkCollision, dispose };
 }

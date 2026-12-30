@@ -98,7 +98,7 @@ export function ControlDock({
       <button
         type="button"
         onClick={() => setCollapsed((c) => !c)}
-        className="flex items-center gap-1.5 px-3 py-1 rounded-t-lg border border-b-0 border-white/15 text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
+        className="flex items-center gap-1.5 px-3.5 py-1.5 min-h-[34px] rounded-t-lg border border-b-0 border-white/15 text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
         style={{ background: 'rgba(10, 18, 28, 0.86)' }}
       >
         {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -107,7 +107,7 @@ export function ControlDock({
 
       {!collapsed && (
         <div
-          className="rounded-xl rounded-t-none border border-white/15 px-3 py-2 shadow-2xl flex flex-col gap-2"
+          className="rounded-xl rounded-t-none border border-white/15 px-3 py-2 shadow-2xl flex flex-col gap-2 max-h-[55dvh] overflow-y-auto w-full"
           style={{ background: 'rgba(10, 18, 28, 0.86)' }}
         >
           {/* Primary Row: Mode Switch (Air / Car / Foot) + Tabs + Quick Icons */}

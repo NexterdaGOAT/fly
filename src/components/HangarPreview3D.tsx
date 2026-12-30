@@ -241,7 +241,7 @@ export function HangarPreview3D({ item, liveryAccentHex }: HangarPreview3DProps)
 
   return (
     <div
-      className="relative w-full h-44 sm:h-52 rounded-xl border border-white/10 overflow-hidden mb-3 shrink-0"
+      className="relative w-full h-36 sm:h-52 rounded-xl border border-white/10 overflow-hidden mb-2 sm:mb-3 shrink-0"
       style={{
         background: `radial-gradient(circle at 50% 62%, ${toCssHex(accent)}26 0%, rgba(12, 20, 32, 0.96) 72%)`,
       }}

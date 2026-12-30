@@ -49,11 +49,13 @@ export function OnlineScoreboard({
     <>
       {/* Live Match Feed (always subtle top-left under header when events happen) */}
       {feed.length > 0 && (
-        <div className="pointer-events-none fixed left-3 top-24 z-30 flex flex-col gap-1.5 max-w-[290px]">
+        <div
+          className="pointer-events-none fixed left-2.5 sm:left-3 top-[calc(max(10px,env(safe-area-inset-top))+104px)] sm:top-24 z-30 flex flex-col gap-1 sm:gap-1.5 max-w-[calc(100vw-110px)] sm:max-w-[290px]"
+        >
           {feed.slice(-4).map((item) => (
             <div
               key={item.id}
-              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold leading-snug shadow-lg ${
+              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border text-[10px] sm:text-[11px] font-semibold leading-snug shadow-lg ${
                 item.tone === 'rival'
                   ? 'border-purple-400/50 text-purple-100'
                   : item.tone === 'revive'
@@ -72,9 +74,17 @@ export function OnlineScoreboard({
 
       {/* Hold/Toggle Tab Scoreboard */}
       {open && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center p-4">
+        <div
+          className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center"
+          style={{
+            paddingTop: 'max(10px, env(safe-area-inset-top))',
+            paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+            paddingLeft: 'max(10px, env(safe-area-inset-left))',
+            paddingRight: 'max(10px, env(safe-area-inset-right))',
+          }}
+        >
           <div
-            className="w-full max-w-xl rounded-xl border border-white/20 shadow-2xl overflow-hidden text-white"
+            className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl border border-white/20 shadow-2xl text-white"
             style={{ background: 'rgba(8, 14, 24, 0.95)' }}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10">

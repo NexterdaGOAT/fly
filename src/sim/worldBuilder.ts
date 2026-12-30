@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AIRPORTS,
+  WATER_LEVEL,
   WAYPOINTS,
   WORLD_SIZE,
   applyActiveContinentAirports,
@@ -610,7 +611,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const k = `${gx},${gz}`;
       const cached = nodeHeightCache.get(k);
       if (cached !== undefined) return cached;
-      const h = getSurfaceHeight(nodeX(gx), nodeZ(gz));
+      const h = Math.max(WATER_LEVEL + 0.6, getSurfaceHeight(nodeX(gx), nodeZ(gz)));
       nodeHeightCache.set(k, h);
       return h;
     };
@@ -641,13 +642,17 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
     candidates.sort((a, b) => a.dist - b.dist);
     const activeBlocks = candidates.slice(0, cityCount);
 
-    // Track intersections and road edges bordering active city blocks
+    // Populate the complete closed 15x15 street grid so zero roads are ever cut off
     const usedNodes = new Map<string, [number, number]>();
     const usedEdgesX = new Map<string, [number, number]>();
     const usedEdgesZ = new Map<string, [number, number]>();
-    const addNode = (gx: number, gz: number) => usedNodes.set(`${gx},${gz}`, [gx, gz]);
-    const addEdgeX = (gx: number, gz: number) => usedEdgesX.set(`${gx},${gz}`, [gx, gz]);
-    const addEdgeZ = (gx: number, gz: number) => usedEdgesZ.set(`${gx},${gz}`, [gx, gz]);
+    for (let gx = -GRID_HALF; gx <= GRID_HALF; gx++) {
+      for (let gz = -GRID_HALF; gz <= GRID_HALF; gz++) {
+        usedNodes.set(`${gx},${gz}`, [gx, gz]);
+        if (gx < GRID_HALF) usedEdgesX.set(`${gx},${gz}`, [gx, gz]);
+        if (gz < GRID_HALF) usedEdgesZ.set(`${gx},${gz}`, [gx, gz]);
+      }
+    }
 
     let placedBuildings = 0;
     let placedUpperMain = 0;
@@ -660,17 +665,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
 
     for (let idx = 0; idx < activeBlocks.length; idx++) {
       const blk = activeBlocks[idx];
-      const { gx, gz, bcx, bcz, bh, dist, seed } = blk;
-
-      // Register the 4 surrounding intersections and 4 road spans of this block
-      addNode(gx, gz);
-      addNode(gx + 1, gz);
-      addNode(gx, gz + 1);
-      addNode(gx + 1, gz + 1);
-      addEdgeX(gx, gz);
-      addEdgeX(gx, gz + 1);
-      addEdgeZ(gx, gz);
-      addEdgeZ(gx + 1, gz);
+      const { bcx, bcz, bh, dist, seed } = blk;
 
       // Concrete sidewalk / plaza base filling the block between the 4 road edges
       const baseTopY = bh + SIDEWALK_TOP_OFFSET;
@@ -1070,7 +1065,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const dz = zB - zA;
       const horiz = alongX ? dx : dz;
       const dy = yB - yA;
-      const segLen = Math.hypot(horiz, dy) + 0.18;
+      const segLen = Math.hypot(horiz, dy) + 1.4;
       dummy.rotation.order = 'YXZ';
       dummy.position.set(
         (xA + xB) * 0.5,
@@ -1083,7 +1078,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       roadSegMesh.setMatrixAt(placedRoads++, dummy.matrix);
     };
 
-    const edgeInset = ROAD_W * 0.5 - 0.12;
+    const edgeInset = ROAD_W * 0.5 - 1.1;
     // East–West (X-axis) road spans (2 terrain-hugging sub-segments per block edge)
     usedEdgesX.forEach(([gx, gz]) => {
       const x0 = nodeX(gx);
@@ -1092,7 +1087,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const h0 = getNodeH(gx, gz);
       const h1 = getNodeH(gx + 1, gz);
       const xm = (x0 + x1) * 0.5;
-      const hm = Math.max(getSurfaceHeight(xm, z), (h0 + h1) * 0.5);
+      const hm = Math.max(WATER_LEVEL + 0.6, getSurfaceHeight(xm, z), (h0 + h1) * 0.5);
       placeRoadSubSeg(x0 + edgeInset, h0, z, xm, hm, z, true);
       placeRoadSubSeg(xm, hm, z, x1 - edgeInset, h1, z, true);
     });
@@ -1104,7 +1099,7 @@ export function buildWorld(anisotropy: number, isSoftwareGl: boolean): WorldHand
       const h0 = getNodeH(gx, gz);
       const h1 = getNodeH(gx, gz + 1);
       const zm = (z0 + z1) * 0.5;
-      const hm = Math.max(getSurfaceHeight(x, zm), (h0 + h1) * 0.5);
+      const hm = Math.max(WATER_LEVEL + 0.6, getSurfaceHeight(x, zm), (h0 + h1) * 0.5);
       placeRoadSubSeg(x, h0, z0 + edgeInset, x, hm, zm, false);
       placeRoadSubSeg(x, hm, zm, x, h1, z1 - edgeInset, false);
     });

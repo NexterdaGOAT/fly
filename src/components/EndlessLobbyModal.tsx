@@ -174,8 +174,17 @@ export function EndlessLobbyModal({
     lbFilter === 'all' ? leaderboard : leaderboard.filter((e) => e.continentId === lbFilter);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-3">
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl bg-slate-950/95 border border-amber-500/35 shadow-2xl overflow-hidden text-white">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{
+        background: 'rgba(2, 6, 23, 0.86)',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(10px, env(safe-area-inset-left))',
+        paddingRight: 'max(10px, env(safe-area-inset-right))',
+      }}
+    >
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl bg-slate-950 border border-amber-500/35 shadow-2xl overflow-hidden text-white">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-gradient-to-r from-amber-950/40 via-slate-900/60 to-slate-950">
           <div className="flex items-center gap-2.5">

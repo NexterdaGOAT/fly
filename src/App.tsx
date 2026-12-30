@@ -3468,9 +3468,11 @@ export default function App() {
               commercialMode={commercialMode}
               bandages={career.bandages}
               canHeal={career.bandages > 0 && combat.playerHp < combat.playerMaxHp}
+              flaresReady={combat.flaresReady}
               onChangeInput={handleTouchInput}
               onModeSwitch={handleModeSwitch}
               onUseBandage={handleUseBandage}
+              onDeployFlares={() => actionsRef.current?.deployFlares()}
               onReload={() => actionsRef.current?.triggerReload()}
               onCycleCamera={handleCameraCycle}
               cameraIsThirdPerson={simState.camera !== 'cockpit'}
@@ -3492,7 +3494,7 @@ export default function App() {
                 setSimState((prev) => ({ ...prev, paused: false }));
                 setPhase('menu');
               }}
-              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:text-white cursor-pointer shrink-0"
+              className="flex items-center gap-1 px-2.5 sm:px-2.5 min-h-[36px] sm:min-h-0 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-slate-200 hover:text-white cursor-pointer shrink-0"
               style={{ background: 'rgba(10, 18, 28, 0.8)' }}
               aria-label="Menu"
             >
@@ -3505,7 +3507,7 @@ export default function App() {
                 setSimState((prev) => ({ ...prev, paused: true }));
                 setWorldMapOpen(true);
               }}
-              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border border-sky-400/40 text-[11px] sm:text-xs font-medium text-sky-200 hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
+              className="flex items-center gap-1 px-2.5 sm:px-2.5 min-h-[36px] sm:min-h-0 py-1.5 rounded-lg border border-sky-400/40 text-[11px] sm:text-xs font-medium text-sky-200 hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
               style={{ background: 'rgba(10, 18, 28, 0.82)' }}
             >
               <Globe className="w-3.5 h-3.5 text-sky-400" />
@@ -3539,7 +3541,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleOpenArmoryTab(canOpenShop ? 'supplies' : 'planes')}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
+              className={`flex items-center gap-1 px-2.5 sm:px-2.5 min-h-[36px] sm:min-h-0 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
                 canOpenShop
                   ? 'border-emerald-400/50 text-emerald-200 hover:text-white'
                   : 'border-white/15 text-slate-400 hover:text-slate-200'
@@ -3591,7 +3593,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleToggleExplore}
-              className={`flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap ${
+              className={`flex items-center gap-1 px-2.5 sm:px-2.5 min-h-[36px] sm:min-h-0 py-1.5 rounded-lg border text-[11px] sm:text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap ${
                 commercialMode
                   ? 'border-sky-400/50 text-sky-200 hover:text-white'
                   : exploreMode
@@ -3632,20 +3634,20 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleMute}
-                className="p-1.5 rounded-lg border border-white/15 text-slate-200 cursor-pointer"
-                style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+                className="w-9 h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-200 cursor-pointer"
+                style={{ background: 'rgba(10, 18, 28, 0.82)' }}
                 aria-label="Toggle Mute"
               >
-                {simState.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                {simState.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
               <button
                 type="button"
                 onClick={handleTogglePause}
-                className="p-1.5 rounded-lg border border-white/15 text-slate-200 cursor-pointer"
-                style={{ background: 'rgba(10, 18, 28, 0.8)' }}
+                className="w-9 h-9 flex items-center justify-center rounded-lg border border-white/15 text-slate-200 cursor-pointer"
+                style={{ background: 'rgba(10, 18, 28, 0.82)' }}
                 aria-label="Pause"
               >
-                <Pause className="w-3.5 h-3.5" />
+                <Pause className="w-4 h-4" />
               </button>
             </div>
           )}
